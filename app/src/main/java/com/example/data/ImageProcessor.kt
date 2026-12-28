@@ -250,6 +250,85 @@ object ImageProcessor {
     }
   }
 
+  /**
+   * Composites a transparent signature PNG onto a page bitmap rendered at its current rotation
+   * and effective filter. Position and width fraction are normalized to the rendered page bitmap
+   * so placement on screen matches the baked output accurately.
+   */
+  fun compositeSignatureOntoPage(
+    sourcePageFile: File,
+    rotationDegrees: Int,
+    filter: ScanFilter,
+    signaturePngFile: File,
+    centerXFraction: Float,
+    centerYFraction: Float,
+    widthFraction: Float,
+    signatureRotationDegrees: Float,
+    outputFile: File,
+    quality: Int = 94,
+  ): Boolean {
+    if (!sourcePageFile.exists() || !signaturePngFile.exists()) return false
+    val pageBitmap =
+      loadProcessedBitmap(
+        file = sourcePageFile,
+        rotationDegrees = rotationDegrees,
+        filter = filter,
+        maxDimension = 2400,
+        useCache = false,
+      ) ?: return false
+
+    val sigBitmap =
+      try {
+        BitmapFactory.decodeFile(signaturePngFile.absolutePath)
+      } catch (_: Exception) {
+        null
+      } ?: run {
+        pageBitmap.recycle()
+        return false
+      }
+
+    var outputBitmap: Bitmap? = null
+    return try {
+      outputBitmap = pageBitmap.copy(Bitmap.Config.ARGB_8888, true)
+      val canvas = Canvas(outputBitmap)
+
+      val pageW = outputBitmap.width.toFloat()
+      val pageH = outputBitmap.height.toFloat()
+      val targetWidth = (pageW * widthFraction).coerceAtLeast(16f)
+      val scale = targetWidth / sigBitmap.width.toFloat()
+
+      val cx = centerXFraction * pageW
+      val cy = centerYFraction * pageH
+
+      val matrix = Matrix().apply {
+        postTranslate(-sigBitmap.width / 2f, -sigBitmap.height / 2f)
+        postScale(scale, scale)
+        postRotate(signatureRotationDegrees)
+        postTranslate(cx, cy)
+      }
+
+      val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
+      canvas.drawBitmap(sigBitmap, matrix, paint)
+
+      outputFile.parentFile?.mkdirs()
+      FileOutputStream(outputFile).use { fos ->
+        outputBitmap.compress(Bitmap.CompressFormat.JPEG, quality, fos)
+        fos.flush()
+      }
+      outputFile.exists() && outputFile.length() > 0L
+    } catch (_: OutOfMemoryError) {
+      outputFile.delete()
+      false
+    } catch (_: Exception) {
+      outputFile.delete()
+      false
+    } finally {
+      pageBitmap.recycle()
+      sigBitmap.recycle()
+      outputBitmap?.recycle()
+    }
+  }
+
   private fun isConvexQuad(
     x0: Float, y0: Float,
     x1: Float, y1: Float,

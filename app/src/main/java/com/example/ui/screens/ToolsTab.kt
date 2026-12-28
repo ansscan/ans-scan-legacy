@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.CreateNewFolder
+import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.rounded.DocumentScanner
@@ -40,6 +41,7 @@ fun ToolsTab(
   onScanClick: () -> Unit,
   onImportImagesClick: () -> Unit,
   onIdCardClick: () -> Unit,
+  onSignatureClick: () -> Unit,
   onPdfToolsClick: () -> Unit,
   onNewFolderClick: () -> Unit,
 ) {
@@ -88,6 +90,17 @@ fun ToolsTab(
           bgColor = Color(0xFFEDE9FE),
           onClick = onIdCardClick,
           tag = "tools_id_card",
+        )
+      }
+      item {
+        ToolRowCard(
+          icon = Icons.Outlined.Draw,
+          title = stringResource(R.string.tool_signature),
+          description = stringResource(R.string.tool_signature_desc),
+          tint = Color(0xFF1D4ED8),
+          bgColor = Color(0xFFDBEAFE),
+          onClick = onSignatureClick,
+          tag = "tools_signature_card",
         )
       }
       item {

@@ -64,6 +64,29 @@ enum class ScanFilter(@param:StringRes val labelRes: Int) {
   }
 }
 
+enum class SignaturePenColor(
+  @param:StringRes val labelRes: Int,
+  val argb: Int,
+) {
+  BLACK(R.string.signature_color_black, 0xFF111827.toInt()),
+  BLUE(R.string.signature_color_blue, 0xFF1D4ED8.toInt()),
+}
+
+enum class SignatureThickness(
+  @param:StringRes val labelRes: Int,
+  val strokeWidthDp: Float,
+) {
+  THIN(R.string.signature_thickness_thin, 2.5f),
+  MEDIUM(R.string.signature_thickness_medium, 5f),
+  THICK(R.string.signature_thickness_thick, 8.5f),
+}
+
+data class SavedSignature(
+  val id: String,
+  val fileName: String,
+  val createdAt: Long,
+)
+
 data class ScannedPage(
   val id: String,
   val fileName: String,
@@ -72,9 +95,17 @@ data class ScannedPage(
   val label: String? = null,
   val originalFileName: String? = null,
   val originalRotationDegrees: Int = 0,
+  val preSignatureFileName: String? = null,
+  val preSignatureRotationDegrees: Int = 0,
+  val preSignatureFilterOverride: ScanFilter? = null,
+  val isSigned: Boolean = false,
+  val signatureCount: Int = 0,
 ) {
   val hasOriginalBackup: Boolean
     get() = !originalFileName.isNullOrBlank()
+
+  val hasPreSignatureBackup: Boolean
+    get() = !preSignatureFileName.isNullOrBlank()
 
   fun effectiveFilter(documentFilter: ScanFilter): ScanFilter = filterOverride ?: documentFilter
 }
@@ -96,10 +127,12 @@ data class StorageStats(
   val documentCount: Int = 0,
   val totalPages: Int = 0,
   val libraryBytes: Long = 0L,
+  val signaturesCount: Int = 0,
+  val signaturesBytes: Long = 0L,
   val exportsBytes: Long = 0L,
 ) {
   val totalBytes: Long
-    get() = libraryBytes + exportsBytes
+    get() = libraryBytes + signaturesBytes + exportsBytes
 }
 
 sealed interface PendingShare {

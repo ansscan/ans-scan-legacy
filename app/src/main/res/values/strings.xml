@@ -279,6 +279,48 @@
     <string name="confirm_delete_key_message">سيتم حذف مفتاح Gemini API المحفوظ على هذا الجهاز.</string>
     <string name="open_link_error">لا يوجد متصفح متاح لفتح الرابط</string>
 
+    <!-- Signatures -->
+    <string name="tool_signature">التوقيع</string>
+    <string name="tool_signature_desc">ارسم توقيعك واحفظه وضعه فوق صفحات المستند</string>
+    <string name="signature_screen_title">التوقيع</string>
+    <string name="signature_place_title">موضع التوقيع</string>
+    <string name="signature_draw_hint">ارسم توقيعك هنا بإصبعك</string>
+    <string name="signature_color_label">اللون</string>
+    <string name="signature_color_black">أسود</string>
+    <string name="signature_color_blue">أزرق</string>
+    <string name="signature_thickness_label">السُمك</string>
+    <string name="signature_thickness_thin">رفيع</string>
+    <string name="signature_thickness_medium">وسط</string>
+    <string name="signature_thickness_thick">عريض</string>
+    <string name="signature_undo_stroke">تراجع</string>
+    <string name="signature_clear">مسح</string>
+    <string name="signature_save_button">حفظ التوقيع</string>
+    <string name="signature_save_and_place">حفظ التوقيع</string>
+    <string name="signature_saved_list_title">التوقيعات المحفوظة</string>
+    <string name="signature_saved_list_empty">لا توجد توقيعات محفوظة بعد. ارسم توقيعاً واضغط «حفظ التوقيع».</string>
+    <string name="signature_saved_message">تم حفظ التوقيع</string>
+    <string name="signature_save_error">تعذّر حفظ التوقيع</string>
+    <string name="signature_deleted_message">تم حذف التوقيع</string>
+    <string name="signature_delete_cd">حذف التوقيع</string>
+    <string name="signature_item_cd">توقيع محفوظ</string>
+    <string name="signature_draw_empty_error">ارسم توقيعاً أولاً قبل الحفظ</string>
+    <string name="signature_zoom_in">تكبير</string>
+    <string name="signature_zoom_out">تصغير</string>
+    <string name="signature_apply">تطبيق</string>
+    <string name="signature_placement_hint">اسحب للتحريك، وقرّب أو دوّر بإصبعين</string>
+    <string name="signature_applied_message">تم إضافة التوقيع على الصفحة</string>
+    <string name="signature_apply_error">تعذّر تطبيق التوقيع</string>
+    <string name="signature_page_signed">موقّعة</string>
+    <string name="signature_undo_action">تراجع عن التوقيع</string>
+    <string name="signature_restored_message">تم التراجع عن التوقيع</string>
+    <string name="confirm_undo_signature_title">تراجع عن التوقيع؟</string>
+    <string name="confirm_undo_signature_message">سيتم إزالة التوقيعات المضافة على هذه الصفحة واستعادة صورتها قبل التوقيع.</string>
+    <string name="confirm_delete_signature_title">حذف التوقيع؟</string>
+    <string name="confirm_delete_signature_message">سيتم حذف هذا التوقيع المحفوظ من الجهاز. التوقيعات المدمجة سابقاً داخل صفحات المستندات لن تتأثر.</string>
+    <string name="storage_signatures_size_label">مساحة التوقيعات</string>
+    <string name="signature_sign_latest_doc">توقيع آخر مستند</string>
+    <string name="signature_no_doc_hint">يمكنك حفظ توقيعاتك هنا لاستخدامها لاحقاً من قائمة خيارات أي مستند.</string>
+
     <!-- Accessibility / Sharing -->
     <string name="share_pdf_chooser">مشاركة ملف PDF</string>
     <string name="share_jpg_chooser">مشاركة صور JPG</string>

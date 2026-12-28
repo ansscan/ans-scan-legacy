@@ -82,10 +82,24 @@ class DocumentRepository(private val context: Context) {
               else pageObj.optString("originalFileName").takeIf { it.isNotBlank() }
             val originalRotation =
               ImageProcessor.normalizeRotation(pageObj.optInt("originalRotationDegrees", 0))
+            val preSigFileName =
+              if (pageObj.isNull("preSignatureFileName")) null
+              else pageObj.optString("preSignatureFileName").takeIf { it.isNotBlank() }
+            val preSigRotation =
+              ImageProcessor.normalizeRotation(pageObj.optInt("preSignatureRotationDegrees", 0))
+            val preSigFilterKey =
+              if (pageObj.isNull("preSignatureFilterOverride")) null
+              else pageObj.optString("preSignatureFilterOverride")
+            val preSigFilter =
+              preSigFilterKey?.takeIf { it.isNotBlank() }?.let { ScanFilter.fromKey(it) }
+            val isSigned = pageObj.optBoolean("isSigned", false)
+            val signatureCount = pageObj.optInt("signatureCount", if (isSigned) 1 else 0)
             val pageFile = File(File(documentsDir, id), fileName)
             if (pageFile.exists()) {
               val validBackup =
                 originalFileName?.takeIf { File(File(documentsDir, id), it).exists() }
+              val validPreSigBackup =
+                preSigFileName?.takeIf { File(File(documentsDir, id), it).exists() }
               pages.add(
                 ScannedPage(
                   id = pageId,
@@ -95,6 +109,11 @@ class DocumentRepository(private val context: Context) {
                   label = pageLabel,
                   originalFileName = validBackup,
                   originalRotationDegrees = if (validBackup != null) originalRotation else 0,
+                  preSignatureFileName = validPreSigBackup,
+                  preSignatureRotationDegrees = if (validPreSigBackup != null) preSigRotation else 0,
+                  preSignatureFilterOverride = if (validPreSigBackup != null) preSigFilter else null,
+                  isSigned = isSigned,
+                  signatureCount = signatureCount,
                 )
               )
             }
@@ -154,6 +173,11 @@ class DocumentRepository(private val context: Context) {
             pageObj.put("label", page.label ?: JSONObject.NULL)
             pageObj.put("originalFileName", page.originalFileName ?: JSONObject.NULL)
             pageObj.put("originalRotationDegrees", ImageProcessor.normalizeRotation(page.originalRotationDegrees))
+            pageObj.put("preSignatureFileName", page.preSignatureFileName ?: JSONObject.NULL)
+            pageObj.put("preSignatureRotationDegrees", ImageProcessor.normalizeRotation(page.preSignatureRotationDegrees))
+            pageObj.put("preSignatureFilterOverride", page.preSignatureFilterOverride?.name ?: JSONObject.NULL)
+            pageObj.put("isSigned", page.isSigned)
+            pageObj.put("signatureCount", page.signatureCount)
             pagesArray.put(pageObj)
           }
           docObj.put("pages", pagesArray)
@@ -231,8 +255,9 @@ class DocumentRepository(private val context: Context) {
       doc.pages.forEach { page ->
         keptFileNames.add(page.fileName)
         page.originalFileName?.let { keptFileNames.add(it) }
+        page.preSignatureFileName?.let { keptFileNames.add(it) }
 
-        listOfNotNull(page.fileName, page.originalFileName).forEach { fName ->
+        listOfNotNull(page.fileName, page.originalFileName, page.preSignatureFileName).forEach { fName ->
           val dest = File(finalDir, fName)
           val srcStaged = File(stagedDir, fName)
           if (!dest.exists() && srcStaged.exists()) {
@@ -314,6 +339,38 @@ class DocumentRepository(private val context: Context) {
       val outFile = File(targetDir, croppedFileName)
       val ok = ImageProcessor.savePerspectiveCrop(srcFile, sourceRotationDegrees, quad, outFile)
       if (ok) croppedFileName else null
+    }
+
+  suspend fun saveSignedPage(
+    docId: String,
+    sourceFileName: String,
+    sourceRotationDegrees: Int,
+    effectiveFilter: ScanFilter,
+    signaturePngFile: File,
+    centerXFraction: Float,
+    centerYFraction: Float,
+    widthFraction: Float,
+    signatureRotationDegrees: Float,
+  ): String? =
+    withContext(Dispatchers.IO) {
+      val srcFile = pageFile(docId, sourceFileName)
+      if (!srcFile.exists() || !signaturePngFile.exists()) return@withContext null
+      val targetDir = File(stagingDir, docId).apply { mkdirs() }
+      val signedFileName = "signed_${UUID.randomUUID()}.jpg"
+      val outFile = File(targetDir, signedFileName)
+      val ok =
+        ImageProcessor.compositeSignatureOntoPage(
+          sourcePageFile = srcFile,
+          rotationDegrees = sourceRotationDegrees,
+          filter = effectiveFilter,
+          signaturePngFile = signaturePngFile,
+          centerXFraction = centerXFraction,
+          centerYFraction = centerYFraction,
+          widthFraction = widthFraction,
+          signatureRotationDegrees = signatureRotationDegrees,
+          outputFile = outFile,
+        )
+      if (ok) signedFileName else null
     }
 
   suspend fun composeIdCardToStagedPage(
@@ -400,7 +457,11 @@ class DocumentRepository(private val context: Context) {
       ImageProcessor.exportJpegs(specs, targetDir, baseName)
     }
 
-  suspend fun computeStorageStats(documents: List<ScannedDocument>): StorageStats =
+  suspend fun computeStorageStats(
+    documents: List<ScannedDocument>,
+    signaturesCount: Int = 0,
+    signaturesBytes: Long = 0L,
+  ): StorageStats =
     withContext(Dispatchers.IO) {
       val libraryBytes = directorySizeBytes(documentsDir) + (if (indexFile.exists()) indexFile.length() else 0L)
       val exportsBytes = directorySizeBytes(exportsDir)
@@ -408,6 +469,8 @@ class DocumentRepository(private val context: Context) {
         documentCount = documents.size,
         totalPages = documents.sumOf { it.pageCount },
         libraryBytes = libraryBytes,
+        signaturesCount = signaturesCount,
+        signaturesBytes = signaturesBytes,
         exportsBytes = exportsBytes,
       )
     }

@@ -12,6 +12,8 @@ import com.example.data.ImageProcessor
 import com.example.data.LibraryData
 import com.example.data.OcrFailureException
 import com.example.data.OcrPreferences
+import com.example.data.SignatureRepository
+import com.example.data.SignatureStroke
 import com.example.data.TesseractOcrEngine
 import com.example.model.CropQuad
 import com.example.model.MAX_DOCUMENT_PAGES
@@ -21,6 +23,7 @@ import com.example.model.OcrPageResult
 import com.example.model.OcrRange
 import com.example.model.OcrRunResult
 import com.example.model.PendingShare
+import com.example.model.SavedSignature
 import com.example.model.ScanFilter
 import com.example.model.ScannedDocument
 import com.example.model.StorageStats
@@ -46,6 +49,8 @@ sealed interface AppScreen {
   data class DocumentViewer(val pageIndex: Int = 0) : AppScreen
   data class CropPage(val pageIndex: Int) : AppScreen
   data class Ocr(val pageIndex: Int) : AppScreen
+  data class SignaturePad(val pageIndex: Int? = null) : AppScreen
+  data class SignaturePlacement(val pageIndex: Int, val signature: SavedSignature) : AppScreen
   data object IdCardComposer : AppScreen
 }
 
@@ -93,6 +98,7 @@ data class ScannerAppState(
   val storageStats: StorageStats = StorageStats(),
   val hasGeminiApiKey: Boolean = false,
   val ocrState: OcrUiState = OcrUiState(),
+  val savedSignatures: List<SavedSignature> = emptyList(),
 ) {
   val isSelectionMode: Boolean
     get() = selectedDocIds.isNotEmpty()
@@ -134,6 +140,7 @@ data class ScannerAppState(
 class ScannerViewModel(application: Application) : AndroidViewModel(application) {
   private val appContext = application.applicationContext
   private val repository = DocumentRepository(appContext)
+  private val signatureRepository = SignatureRepository(appContext)
   private val ocrPreferences = OcrPreferences(appContext)
   private val tesseractEngine = TesseractOcrEngine(appContext)
   private var ocrJob: Job? = null
@@ -154,12 +161,15 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     viewModelScope.launch {
       repository.cleanupStaleStaging()
       val library = repository.loadLibrary()
-      val stats = repository.computeStorageStats(library.documents)
+      val sigs = signatureRepository.loadSignatures()
+      val sigBytes = signatureRepository.computeSignaturesBytes()
+      val stats = repository.computeStorageStats(library.documents, sigs.size, sigBytes)
       _state.update {
         it.copy(
           isLoadingLibrary = false,
           documents = library.documents,
           folders = library.folders,
+          savedSignatures = sigs,
           storageStats = stats,
           hasGeminiApiKey = ocrPreferences.hasApiKey(),
         )
@@ -174,6 +184,13 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
   }
 
   fun pageFile(docId: String, fileName: String): File = repository.pageFile(docId, fileName)
+
+  fun signatureFile(fileName: String): File = signatureRepository.signatureFile(fileName)
+
+  private suspend fun computeFullStorageStats(docs: List<ScannedDocument>): StorageStats {
+    val sigBytes = signatureRepository.computeSignaturesBytes()
+    return repository.computeStorageStats(docs, _state.value.savedSignatures.size, sigBytes)
+  }
 
   fun selectTab(tab: MainTab) {
     _state.update {
@@ -197,7 +214,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
 
   fun refreshStorageStats() {
     viewModelScope.launch {
-      val stats = repository.computeStorageStats(_state.value.documents)
+      val stats = computeFullStorageStats(_state.value.documents)
       _state.update { it.copy(storageStats = stats) }
     }
   }
@@ -206,7 +223,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     viewModelScope.launch {
       _state.update { it.copy(isBusy = true) }
       repository.clearExports()
-      val stats = repository.computeStorageStats(_state.value.documents)
+      val stats = computeFullStorageStats(_state.value.documents)
       _state.update { it.copy(isBusy = false, storageStats = stats) }
       emitSnackbar(appContext.getString(R.string.exports_cleared_message))
     }
@@ -245,7 +262,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
       ids.forEach { repository.deleteDocumentFiles(it) }
       val updatedDocs = _state.value.documents.filterNot { it.id in ids }
       repository.saveLibrary(LibraryData(documents = updatedDocs, folders = _state.value.folders))
-      val stats = repository.computeStorageStats(updatedDocs)
+      val stats = computeFullStorageStats(updatedDocs)
       _state.update {
         it.copy(
           isBusy = false,
@@ -280,7 +297,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         docs.mapNotNull { doc ->
           repository.exportDocumentPdf(doc)?.absolutePath
         }
-      val stats = repository.computeStorageStats(_state.value.documents)
+      val stats = computeFullStorageStats(_state.value.documents)
       _state.update { it.copy(isBusy = false, storageStats = stats, selectedDocIds = emptySet()) }
       if (pdfPaths.isEmpty()) {
         emitSnackbar(appContext.getString(R.string.batch_share_empty))
@@ -435,7 +452,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
       val updatedDocs = _state.value.documents.filterNot { it.id == docId }
       repository.deleteDocumentFiles(docId)
       repository.saveLibrary(LibraryData(documents = updatedDocs, folders = _state.value.folders))
-      val stats = repository.computeStorageStats(updatedDocs)
+      val stats = computeFullStorageStats(updatedDocs)
       _state.update { current ->
         current.copy(
           isBusy = false,
@@ -485,7 +502,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
       if (buildPdfFirst) {
         repository.exportDocumentPdf(committed)
       }
-      val stats = repository.computeStorageStats(_state.value.documents)
+      val stats = computeFullStorageStats(_state.value.documents)
       _state.update {
         it.copy(
           isBusy = false,
@@ -500,7 +517,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     viewModelScope.launch {
       _state.update { it.copy(isBusy = true, shareSheetDocument = null) }
       val pdfFile = repository.exportDocumentPdf(doc)
-      val stats = repository.computeStorageStats(_state.value.documents)
+      val stats = computeFullStorageStats(_state.value.documents)
       _state.update { it.copy(isBusy = false, storageStats = stats) }
       if (pdfFile != null) {
         _directShareEvents.emit(PendingShare.Pdf(pdfFile.absolutePath, doc.name))
@@ -514,7 +531,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     viewModelScope.launch {
       _state.update { it.copy(isBusy = true, shareSheetDocument = null) }
       val files = repository.exportDocumentJpegs(doc)
-      val stats = repository.computeStorageStats(_state.value.documents)
+      val stats = computeFullStorageStats(_state.value.documents)
       _state.update { it.copy(isBusy = false, storageStats = stats) }
       if (files.isNotEmpty()) {
         _directShareEvents.emit(PendingShare.Jpegs(files.map { it.absolutePath }, doc.name))
@@ -528,7 +545,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     viewModelScope.launch {
       _state.update { it.copy(isBusy = true, shareSheetDocument = null) }
       val files = repository.exportDocumentSeparatePdfs(doc)
-      val stats = repository.computeStorageStats(_state.value.documents)
+      val stats = computeFullStorageStats(_state.value.documents)
       _state.update { it.copy(isBusy = false, storageStats = stats) }
       if (files.isEmpty()) {
         emitSnackbar(appContext.getString(R.string.export_error_generic))
@@ -549,7 +566,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
       _state.update { it.copy(isBusy = true, shareSheetDocument = null) }
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         val result = repository.savePdfToDownloads(doc)
-        val stats = repository.computeStorageStats(_state.value.documents)
+        val stats = computeFullStorageStats(_state.value.documents)
         _state.update { it.copy(isBusy = false, storageStats = stats) }
         if (result != null && result.second != null) {
           emitSnackbar(
@@ -562,7 +579,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
       } else {
         // Android 7-9: avoid broad storage permission via zero-permission SAF CreateDocument
         val pdfFile = repository.exportDocumentPdf(doc)
-        val stats = repository.computeStorageStats(_state.value.documents)
+        val stats = computeFullStorageStats(_state.value.documents)
         _state.update { it.copy(isBusy = false, storageStats = stats) }
         if (pdfFile != null) {
           val safeName = ArabicUtils.sanitizeFileName(doc.name, "document") + ".pdf"
@@ -955,7 +972,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
       }
       _state.update { it.copy(isBusy = true) }
       persistActiveDraftInternal(draft)
-      val stats = repository.computeStorageStats(_state.value.documents)
+      val stats = computeFullStorageStats(_state.value.documents)
       _state.update {
         it.copy(
           isBusy = false,
@@ -1246,7 +1263,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     viewModelScope.launch {
       _state.update { it.copy(isBusy = true) }
       val txtFile = repository.saveOcrTextFile(docName, text)
-      val stats = repository.computeStorageStats(_state.value.documents)
+      val stats = computeFullStorageStats(_state.value.documents)
       _state.update { it.copy(isBusy = false, storageStats = stats) }
       if (txtFile != null) {
         emitSnackbar(
@@ -1266,7 +1283,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
       _state.update { it.copy(isBusy = true) }
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         val result = repository.saveTextToDownloads(docName, text)
-        val stats = repository.computeStorageStats(_state.value.documents)
+        val stats = computeFullStorageStats(_state.value.documents)
         _state.update { it.copy(isBusy = false, storageStats = stats) }
         if (result != null && result.second != null) {
           emitSnackbar(
@@ -1278,7 +1295,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         }
       } else {
         val txtFile = repository.saveOcrTextFile(docName, text)
-        val stats = repository.computeStorageStats(_state.value.documents)
+        val stats = computeFullStorageStats(_state.value.documents)
         _state.update { it.copy(isBusy = false, storageStats = stats) }
         if (txtFile != null) {
           val safeName = ArabicUtils.sanitizeFileName(docName, "document") + "_text.txt"
@@ -1296,11 +1313,217 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
 
   // endregion
 
+  // region Signatures (draw, save up to 10, place, bake, undo)
+
+  fun openSignaturePadFromLibrary() {
+    _state.update { it.copy(screen = AppScreen.SignaturePad(pageIndex = null)) }
+  }
+
+  fun openSignaturePadForPage(pageIndex: Int) {
+    val draft = _state.value.activeDraft ?: return
+    if (pageIndex in draft.document.pages.indices) {
+      _state.update { it.copy(screen = AppScreen.SignaturePad(pageIndex = pageIndex)) }
+    }
+  }
+
+  fun openSignaturePadForLatestDocument() {
+    val latest = _state.value.latestDocument ?: return
+    _state.update {
+      it.copy(
+        activeDraft = ActiveDraft(document = latest, isNewDocument = false, hasUnsavedChanges = false),
+        screen = AppScreen.SignaturePad(pageIndex = 0),
+      )
+    }
+  }
+
+  fun closeSignaturePad(pageIndex: Int?) {
+    if (pageIndex != null && _state.value.activeDraft != null) {
+      _state.update { it.copy(screen = AppScreen.DocumentViewer(pageIndex)) }
+    } else {
+      _state.update { it.copy(screen = AppScreen.MainTabs) }
+      refreshStorageStats()
+    }
+  }
+
+  fun saveSignatureAndMaybePlace(
+    pageIndex: Int?,
+    strokes: List<SignatureStroke>,
+    canvasWidthPx: Int,
+    canvasHeightPx: Int,
+  ) {
+    if (strokes.isEmpty()) {
+      emitSnackbar(appContext.getString(R.string.signature_draw_empty_error))
+      return
+    }
+    viewModelScope.launch {
+      _state.update { it.copy(isBusy = true) }
+      val saved = signatureRepository.saveSignatureFromStrokes(strokes, canvasWidthPx, canvasHeightPx)
+      val updatedList = signatureRepository.loadSignatures()
+      val sigBytes = signatureRepository.computeSignaturesBytes()
+      val stats = repository.computeStorageStats(_state.value.documents, updatedList.size, sigBytes)
+      if (saved == null) {
+        _state.update { it.copy(isBusy = false, savedSignatures = updatedList, storageStats = stats) }
+        emitSnackbar(appContext.getString(R.string.signature_save_error))
+        return@launch
+      }
+      _state.update { current ->
+        val nextScreen =
+          if (pageIndex != null && current.activeDraft != null) {
+            AppScreen.SignaturePlacement(pageIndex, saved)
+          } else {
+            current.screen
+          }
+        current.copy(
+          isBusy = false,
+          savedSignatures = updatedList,
+          storageStats = stats,
+          screen = nextScreen,
+        )
+      }
+      emitSnackbar(appContext.getString(R.string.signature_saved_message))
+    }
+  }
+
+  fun selectSavedSignature(pageIndex: Int?, signature: SavedSignature) {
+    val active = _state.value.activeDraft
+    if (pageIndex != null && active != null && pageIndex in active.document.pages.indices) {
+      _state.update { it.copy(screen = AppScreen.SignaturePlacement(pageIndex, signature)) }
+      return
+    }
+    val latest = _state.value.latestDocument
+    if (latest != null && latest.pages.isNotEmpty()) {
+      _state.update {
+        it.copy(
+          activeDraft = ActiveDraft(document = latest, isNewDocument = false, hasUnsavedChanges = false),
+          screen = AppScreen.SignaturePlacement(0, signature),
+        )
+      }
+    }
+  }
+
+  fun deleteSavedSignature(signatureId: String) {
+    viewModelScope.launch {
+      val updatedList = signatureRepository.deleteSignature(signatureId)
+      val sigBytes = signatureRepository.computeSignaturesBytes()
+      val stats = repository.computeStorageStats(_state.value.documents, updatedList.size, sigBytes)
+      _state.update { it.copy(savedSignatures = updatedList, storageStats = stats) }
+      emitSnackbar(appContext.getString(R.string.signature_deleted_message))
+    }
+  }
+
+  fun cancelSignaturePlacement(pageIndex: Int) {
+    _state.update { it.copy(screen = AppScreen.SignaturePad(pageIndex = pageIndex)) }
+  }
+
+  fun applySignatureToPage(
+    pageIndex: Int,
+    signature: SavedSignature,
+    centerXFraction: Float,
+    centerYFraction: Float,
+    widthFraction: Float,
+    signatureRotationDegrees: Float,
+  ) {
+    val draft = _state.value.activeDraft ?: return
+    val targetPage = draft.document.pages.getOrNull(pageIndex) ?: return
+    val sigFile = signatureRepository.signatureFile(signature.fileName)
+    if (!sigFile.exists()) {
+      emitSnackbar(appContext.getString(R.string.signature_apply_error))
+      return
+    }
+
+    viewModelScope.launch {
+      _state.update { it.copy(isBusy = true) }
+      val signedFileName =
+        repository.saveSignedPage(
+          docId = draft.document.id,
+          sourceFileName = targetPage.fileName,
+          sourceRotationDegrees = targetPage.rotationDegrees,
+          effectiveFilter = targetPage.effectiveFilter(draft.document.filter),
+          signaturePngFile = sigFile,
+          centerXFraction = centerXFraction,
+          centerYFraction = centerYFraction,
+          widthFraction = widthFraction,
+          signatureRotationDegrees = signatureRotationDegrees,
+        )
+      if (signedFileName == null) {
+        _state.update { it.copy(isBusy = false) }
+        emitSnackbar(appContext.getString(R.string.signature_apply_error))
+        return@launch
+      }
+
+      _state.update { current ->
+        val currentDraft = current.activeDraft ?: return@update current.copy(isBusy = false)
+        val pages =
+          currentDraft.document.pages.mapIndexed { idx, p ->
+            if (idx == pageIndex) {
+              p.copy(
+                fileName = signedFileName,
+                rotationDegrees = 0,
+                filterOverride = ScanFilter.ORIGINAL,
+                preSignatureFileName = p.preSignatureFileName ?: p.fileName,
+                preSignatureRotationDegrees =
+                  if (p.hasPreSignatureBackup) p.preSignatureRotationDegrees else p.rotationDegrees,
+                preSignatureFilterOverride =
+                  if (p.hasPreSignatureBackup) p.preSignatureFilterOverride else p.filterOverride,
+                isSigned = true,
+                signatureCount = p.signatureCount + 1,
+              )
+            } else p
+          }
+        current.copy(
+          isBusy = false,
+          screen = AppScreen.DocumentViewer(pageIndex),
+          activeDraft =
+            currentDraft.copy(
+              document = currentDraft.document.copy(pages = pages),
+              hasUnsavedChanges = true,
+            ),
+        )
+      }
+      emitSnackbar(appContext.getString(R.string.signature_applied_message))
+    }
+  }
+
+  fun undoSignatureOnPage(pageIndex: Int) {
+    val draft = _state.value.activeDraft ?: return
+    val targetPage = draft.document.pages.getOrNull(pageIndex) ?: return
+    val backupFileName = targetPage.preSignatureFileName ?: return
+    _state.update { current ->
+      val currentDraft = current.activeDraft ?: return@update current
+      val pages =
+        currentDraft.document.pages.mapIndexed { idx, p ->
+          if (idx == pageIndex) {
+            p.copy(
+              fileName = backupFileName,
+              rotationDegrees = p.preSignatureRotationDegrees,
+              filterOverride = p.preSignatureFilterOverride,
+              preSignatureFileName = null,
+              preSignatureRotationDegrees = 0,
+              preSignatureFilterOverride = null,
+              isSigned = false,
+              signatureCount = 0,
+            )
+          } else p
+        }
+      current.copy(
+        screen = AppScreen.DocumentViewer(pageIndex),
+        activeDraft =
+          currentDraft.copy(
+            document = currentDraft.document.copy(pages = pages),
+            hasUnsavedChanges = true,
+          ),
+      )
+    }
+    emitSnackbar(appContext.getString(R.string.signature_restored_message))
+  }
+
+  // endregion
+
   private fun persistLibrary() {
     val snapshot = _state.value
     viewModelScope.launch {
       repository.saveLibrary(LibraryData(documents = snapshot.documents, folders = snapshot.folders))
-      val stats = repository.computeStorageStats(snapshot.documents)
+      val stats = computeFullStorageStats(snapshot.documents)
       _state.update { it.copy(storageStats = stats) }
     }
   }

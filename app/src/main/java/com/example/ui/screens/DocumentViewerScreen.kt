@@ -34,10 +34,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.RotateLeft
 import androidx.compose.material.icons.automirrored.rounded.RotateRight
+import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.Crop
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.PhotoLibrary
@@ -125,6 +127,8 @@ fun DocumentViewerScreen(
   onDeleteDocumentRequest: () -> Unit,
   onSaveLibraryClick: () -> Unit,
   onOcrClick: (Int) -> Unit,
+  onSignatureClick: (Int) -> Unit,
+  onUndoSignatureRequest: (Int) -> Unit,
   onShareClick: () -> Unit,
   onSavePdfClick: () -> Unit,
 ) {
@@ -243,6 +247,25 @@ fun DocumentViewerScreen(
                   onOcrClick(safeIndex)
                 },
               )
+              DropdownMenuItem(
+                text = { Text(stringResource(R.string.tool_signature)) },
+                leadingIcon = { Icon(Icons.Outlined.Draw, contentDescription = null) },
+                enabled = currentPage != null,
+                onClick = {
+                  showOverflowMenu = false
+                  onSignatureClick(safeIndex)
+                },
+              )
+              if (currentPage != null && currentPage.isSigned && currentPage.hasPreSignatureBackup) {
+                DropdownMenuItem(
+                  text = { Text(stringResource(R.string.signature_undo_action)) },
+                  leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = null) },
+                  onClick = {
+                    showOverflowMenu = false
+                    onUndoSignatureRequest(safeIndex)
+                  },
+                )
+              }
               DropdownMenuItem(
                 text = { Text(stringResource(R.string.save_to_library)) },
                 leadingIcon = { Icon(Icons.Outlined.Save, contentDescription = null) },
@@ -471,6 +494,22 @@ fun DocumentViewerScreen(
                         )
                       }
                     }
+                    if (page.isSigned) {
+                      Surface(
+                        shape = CircleShape,
+                        color = Color(0xFF1D4ED8),
+                        modifier = Modifier.align(Alignment.TopEnd).padding(3.dp).size(18.dp).testTag("thumb_signed_badge_${index + 1}"),
+                      ) {
+                        Box(contentAlignment = Alignment.Center) {
+                          Icon(
+                            imageVector = Icons.Outlined.Draw,
+                            contentDescription = stringResource(R.string.signature_page_signed),
+                            tint = Color.White,
+                            modifier = Modifier.size(11.dp),
+                          )
+                        }
+                      }
+                    }
                     if (!page.label.isNullOrBlank()) {
                       Surface(
                         color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.92f),
@@ -549,10 +588,65 @@ fun DocumentViewerScreen(
       }
     },
   ) { innerPadding ->
-    Box(
+    Column(
       modifier = Modifier.fillMaxSize().padding(innerPadding).background(Color(0xFF0F172A)),
-      contentAlignment = Alignment.Center,
     ) {
+      // Small signed status line under the viewer toolbar for signed pages
+      if (currentPage != null && currentPage.isSigned) {
+        Surface(
+          color = Color(0xFF1E3A8A).copy(alpha = 0.85f),
+          modifier = Modifier.fillMaxWidth().testTag("viewer_signed_indicator"),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Outlined.Draw,
+                contentDescription = null,
+                tint = Color(0xFFBFDBFE),
+                modifier = Modifier.size(15.dp),
+              )
+              Text(
+                text = stringResource(R.string.signature_page_signed),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White,
+              )
+            }
+            if (currentPage.hasPreSignatureBackup) {
+              TextButton(
+                onClick = { onUndoSignatureRequest(safeIndex) },
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                modifier = Modifier.height(48.dp).testTag("viewer_undo_signature_button"),
+              ) {
+                Icon(
+                  imageVector = Icons.AutoMirrored.Rounded.Undo,
+                  contentDescription = null,
+                  tint = Color(0xFFBFDBFE),
+                  modifier = Modifier.size(15.dp),
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                  text = stringResource(R.string.signature_undo_action),
+                  style = MaterialTheme.typography.labelSmall,
+                  color = Color(0xFFBFDBFE),
+                )
+              }
+            }
+          }
+        }
+      }
+
+      Box(
+        modifier = Modifier.weight(1f).fillMaxWidth().background(Color(0xFF0F172A)),
+        contentAlignment = Alignment.Center,
+      ) {
       if (currentPage == null) {
         Column(
           modifier = Modifier.padding(32.dp),
@@ -669,6 +763,7 @@ fun DocumentViewerScreen(
             }
           }
         }
+      }
       }
     }
   }

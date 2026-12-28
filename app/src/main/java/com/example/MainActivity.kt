@@ -89,6 +89,7 @@ import com.example.model.IdCardSide
 import com.example.model.MAX_DOCUMENT_PAGES
 import com.example.model.MainTab
 import com.example.model.PendingShare
+import com.example.model.SavedSignature
 import com.example.model.ScanLaunchMode
 import com.example.model.ScannedDocument
 import com.example.ui.AppScreen
@@ -105,6 +106,8 @@ import com.example.ui.screens.HomeDashboardTab
 import com.example.ui.screens.IdCardScreen
 import com.example.ui.screens.MeTab
 import com.example.ui.screens.OcrScreen
+import com.example.ui.screens.SignaturePadScreen
+import com.example.ui.screens.SignaturePlacementScreen
 import com.example.ui.screens.ToolsTab
 import com.example.ui.theme.AnsScanTheme
 import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
@@ -128,6 +131,8 @@ private sealed interface ActiveDialog {
   data object ConfirmDiscardDraft : ActiveDialog
   data object ConfirmClearExports : ActiveDialog
   data object ConfirmDeleteApiKey : ActiveDialog
+  data class ConfirmUndoSignature(val pageIndex: Int) : ActiveDialog
+  data class ConfirmDeleteSignature(val signature: SavedSignature) : ActiveDialog
 }
 
 class MainActivity : ComponentActivity() {
@@ -517,6 +522,7 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
                   onScanClick = { startScanner(ScanLaunchMode.NEW_DOCUMENT) },
                   onImportImagesClick = { startImageImport(ScanLaunchMode.NEW_DOCUMENT) },
                   onIdCardClick = viewModel::openIdCardComposer,
+                  onSignatureClick = viewModel::openSignaturePadFromLibrary,
                   onPdfToolsClick = viewModel::openPdfToolsForLatestDocument,
                   onNewFolderClick = {
                     dialogError = null
@@ -574,6 +580,7 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
                   onScanClick = { startScanner(ScanLaunchMode.NEW_DOCUMENT) },
                   onImportImagesClick = { startImageImport(ScanLaunchMode.NEW_DOCUMENT) },
                   onIdCardClick = viewModel::openIdCardComposer,
+                  onSignatureClick = viewModel::openSignaturePadFromLibrary,
                   onPdfToolsClick = viewModel::openPdfToolsForLatestDocument,
                   onNewFolderClick = {
                     dialogError = null
@@ -651,6 +658,8 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
             },
             onSaveLibraryClick = viewModel::saveActiveDraftAndExit,
             onOcrClick = viewModel::openOcrScreen,
+            onSignatureClick = viewModel::openSignaturePadForPage,
+            onUndoSignatureRequest = { idx -> activeDialog = ActiveDialog.ConfirmUndoSignature(idx) },
             onShareClick = { viewModel.saveActiveDraftAndOpenShareSheet(buildPdfFirst = false) },
             onSavePdfClick = { viewModel.saveActiveDraftAndOpenShareSheet(buildPdfFirst = true) },
           )
@@ -700,6 +709,53 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
             onShareText = viewModel::shareOcrPlainText,
             onSaveTextFile = viewModel::saveOcrTextFile,
             onSaveTextToDownloads = viewModel::saveOcrTextToDownloads,
+          )
+        }
+      }
+
+      is AppScreen.SignaturePad -> {
+        val draft = state.activeDraft
+        val docTitle = if (screen.pageIndex != null) draft?.document?.name else null
+        SignaturePadScreen(
+          documentTitle = docTitle,
+          canSignLatestDoc = state.latestDocument != null,
+          savedSignatures = state.savedSignatures,
+          signatureFileProvider = viewModel::signatureFile,
+          snackbarHostState = snackbarHostState,
+          onBackClick = { viewModel.closeSignaturePad(screen.pageIndex) },
+          onSaveStrokes = { strokes, w, h ->
+            viewModel.saveSignatureAndMaybePlace(screen.pageIndex, strokes, w, h)
+          },
+          onSelectSavedSignature = { sig ->
+            viewModel.selectSavedSignature(screen.pageIndex, sig)
+          },
+          onDeleteSignatureRequest = { sig ->
+            activeDialog = ActiveDialog.ConfirmDeleteSignature(sig)
+          },
+          onSignLatestDocumentClick = viewModel::openSignaturePadForLatestDocument,
+        )
+      }
+
+      is AppScreen.SignaturePlacement -> {
+        val draft = state.activeDraft
+        val targetPage = draft?.document?.pages?.getOrNull(screen.pageIndex)
+        if (draft != null && targetPage != null) {
+          SignaturePlacementScreen(
+            pageFile = viewModel.pageFile(draft.document.id, targetPage.fileName),
+            pageRotationDegrees = targetPage.rotationDegrees,
+            effectiveFilter = targetPage.effectiveFilter(draft.document.filter),
+            signaturePngFile = viewModel.signatureFile(screen.signature.fileName),
+            onCancel = { viewModel.cancelSignaturePlacement(screen.pageIndex) },
+            onApply = { cx, cy, widthFrac, rotation ->
+              viewModel.applySignatureToPage(
+                pageIndex = screen.pageIndex,
+                signature = screen.signature,
+                centerXFraction = cx,
+                centerYFraction = cy,
+                widthFraction = widthFrac,
+                signatureRotationDegrees = rotation,
+              )
+            },
           )
         }
       }
@@ -963,6 +1019,33 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
         onConfirm = {
           activeDialog = null
           viewModel.deleteGeminiApiKey()
+        },
+      )
+    }
+
+    is ActiveDialog.ConfirmUndoSignature -> {
+      ConfirmActionDialog(
+        title = stringResource(R.string.confirm_undo_signature_title),
+        message = stringResource(R.string.confirm_undo_signature_message),
+        confirmLabel = stringResource(R.string.signature_undo_action),
+        isDestructive = false,
+        onDismiss = { activeDialog = null },
+        onConfirm = {
+          activeDialog = null
+          viewModel.undoSignatureOnPage(dialog.pageIndex)
+        },
+      )
+    }
+
+    is ActiveDialog.ConfirmDeleteSignature -> {
+      ConfirmActionDialog(
+        title = stringResource(R.string.confirm_delete_signature_title),
+        message = stringResource(R.string.confirm_delete_signature_message),
+        confirmLabel = stringResource(R.string.delete),
+        onDismiss = { activeDialog = null },
+        onConfirm = {
+          activeDialog = null
+          viewModel.deleteSavedSignature(dialog.signature.id)
         },
       )
     }

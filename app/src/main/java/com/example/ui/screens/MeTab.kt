@@ -329,6 +329,10 @@ fun MeTab(
               ArabicUtils.formatFileSize(context, stats.libraryBytes),
             )
             MeStatRow(
+              stringResource(R.string.storage_signatures_size_label),
+              ArabicUtils.formatFileSize(context, stats.signaturesBytes),
+            )
+            MeStatRow(
               stringResource(R.string.storage_exports_size_label),
               ArabicUtils.formatFileSize(context, stats.exportsBytes),
             )
