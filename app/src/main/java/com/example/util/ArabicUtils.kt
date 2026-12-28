@@ -2,6 +2,7 @@ package com.example.util
 
 import android.content.Context
 import com.example.R
+import java.text.DateFormatSymbols
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -44,6 +45,16 @@ object ArabicUtils {
 
   fun formatArabicDate(epochMillis: Long): String {
     val formatter = SimpleDateFormat("d MMMM yyyy", ARABIC_LOCALE)
+    return formatter.format(Date(epochMillis))
+  }
+
+  fun formatArabicDateTime(epochMillis: Long): String {
+    val symbols = DateFormatSymbols.getInstance(ARABIC_LOCALE).apply {
+      amPmStrings = arrayOf("ص", "م")
+    }
+    val formatter = SimpleDateFormat("d MMMM yyyy • h:mm a", ARABIC_LOCALE).apply {
+      dateFormatSymbols = symbols
+    }
     return formatter.format(Date(epochMillis))
   }
 

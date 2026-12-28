@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -20,19 +21,24 @@ import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Build
@@ -44,6 +50,7 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Folder
@@ -57,8 +64,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -82,6 +87,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
@@ -108,16 +115,22 @@ import com.example.ui.components.SetDocumentLockDialog
 import com.example.ui.components.ShareExportSheet
 import com.example.ui.components.TextInputDialog
 import com.example.ui.screens.CropScreen
+import com.example.ui.screens.DateStampScreen
 import com.example.ui.screens.DocumentViewerScreen
 import com.example.ui.screens.FilesTab
 import com.example.ui.screens.HomeDashboardTab
 import com.example.ui.screens.IdCardScreen
 import com.example.ui.screens.MeTab
 import com.example.ui.screens.OcrScreen
+import com.example.ui.screens.QrResultScreen
 import com.example.ui.screens.SignaturePadScreen
 import com.example.ui.screens.SignaturePlacementScreen
 import com.example.ui.screens.ToolsTab
+import com.example.ui.screens.isSafeHttpUrl
 import com.example.ui.theme.AnsScanTheme
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
@@ -141,6 +154,8 @@ private sealed interface ActiveDialog {
   data object ConfirmDeleteApiKey : ActiveDialog
   data class ConfirmUndoSignature(val pageIndex: Int) : ActiveDialog
   data class ConfirmDeleteSignature(val signature: SavedSignature) : ActiveDialog
+  data class ConfirmUndoDateStamp(val pageIndex: Int) : ActiveDialog
+  data object ConfirmClearBarcodeHistory : ActiveDialog
 }
 
 class MainActivity : ComponentActivity() {
@@ -148,7 +163,10 @@ class MainActivity : ComponentActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
-    enableEdgeToEdge()
+    enableEdgeToEdge(
+      statusBarStyle = SystemBarStyle.dark(android.graphics.Color.parseColor("#121315")),
+      navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.parseColor("#1E2023")),
+    )
     setContent {
       CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         AnsScanTheme {
@@ -371,6 +389,35 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
     )
   }
 
+  val startQrScanner: () -> Unit = {
+    val activity = context as? Activity
+    if (activity == null) {
+      viewModel.onQrUnavailable()
+    } else {
+      try {
+        val options =
+          GmsBarcodeScannerOptions.Builder()
+            .setBarcodeFormats(Barcode.FORMAT_ALL_FORMATS)
+            .build()
+        GmsBarcodeScanning.getClient(activity, options)
+          .startScan()
+          .addOnSuccessListener { barcode ->
+            val raw = barcode.rawValue
+            if (raw.isNullOrBlank()) {
+              viewModel.notifyQrEmptyResult()
+            } else {
+              val formatLabel = barcodeFormatLabel(context, barcode.format)
+              viewModel.onBarcodeScanned(rawValue = raw, formatLabel = formatLabel)
+            }
+          }
+          .addOnCanceledListener { viewModel.onQrCancelled() }
+          .addOnFailureListener { viewModel.onQrUnavailable() }
+      } catch (_: Exception) {
+        viewModel.onQrUnavailable()
+      }
+    }
+  }
+
   // Exit selection mode on back press in Files tab
   BackHandler(enabled = state.screen is AppScreen.MainTabs && state.isSelectionMode) {
     viewModel.clearSelection()
@@ -502,29 +549,11 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
                 onDeleteClick = { activeDialog = ActiveDialog.ConfirmBatchDelete },
               )
             } else {
-              NavigationBar(
-                containerColor = MaterialTheme.colorScheme.surface,
-                tonalElevation = 3.dp,
-                modifier = Modifier.testTag("main_bottom_nav"),
-              ) {
-                MainTab.entries.forEach { tab ->
-                  val selected = state.currentTab == tab
-                  val icon =
-                    when (tab) {
-                      MainTab.HOME -> if (selected) Icons.Rounded.Home else Icons.Outlined.Home
-                      MainTab.FILES -> if (selected) Icons.Rounded.Folder else Icons.Outlined.Folder
-                      MainTab.TOOLS -> if (selected) Icons.Rounded.Build else Icons.Outlined.Build
-                      MainTab.ME -> if (selected) Icons.Rounded.Person else Icons.Outlined.Person
-                    }
-                  NavigationBarItem(
-                    selected = selected,
-                    onClick = { viewModel.selectTab(tab) },
-                    icon = { Icon(icon, contentDescription = stringResource(tab.labelRes)) },
-                    label = { Text(stringResource(tab.labelRes), maxLines = 1) },
-                    modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}"),
-                  )
-                }
-              }
+              AnsBottomNavBar(
+                currentTab = state.currentTab,
+                onSelectTab = viewModel::selectTab,
+                onCenterScanClick = { startScanner(ScanLaunchMode.NEW_DOCUMENT) },
+              )
             }
           },
         ) { innerPadding ->
@@ -537,8 +566,10 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
                   onSearchChange = viewModel::onSearchQueryChange,
                   onScanClick = { startScanner(ScanLaunchMode.NEW_DOCUMENT) },
                   onImportImagesClick = { startImageImport(ScanLaunchMode.NEW_DOCUMENT) },
+                  onQrScannerClick = startQrScanner,
                   onIdCardClick = viewModel::openIdCardComposer,
                   onSignatureClick = viewModel::openSignaturePadFromLibrary,
+                  onDateStampClick = viewModel::openDateStampForLatestDocument,
                   onPdfToolsClick = viewModel::openPdfToolsForLatestDocument,
                   onNewFolderClick = {
                     dialogError = null
@@ -613,8 +644,10 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
                 ToolsTab(
                   onScanClick = { startScanner(ScanLaunchMode.NEW_DOCUMENT) },
                   onImportImagesClick = { startImageImport(ScanLaunchMode.NEW_DOCUMENT) },
+                  onQrScannerClick = startQrScanner,
                   onIdCardClick = viewModel::openIdCardComposer,
                   onSignatureClick = viewModel::openSignaturePadFromLibrary,
+                  onDateStampClick = viewModel::openDateStampForLatestDocument,
                   onPdfToolsClick = viewModel::openPdfToolsForLatestDocument,
                   onNewFolderClick = {
                     dialogError = null
@@ -694,6 +727,8 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
             onOcrClick = viewModel::openOcrScreen,
             onSignatureClick = viewModel::openSignaturePadForPage,
             onUndoSignatureRequest = { idx -> activeDialog = ActiveDialog.ConfirmUndoSignature(idx) },
+            onDateStampClick = viewModel::openDateStampForPage,
+            onUndoDateStampRequest = { idx -> activeDialog = ActiveDialog.ConfirmUndoDateStamp(idx) },
             onExportLongImageClick = viewModel::exportActiveDraftAsLongImage,
             onLockToggleClick = { viewModel.requestLockOrUnlockDocument(draft.document) },
             onShareClick = { viewModel.saveActiveDraftAndOpenShareSheet(buildPdfFirst = false) },
@@ -794,6 +829,60 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
             },
           )
         }
+      }
+
+      is AppScreen.DateStamp -> {
+        val draft = state.activeDraft
+        val targetPage = draft?.document?.pages?.getOrNull(screen.pageIndex)
+        if (draft != null && targetPage != null) {
+          DateStampScreen(
+            pageFile = viewModel.pageFile(draft.document.id, targetPage.fileName),
+            pageRotationDegrees = targetPage.rotationDegrees,
+            effectiveFilter = targetPage.effectiveFilter(draft.document.filter),
+            onCancel = { viewModel.closeDateStamp(screen.pageIndex) },
+            onApply = { stampText, corner, size ->
+              viewModel.applyDateStampToPage(
+                pageIndex = screen.pageIndex,
+                stampText = stampText,
+                corner = corner,
+                size = size,
+              )
+            },
+          )
+        }
+      }
+
+      AppScreen.QrResult -> {
+        QrResultScreen(
+          activeRecord = state.activeBarcodeRecord,
+          history = state.barcodeHistory,
+          snackbarHostState = snackbarHostState,
+          onBackClick = viewModel::closeQrResult,
+          onScanAgainClick = startQrScanner,
+          onSelectHistoryItem = viewModel::selectBarcodeHistoryItem,
+          onCopyClick = { value ->
+            val clipboard =
+              context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            clipboard?.setPrimaryClip(ClipData.newPlainText("QR", value))
+            viewModel.notifyQrCopied()
+          },
+          onOpenBrowserClick = { url ->
+            if (!isSafeHttpUrl(url)) {
+              viewModel.notifyQrOpenUrlError()
+            } else {
+              val opened =
+                try {
+                  context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url.trim())))
+                  true
+                } catch (_: Exception) {
+                  false
+                }
+              if (!opened) viewModel.notifyQrOpenUrlError()
+            }
+          },
+          onShareClick = viewModel::shareBarcodeValue,
+          onClearHistoryRequest = { activeDialog = ActiveDialog.ConfirmClearBarcodeHistory },
+        )
       }
 
       AppScreen.IdCardComposer -> {
@@ -1175,9 +1264,187 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
       )
     }
 
+    is ActiveDialog.ConfirmUndoDateStamp -> {
+      ConfirmActionDialog(
+        title = stringResource(R.string.confirm_undo_stamp_title),
+        message = stringResource(R.string.confirm_undo_stamp_message),
+        confirmLabel = stringResource(R.string.stamp_undo_action),
+        isDestructive = false,
+        onDismiss = { activeDialog = null },
+        onConfirm = {
+          activeDialog = null
+          viewModel.undoDateStampOnPage(dialog.pageIndex)
+        },
+      )
+    }
+
+    ActiveDialog.ConfirmClearBarcodeHistory -> {
+      ConfirmActionDialog(
+        title = stringResource(R.string.qr_clear_history_title),
+        message = stringResource(R.string.qr_clear_history_message),
+        confirmLabel = stringResource(R.string.qr_clear_history),
+        onDismiss = { activeDialog = null },
+        onConfirm = {
+          activeDialog = null
+          viewModel.clearBarcodeHistory()
+        },
+      )
+    }
+
     null -> Unit
   }
 }
+
+@Composable
+private fun AnsBottomNavBar(
+  currentTab: MainTab,
+  onSelectTab: (MainTab) -> Unit,
+  onCenterScanClick: () -> Unit,
+) {
+  Box(
+    modifier = Modifier.fillMaxWidth().testTag("main_bottom_nav"),
+    contentAlignment = Alignment.BottomCenter,
+  ) {
+    Surface(
+      color = MaterialTheme.colorScheme.surface,
+      shadowElevation = 8.dp,
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding()) {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+        Row(
+          modifier = Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 4.dp),
+          horizontalArrangement = Arrangement.SpaceAround,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          AnsBottomNavTabItem(
+            tab = MainTab.HOME,
+            selected = currentTab == MainTab.HOME,
+            onClick = { onSelectTab(MainTab.HOME) },
+            modifier = Modifier.weight(1f),
+          )
+          AnsBottomNavTabItem(
+            tab = MainTab.FILES,
+            selected = currentTab == MainTab.FILES,
+            onClick = { onSelectTab(MainTab.FILES) },
+            modifier = Modifier.weight(1f),
+          )
+          Spacer(modifier = Modifier.width(68.dp))
+          AnsBottomNavTabItem(
+            tab = MainTab.TOOLS,
+            selected = currentTab == MainTab.TOOLS,
+            onClick = { onSelectTab(MainTab.TOOLS) },
+            modifier = Modifier.weight(1f),
+          )
+          AnsBottomNavTabItem(
+            tab = MainTab.ME,
+            selected = currentTab == MainTab.ME,
+            onClick = { onSelectTab(MainTab.ME) },
+            modifier = Modifier.weight(1f),
+          )
+        }
+      }
+    }
+
+    // Raised circular center camera button docked between «الملفات» and «الأدوات»
+    Surface(
+      onClick = onCenterScanClick,
+      shape = CircleShape,
+      color = MaterialTheme.colorScheme.primary,
+      contentColor = MaterialTheme.colorScheme.onPrimary,
+      shadowElevation = 10.dp,
+      border = BorderStroke(3.dp, MaterialTheme.colorScheme.background),
+      modifier =
+        Modifier.align(Alignment.TopCenter)
+          .offset(y = (-22).dp)
+          .size(60.dp)
+          .testTag("nav_center_scan_button"),
+    ) {
+      Box(contentAlignment = Alignment.Center) {
+        Icon(
+          imageVector = Icons.Rounded.CameraAlt,
+          contentDescription = stringResource(R.string.nav_center_scan_cd),
+          modifier = Modifier.size(28.dp),
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun AnsBottomNavTabItem(
+  tab: MainTab,
+  selected: Boolean,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val icon =
+    when (tab) {
+      MainTab.HOME -> if (selected) Icons.Rounded.Home else Icons.Outlined.Home
+      MainTab.FILES -> if (selected) Icons.Rounded.Folder else Icons.Outlined.Folder
+      MainTab.TOOLS -> if (selected) Icons.Rounded.Build else Icons.Outlined.Build
+      MainTab.ME -> if (selected) Icons.Rounded.Person else Icons.Outlined.Person
+    }
+  val contentColor =
+    if (selected) MaterialTheme.colorScheme.primary
+    else MaterialTheme.colorScheme.onSurfaceVariant
+
+  Surface(
+    onClick = onClick,
+    color = Color.Transparent,
+    shape = RoundedCornerShape(12.dp),
+    modifier = modifier.height(54.dp).testTag("nav_tab_${tab.name.lowercase()}"),
+  ) {
+    Column(
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.Center,
+      modifier = Modifier.fillMaxSize(),
+    ) {
+      Box(
+        modifier =
+          Modifier.background(
+            color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+            shape = RoundedCornerShape(10.dp),
+          ).padding(horizontal = 12.dp, vertical = 3.dp),
+        contentAlignment = Alignment.Center,
+      ) {
+        Icon(
+          imageVector = icon,
+          contentDescription = stringResource(tab.labelRes),
+          tint = contentColor,
+          modifier = Modifier.size(22.dp),
+        )
+      }
+      Spacer(modifier = Modifier.height(2.dp))
+      Text(
+        text = stringResource(tab.labelRes),
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+        color = contentColor,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+  }
+}
+
+private fun barcodeFormatLabel(context: Context, format: Int): String =
+  when (format) {
+    Barcode.FORMAT_QR_CODE -> "QR Code"
+    Barcode.FORMAT_EAN_13 -> "EAN-13"
+    Barcode.FORMAT_EAN_8 -> "EAN-8"
+    Barcode.FORMAT_UPC_A -> "UPC-A"
+    Barcode.FORMAT_UPC_E -> "UPC-E"
+    Barcode.FORMAT_CODE_128 -> "Code 128"
+    Barcode.FORMAT_CODE_39 -> "Code 39"
+    Barcode.FORMAT_CODE_93 -> "Code 93"
+    Barcode.FORMAT_CODABAR -> "Codabar"
+    Barcode.FORMAT_ITF -> "ITF"
+    Barcode.FORMAT_PDF417 -> "PDF417"
+    Barcode.FORMAT_AZTEC -> "Aztec"
+    Barcode.FORMAT_DATA_MATRIX -> "Data Matrix"
+    else -> context.getString(R.string.qr_format_unknown)
+  }
 
 @Composable
 private fun BatchSelectionBar(

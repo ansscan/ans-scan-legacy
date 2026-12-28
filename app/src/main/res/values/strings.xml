@@ -101,6 +101,8 @@
     <string name="filters_label">الفلتر</string>
     <string name="filter_original">الأصلي</string>
     <string name="filter_auto">تلقائي</string>
+    <string name="filter_brighten">تفتيح</string>
+    <string name="filter_enhance">التحسين</string>
     <string name="filter_color_scan">مسح ضوئي</string>
     <string name="filter_grayscale">رمادي</string>
     <string name="filter_bw">أبيض وأسود</string>
@@ -382,6 +384,58 @@
         <item quantity="many">اتقفل %1$d مستند</item>
         <item quantity="other">اتقفل %1$d مستند</item>
     </plurals>
+
+    <!-- QR & Barcode Scanner -->
+    <string name="tool_qr_scanner">مسح QR وباركود</string>
+    <string name="tool_qr_scanner_desc">اقرأ رموز QR والباركود بدون إذن كاميرا ودون إنترنت</string>
+    <string name="qr_result_title">نتيجة المسح</string>
+    <string name="qr_value_label">المحتوى</string>
+    <string name="qr_format_label">النوع</string>
+    <string name="qr_time_label">الوقت</string>
+    <string name="qr_copy">نسخ</string>
+    <string name="qr_copied">تم نسخ المحتوى</string>
+    <string name="qr_open_browser">فتح في المتصفح</string>
+    <string name="qr_share">مشاركة</string>
+    <string name="qr_done">تم</string>
+    <string name="qr_scan_again">مسح رمز آخر</string>
+    <string name="qr_history_title">آخر %1$d مسحات</string>
+    <string name="qr_history_empty">لا يوجد سجل مسح حتى الآن</string>
+    <string name="qr_clear_history">مسح السجل</string>
+    <string name="qr_clear_history_title">مسح سجل QR والباركود؟</string>
+    <string name="qr_clear_history_message">سيتم حذف جميع عمليات مسح QR والباركود المحفوظة محلياً.</string>
+    <string name="qr_history_cleared">تم مسح السجل</string>
+    <string name="qr_unavailable">خدمة مسح QR والباركود غير متاحة على هذا الجهاز حالياً</string>
+    <string name="qr_cancelled">تم إلغاء المسح</string>
+    <string name="qr_empty_result">لم يتم العثور على محتوى داخل الرمز</string>
+    <string name="qr_share_chooser">مشاركة محتوى الرمز</string>
+    <string name="qr_format_unknown">أخرى</string>
+    <string name="qr_open_url_error">تعذّر فتح الرابط</string>
+    <string name="nav_center_scan_cd">مسح مستند بالكاميرا</string>
+
+    <!-- Date Stamp -->
+    <string name="tool_date_stamp">ختم التاريخ</string>
+    <string name="tool_date_stamp_desc">أضف ختم التاريخ والوقت وملاحظة قصيرة على الصفحة</string>
+    <string name="stamp_screen_title">ختم التاريخ</string>
+    <string name="stamp_corner_label">الموضع</string>
+    <string name="stamp_corner_top_right">أعلى اليمين</string>
+    <string name="stamp_corner_top_left">أعلى اليسار</string>
+    <string name="stamp_corner_bottom_right">أسفل اليمين</string>
+    <string name="stamp_corner_bottom_left">أسفل اليسار</string>
+    <string name="stamp_size_label">الحجم</string>
+    <string name="stamp_size_small">صغير</string>
+    <string name="stamp_size_medium">وسط</string>
+    <string name="stamp_size_large">كبير</string>
+    <string name="stamp_note_label">ملاحظة قصيرة (اختياري)</string>
+    <string name="stamp_note_placeholder">مثال: تم الاستلام</string>
+    <string name="stamp_apply_button">تطبيق الختم</string>
+    <string name="stamp_applied_message">تم إضافة ختم التاريخ على الصفحة</string>
+    <string name="stamp_apply_error">تعذّر إضافة ختم التاريخ</string>
+    <string name="stamp_page_stamped">مختومة بالتاريخ</string>
+    <string name="stamp_undo_action">تراجع عن الختم</string>
+    <string name="stamp_restored_message">تم التراجع عن ختم التاريخ</string>
+    <string name="confirm_undo_stamp_title">تراجع عن الختم؟</string>
+    <string name="confirm_undo_stamp_message">سيتم إزالة ختم التاريخ من هذه الصفحة واستعادة صورتها قبله.</string>
+    <string name="stamp_no_document">لا توجد مستندات بعد لإضافة ختم التاريخ</string>
 
     <!-- Accessibility / Sharing -->
     <string name="share_pdf_chooser">مشاركة ملف PDF</string>

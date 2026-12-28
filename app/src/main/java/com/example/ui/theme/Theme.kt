@@ -1,68 +1,60 @@
 package com.example.ui.theme
 
-import android.os.Build
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 
-private val DarkColorScheme =
+private val AnsDarkColorScheme =
   darkColorScheme(
-    primary = DarkCobaltPrimary,
-    onPrimary = DarkOnCobaltPrimary,
-    primaryContainer = DarkCobaltContainer,
-    onPrimaryContainer = DarkOnCobaltContainer,
-    secondary = DarkCyanSecondary,
-    onSecondary = DarkOnCyanSecondary,
-    secondaryContainer = DarkCyanContainer,
-    onSecondaryContainer = DarkOnCyanContainer,
-    background = DarkBackground,
-    onBackground = DarkOnSurface,
-    surface = DarkSurface,
-    onSurface = DarkOnSurface,
-    surfaceVariant = DarkSurfaceVariant,
-    onSurfaceVariant = DarkOnSurfaceVariant,
-    outline = DarkOutline,
+    primary = PrimaryEmerald,
+    onPrimary = OnPrimaryEmerald,
+    primaryContainer = PrimaryEmeraldContainer,
+    onPrimaryContainer = OnPrimaryEmeraldContainer,
+    secondary = SecondaryTeal,
+    onSecondary = OnSecondaryTeal,
+    secondaryContainer = SecondaryTealContainer,
+    onSecondaryContainer = OnSecondaryTealContainer,
+    tertiary = PrimaryEmerald,
+    onTertiary = OnPrimaryEmerald,
+    background = AppBackground,
+    onBackground = TextPrimary,
+    surface = AppSurface,
+    onSurface = TextPrimary,
+    surfaceVariant = AppSurfaceHigh,
+    onSurfaceVariant = TextSecondary,
+    surfaceContainerLowest = AppBackground,
+    surfaceContainerLow = AppSurfaceLow,
+    surfaceContainer = AppSurface,
+    surfaceContainerHigh = AppSurfaceHigh,
+    surfaceContainerHighest = AppSurfaceHighest,
+    outline = AppOutline,
+    outlineVariant = AppOutlineVariant,
+    error = AppError,
+    onError = AppOnError,
+    errorContainer = AppErrorContainer,
+    onErrorContainer = AppOnErrorContainer,
   )
 
-private val LightColorScheme =
-  lightColorScheme(
-    primary = CobaltPrimary,
-    onPrimary = OnCobaltPrimary,
-    primaryContainer = CobaltContainer,
-    onPrimaryContainer = OnCobaltContainer,
-    secondary = CyanSecondary,
-    onSecondary = OnCyanSecondary,
-    secondaryContainer = CyanContainer,
-    onSecondaryContainer = OnCyanContainer,
-    background = LightBackground,
-    onBackground = LightOnSurface,
-    surface = LightSurface,
-    onSurface = LightOnSurface,
-    surfaceVariant = LightSurfaceVariant,
-    onSurfaceVariant = LightOnSurfaceVariant,
-    outline = LightOutline,
+val AnsShapes =
+  Shapes(
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(20.dp),
+    extraLarge = RoundedCornerShape(24.dp),
   )
 
 @Composable
 fun AnsScanTheme(
-  darkTheme: Boolean = isSystemInDarkTheme(),
-  dynamicColor: Boolean = false,
   content: @Composable () -> Unit,
 ) {
-  val colorScheme =
-    when {
-      dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-        val context = LocalContext.current
-        if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-      }
-      darkTheme -> DarkColorScheme
-      else -> LightColorScheme
-    }
-
-  MaterialTheme(colorScheme = colorScheme, typography = Typography, content = content)
+  MaterialTheme(
+    colorScheme = AnsDarkColorScheme,
+    typography = Typography,
+    shapes = AnsShapes,
+    content = content,
+  )
 }

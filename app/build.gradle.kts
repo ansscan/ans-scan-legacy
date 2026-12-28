@@ -198,6 +198,7 @@ dependencies {
   // implementation(libs.okhttp)
   // implementation(libs.play.services.location)
   implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0")
+  implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
   implementation("cz.adaptech.tesseract4android:tesseract4android:4.7.0")
   // implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)

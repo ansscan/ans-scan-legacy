@@ -54,6 +54,8 @@ data class OcrRunResult(
 enum class ScanFilter(@param:StringRes val labelRes: Int) {
   ORIGINAL(R.string.filter_original),
   AUTO(R.string.filter_auto),
+  BRIGHTEN(R.string.filter_brighten),
+  ENHANCE(R.string.filter_enhance),
   COLOR_SCAN(R.string.filter_color_scan),
   GRAYSCALE(R.string.filter_grayscale),
   BLACK_AND_WHITE(R.string.filter_bw);
@@ -63,6 +65,26 @@ enum class ScanFilter(@param:StringRes val labelRes: Int) {
       entries.firstOrNull { it.name.equals(key, ignoreCase = true) } ?: ORIGINAL
   }
 }
+
+enum class StampCorner(@param:StringRes val labelRes: Int) {
+  TOP_RIGHT(R.string.stamp_corner_top_right),
+  TOP_LEFT(R.string.stamp_corner_top_left),
+  BOTTOM_RIGHT(R.string.stamp_corner_bottom_right),
+  BOTTOM_LEFT(R.string.stamp_corner_bottom_left),
+}
+
+enum class StampSize(@param:StringRes val labelRes: Int, val textSizeFractionOfWidth: Float) {
+  SMALL(R.string.stamp_size_small, 0.022f),
+  MEDIUM(R.string.stamp_size_medium, 0.030f),
+  LARGE(R.string.stamp_size_large, 0.040f),
+}
+
+data class BarcodeScanRecord(
+  val id: String,
+  val value: String,
+  val formatLabel: String,
+  val scannedAt: Long,
+)
 
 enum class SignaturePenColor(
   @param:StringRes val labelRes: Int,
@@ -100,12 +122,19 @@ data class ScannedPage(
   val preSignatureFilterOverride: ScanFilter? = null,
   val isSigned: Boolean = false,
   val signatureCount: Int = 0,
+  val preStampFileName: String? = null,
+  val preStampRotationDegrees: Int = 0,
+  val preStampFilterOverride: ScanFilter? = null,
+  val isDateStamped: Boolean = false,
 ) {
   val hasOriginalBackup: Boolean
     get() = !originalFileName.isNullOrBlank()
 
   val hasPreSignatureBackup: Boolean
     get() = !preSignatureFileName.isNullOrBlank()
+
+  val hasPreStampBackup: Boolean
+    get() = !preStampFileName.isNullOrBlank()
 
   fun effectiveFilter(documentFilter: ScanFilter): ScanFilter = filterOverride ?: documentFilter
 }

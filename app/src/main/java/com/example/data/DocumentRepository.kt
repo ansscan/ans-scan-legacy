@@ -8,6 +8,8 @@ import com.example.model.OcrEngine
 import com.example.model.ScanFilter
 import com.example.model.ScannedDocument
 import com.example.model.ScannedPage
+import com.example.model.StampCorner
+import com.example.model.StampSize
 import com.example.model.StorageStats
 import com.example.util.ArabicUtils
 import java.io.File
@@ -106,12 +108,25 @@ class DocumentRepository(private val context: Context) {
               preSigFilterKey?.takeIf { it.isNotBlank() }?.let { ScanFilter.fromKey(it) }
             val isSigned = pageObj.optBoolean("isSigned", false)
             val signatureCount = pageObj.optInt("signatureCount", if (isSigned) 1 else 0)
+            val preStampFileName =
+              if (pageObj.isNull("preStampFileName")) null
+              else pageObj.optString("preStampFileName").takeIf { it.isNotBlank() }
+            val preStampRotation =
+              ImageProcessor.normalizeRotation(pageObj.optInt("preStampRotationDegrees", 0))
+            val preStampFilterKey =
+              if (pageObj.isNull("preStampFilterOverride")) null
+              else pageObj.optString("preStampFilterOverride")
+            val preStampFilter =
+              preStampFilterKey?.takeIf { it.isNotBlank() }?.let { ScanFilter.fromKey(it) }
+            val isDateStamped = pageObj.optBoolean("isDateStamped", false)
             val pageFile = File(File(documentsDir, id), fileName)
             if (pageFile.exists()) {
               val validBackup =
                 originalFileName?.takeIf { File(File(documentsDir, id), it).exists() }
               val validPreSigBackup =
                 preSigFileName?.takeIf { File(File(documentsDir, id), it).exists() }
+              val validPreStampBackup =
+                preStampFileName?.takeIf { File(File(documentsDir, id), it).exists() }
               pages.add(
                 ScannedPage(
                   id = pageId,
@@ -126,6 +141,10 @@ class DocumentRepository(private val context: Context) {
                   preSignatureFilterOverride = if (validPreSigBackup != null) preSigFilter else null,
                   isSigned = isSigned,
                   signatureCount = signatureCount,
+                  preStampFileName = validPreStampBackup,
+                  preStampRotationDegrees = if (validPreStampBackup != null) preStampRotation else 0,
+                  preStampFilterOverride = if (validPreStampBackup != null) preStampFilter else null,
+                  isDateStamped = isDateStamped,
                 )
               )
             }
@@ -196,6 +215,10 @@ class DocumentRepository(private val context: Context) {
             pageObj.put("preSignatureFilterOverride", page.preSignatureFilterOverride?.name ?: JSONObject.NULL)
             pageObj.put("isSigned", page.isSigned)
             pageObj.put("signatureCount", page.signatureCount)
+            pageObj.put("preStampFileName", page.preStampFileName ?: JSONObject.NULL)
+            pageObj.put("preStampRotationDegrees", ImageProcessor.normalizeRotation(page.preStampRotationDegrees))
+            pageObj.put("preStampFilterOverride", page.preStampFilterOverride?.name ?: JSONObject.NULL)
+            pageObj.put("isDateStamped", page.isDateStamped)
             pagesArray.put(pageObj)
           }
           docObj.put("pages", pagesArray)
@@ -274,8 +297,14 @@ class DocumentRepository(private val context: Context) {
         keptFileNames.add(page.fileName)
         page.originalFileName?.let { keptFileNames.add(it) }
         page.preSignatureFileName?.let { keptFileNames.add(it) }
+        page.preStampFileName?.let { keptFileNames.add(it) }
 
-        listOfNotNull(page.fileName, page.originalFileName, page.preSignatureFileName).forEach { fName ->
+        listOfNotNull(
+          page.fileName,
+          page.originalFileName,
+          page.preSignatureFileName,
+          page.preStampFileName,
+        ).forEach { fName ->
           val dest = File(finalDir, fName)
           val srcStaged = File(stagedDir, fName)
           if (!dest.exists() && srcStaged.exists()) {
@@ -389,6 +418,35 @@ class DocumentRepository(private val context: Context) {
           outputFile = outFile,
         )
       if (ok) signedFileName else null
+    }
+
+  suspend fun saveDateStampedPage(
+    docId: String,
+    sourceFileName: String,
+    sourceRotationDegrees: Int,
+    effectiveFilter: ScanFilter,
+    stampText: String,
+    corner: StampCorner,
+    size: StampSize,
+  ): String? =
+    withContext(Dispatchers.IO) {
+      val srcFile = pageFile(docId, sourceFileName)
+      if (!srcFile.exists()) return@withContext null
+      val targetDir = File(stagingDir, docId).apply { mkdirs() }
+      val stampedFileName = "stamped_${UUID.randomUUID()}.jpg"
+      val outFile = File(targetDir, stampedFileName)
+      val ok =
+        ImageProcessor.compositeDateStampOntoPage(
+          context = context,
+          sourcePageFile = srcFile,
+          rotationDegrees = sourceRotationDegrees,
+          filter = effectiveFilter,
+          stampText = stampText,
+          corner = corner,
+          size = size,
+          outputFile = outFile,
+        )
+      if (ok) stampedFileName else null
     }
 
   suspend fun composeIdCardToStagedPage(

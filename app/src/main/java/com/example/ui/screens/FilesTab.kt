@@ -229,7 +229,7 @@ private fun FilesFoldersRow(
 
       Box {
         Surface(
-          shape = RoundedCornerShape(10.dp),
+          shape = RoundedCornerShape(12.dp),
           color =
             if (isSelected) MaterialTheme.colorScheme.primaryContainer
             else MaterialTheme.colorScheme.surface,
@@ -241,7 +241,7 @@ private fun FilesFoldersRow(
             ),
           modifier =
             Modifier.height(48.dp)
-              .clip(RoundedCornerShape(10.dp))
+              .clip(RoundedCornerShape(12.dp))
               .combinedClickable(
                 onClick = { onSelectFolder(folderName) },
                 onLongClick = { showFolderMenu = true },
@@ -339,7 +339,7 @@ fun DocumentListCard(
   val hasIdCard = document.pages.any { !it.label.isNullOrBlank() }
 
   Surface(
-    shape = RoundedCornerShape(18.dp),
+    shape = RoundedCornerShape(20.dp),
     color =
       if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
       else MaterialTheme.colorScheme.surface,
@@ -350,10 +350,10 @@ fun DocumentListCard(
           if (isSelected) MaterialTheme.colorScheme.primary
           else MaterialTheme.colorScheme.outline.copy(alpha = 0.42f),
       ),
-    tonalElevation = 1.dp,
+    tonalElevation = 0.dp,
     modifier =
       Modifier.fillMaxWidth()
-        .clip(RoundedCornerShape(18.dp))
+        .clip(RoundedCornerShape(20.dp))
         .combinedClickable(onClick = onClick, onLongClick = onLongClick)
         .testTag("document_card_${document.id}"),
   ) {

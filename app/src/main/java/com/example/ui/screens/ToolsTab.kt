@@ -20,6 +20,8 @@ import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.QrCodeScanner
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -40,15 +42,17 @@ import com.example.R
 fun ToolsTab(
   onScanClick: () -> Unit,
   onImportImagesClick: () -> Unit,
+  onQrScannerClick: () -> Unit,
   onIdCardClick: () -> Unit,
   onSignatureClick: () -> Unit,
+  onDateStampClick: () -> Unit,
   onPdfToolsClick: () -> Unit,
   onNewFolderClick: () -> Unit,
 ) {
   Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     LazyColumn(
       modifier = Modifier.fillMaxSize().widthIn(max = 760.dp).testTag("tools_tab_list"),
-      contentPadding = PaddingValues(16.dp),
+      contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 104.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
       item {
@@ -65,7 +69,7 @@ fun ToolsTab(
           title = stringResource(R.string.tool_scan_document),
           description = stringResource(R.string.tool_scan_document_desc),
           tint = MaterialTheme.colorScheme.primary,
-          bgColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+          bgColor = Color(0x2819C396),
           onClick = onScanClick,
           tag = "tools_scan_card",
         )
@@ -75,10 +79,21 @@ fun ToolsTab(
           icon = Icons.Outlined.PhotoLibrary,
           title = stringResource(R.string.tool_import_images),
           description = stringResource(R.string.tool_import_images_desc),
-          tint = MaterialTheme.colorScheme.secondary,
-          bgColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+          tint = Color(0xFF60A5FA),
+          bgColor = Color(0x2460A5FA),
           onClick = onImportImagesClick,
           tag = "tools_import_card",
+        )
+      }
+      item {
+        ToolRowCard(
+          icon = Icons.Outlined.QrCodeScanner,
+          title = stringResource(R.string.tool_qr_scanner),
+          description = stringResource(R.string.tool_qr_scanner_desc),
+          tint = Color(0xFF34D399),
+          bgColor = Color(0x2434D399),
+          onClick = onQrScannerClick,
+          tag = "tools_qr_card",
         )
       }
       item {
@@ -86,8 +101,8 @@ fun ToolsTab(
           icon = Icons.Outlined.Badge,
           title = stringResource(R.string.tool_id_card),
           description = stringResource(R.string.tool_id_card_desc),
-          tint = Color(0xFF6D28D9),
-          bgColor = Color(0xFFEDE9FE),
+          tint = Color(0xFFA78BFA),
+          bgColor = Color(0x24A78BFA),
           onClick = onIdCardClick,
           tag = "tools_id_card",
         )
@@ -97,10 +112,21 @@ fun ToolsTab(
           icon = Icons.Outlined.Draw,
           title = stringResource(R.string.tool_signature),
           description = stringResource(R.string.tool_signature_desc),
-          tint = Color(0xFF1D4ED8),
-          bgColor = Color(0xFFDBEAFE),
+          tint = Color(0xFF38BDF8),
+          bgColor = Color(0x2438BDF8),
           onClick = onSignatureClick,
           tag = "tools_signature_card",
+        )
+      }
+      item {
+        ToolRowCard(
+          icon = Icons.Outlined.Schedule,
+          title = stringResource(R.string.tool_date_stamp),
+          description = stringResource(R.string.tool_date_stamp_desc),
+          tint = Color(0xFFFBBF24),
+          bgColor = Color(0x24FBBF24),
+          onClick = onDateStampClick,
+          tag = "tools_date_stamp_card",
         )
       }
       item {
@@ -108,8 +134,8 @@ fun ToolsTab(
           icon = Icons.Outlined.PictureAsPdf,
           title = stringResource(R.string.tool_pdf_tools),
           description = stringResource(R.string.tool_pdf_tools_desc),
-          tint = Color(0xFFB91C1C),
-          bgColor = Color(0xFFFEE2E2),
+          tint = Color(0xFFF87171),
+          bgColor = Color(0x24F87171),
           onClick = onPdfToolsClick,
           tag = "tools_pdf_card",
         )
@@ -119,8 +145,8 @@ fun ToolsTab(
           icon = Icons.Outlined.CreateNewFolder,
           title = stringResource(R.string.tool_new_folder),
           description = stringResource(R.string.tool_new_folder_desc),
-          tint = Color(0xFF0F766E),
-          bgColor = Color(0xFFCCFBF1),
+          tint = Color(0xFF2DD4BF),
+          bgColor = Color(0x242DD4BF),
           onClick = onNewFolderClick,
           tag = "tools_folder_card",
         )
@@ -141,10 +167,9 @@ private fun ToolRowCard(
 ) {
   Surface(
     onClick = onClick,
-    shape = RoundedCornerShape(18.dp),
+    shape = RoundedCornerShape(20.dp),
     color = MaterialTheme.colorScheme.surface,
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.42f)),
-    tonalElevation = 1.dp,
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
     modifier = Modifier.fillMaxWidth().testTag(tag),
   ) {
     Row(
@@ -153,14 +178,14 @@ private fun ToolRowCard(
       horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
       Box(
-        modifier = Modifier.size(52.dp).background(bgColor, RoundedCornerShape(14.dp)),
+        modifier = Modifier.size(50.dp).background(bgColor, RoundedCornerShape(12.dp)),
         contentAlignment = Alignment.Center,
       ) {
         Icon(
           imageVector = icon,
           contentDescription = null,
           tint = tint,
-          modifier = Modifier.size(26.dp),
+          modifier = Modifier.size(25.dp),
         )
       }
       Column(

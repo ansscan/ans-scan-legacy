@@ -47,6 +47,7 @@ import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Save
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.TextSnippet
 import androidx.compose.material.icons.outlined.Tune
@@ -132,6 +133,8 @@ fun DocumentViewerScreen(
   onOcrClick: (Int) -> Unit,
   onSignatureClick: (Int) -> Unit,
   onUndoSignatureRequest: (Int) -> Unit,
+  onDateStampClick: (Int) -> Unit,
+  onUndoDateStampRequest: (Int) -> Unit,
   onExportLongImageClick: () -> Unit,
   onLockToggleClick: () -> Unit,
   onShareClick: () -> Unit,
@@ -154,19 +157,27 @@ fun DocumentViewerScreen(
   var scale by remember(currentPage?.id, currentPage?.rotationDegrees) { mutableFloatStateOf(1f) }
   var offset by remember(currentPage?.id, currentPage?.rotationDegrees) { mutableStateOf(Offset.Zero) }
 
+  val viewerBg = MaterialTheme.colorScheme.background
+  val viewerBar = MaterialTheme.colorScheme.surface
+  val viewerPanel = Color(0xFF25282C)
+  val viewerStripBg = Color(0xFF17191C)
+  val viewerAccent = MaterialTheme.colorScheme.primary
+  val viewerText = MaterialTheme.colorScheme.onBackground
+  val viewerMuted = MaterialTheme.colorScheme.onSurfaceVariant
+
   Scaffold(
     modifier = Modifier.fillMaxSize(),
-    containerColor = Color(0xFF0F172A),
+    containerColor = viewerBg,
     contentWindowInsets = WindowInsets.safeDrawing,
     snackbarHost = { SnackbarHost(snackbarHostState) },
     topBar = {
       TopAppBar(
         colors =
           TopAppBarDefaults.topAppBarColors(
-            containerColor = Color(0xFF172033),
-            titleContentColor = Color.White,
-            navigationIconContentColor = Color.White,
-            actionIconContentColor = Color.White,
+            containerColor = viewerBar,
+            titleContentColor = viewerText,
+            navigationIconContentColor = viewerText,
+            actionIconContentColor = viewerText,
           ),
         navigationIcon = {
           IconButton(onClick = onBackClick, modifier = Modifier.testTag("viewer_back_button")) {
@@ -179,7 +190,7 @@ fun DocumentViewerScreen(
         title = {
           Row(
             modifier =
-              Modifier.clip(RoundedCornerShape(8.dp))
+              Modifier.clip(RoundedCornerShape(10.dp))
                 .clickable(onClick = onRenameClick)
                 .padding(horizontal = 4.dp, vertical = 4.dp)
                 .testTag("viewer_title_rename_button"),
@@ -189,7 +200,7 @@ fun DocumentViewerScreen(
             if (doc.isLocked) {
               Surface(
                 shape = RoundedCornerShape(6.dp),
-                color = Color.White.copy(alpha = 0.16f),
+                color = viewerAccent.copy(alpha = 0.16f),
                 modifier = Modifier.testTag("viewer_lock_badge"),
               ) {
                 Box(
@@ -199,7 +210,7 @@ fun DocumentViewerScreen(
                   Icon(
                     imageVector = Icons.Outlined.Lock,
                     contentDescription = stringResource(R.string.locked_badge_cd),
-                    tint = Color(0xFF93C5FD),
+                    tint = viewerAccent,
                     modifier = Modifier.size(14.dp),
                   )
                 }
@@ -208,7 +219,7 @@ fun DocumentViewerScreen(
             Text(
               text = doc.name,
               style = MaterialTheme.typography.titleMedium,
-              color = Color.White,
+              color = viewerText,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
               modifier = Modifier.weight(1f, fill = false),
@@ -216,7 +227,7 @@ fun DocumentViewerScreen(
             Icon(
               imageVector = Icons.Outlined.Edit,
               contentDescription = stringResource(R.string.edit_document_name),
-              tint = Color.White.copy(alpha = 0.8f),
+              tint = viewerMuted,
               modifier = Modifier.size(16.dp),
             )
           }
@@ -239,7 +250,7 @@ fun DocumentViewerScreen(
             Icon(
               imageVector = Icons.Outlined.GridView,
               contentDescription = stringResource(R.string.toggle_thumbnails),
-              tint = if (showThumbnailStrip) Color(0xFF7FA8FF) else Color.White,
+              tint = if (showThumbnailStrip) viewerAccent else viewerText,
             )
           }
           Box {
@@ -287,6 +298,25 @@ fun DocumentViewerScreen(
                   onClick = {
                     showOverflowMenu = false
                     onUndoSignatureRequest(safeIndex)
+                  },
+                )
+              }
+              DropdownMenuItem(
+                text = { Text(stringResource(R.string.tool_date_stamp)) },
+                leadingIcon = { Icon(Icons.Outlined.Schedule, contentDescription = null) },
+                enabled = currentPage != null,
+                onClick = {
+                  showOverflowMenu = false
+                  onDateStampClick(safeIndex)
+                },
+              )
+              if (currentPage != null && currentPage.isDateStamped && currentPage.hasPreStampBackup) {
+                DropdownMenuItem(
+                  text = { Text(stringResource(R.string.stamp_undo_action)) },
+                  leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = null) },
+                  onClick = {
+                    showOverflowMenu = false
+                    onUndoDateStampRequest(safeIndex)
                   },
                 )
               }
@@ -357,8 +387,8 @@ fun DocumentViewerScreen(
     },
     bottomBar = {
       Surface(
-        color = Color(0xFF172033),
-        contentColor = Color.White,
+        color = viewerBar,
+        contentColor = viewerText,
       ) {
         Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding()) {
           // Toggleable edit controls panel (filter, rotate, reorder, delete page)
@@ -372,7 +402,7 @@ fun DocumentViewerScreen(
               val canMoveRight = safeIndex > 0
               val canMoveLeft = safeIndex < doc.pages.lastIndex
 
-              Column(modifier = Modifier.fillMaxWidth().background(Color(0xFF1E293B))) {
+              Column(modifier = Modifier.fillMaxWidth().background(viewerPanel)) {
                 // Header row with «تطبيق على الكل» toggle and optional reset link
                 Row(
                   modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
@@ -391,14 +421,14 @@ fun DocumentViewerScreen(
                       onCheckedChange = { applyFilterToAll = it },
                       colors =
                         SwitchDefaults.colors(
-                          checkedThumbColor = Color.White,
-                          checkedTrackColor = MaterialTheme.colorScheme.primary,
+                          checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                          checkedTrackColor = viewerAccent,
                         ),
                     )
                     Text(
                       text = stringResource(R.string.filter_apply_to_all),
                       style = MaterialTheme.typography.labelLarge,
-                      color = Color.White.copy(alpha = 0.92f),
+                      color = viewerText,
                     )
                   }
                   if (!applyFilterToAll && currentPage.filterOverride != null) {
@@ -409,7 +439,7 @@ fun DocumentViewerScreen(
                       Text(
                         text = stringResource(R.string.filter_reset_to_doc),
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFF93C5FD),
+                        color = viewerAccent,
                       )
                     }
                   }
@@ -452,7 +482,7 @@ fun DocumentViewerScreen(
                     icon = { Icon(Icons.Outlined.Crop, contentDescription = null, modifier = Modifier.size(21.dp)) },
                     label = stringResource(R.string.crop_action),
                     enabled = true,
-                    tint = Color(0xFF93C5FD),
+                    tint = viewerAccent,
                     onClick = { onCropClick(safeIndex) },
                     tag = "viewer_crop_button",
                   )
@@ -506,7 +536,7 @@ fun DocumentViewerScreen(
             LazyRow(
               contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
               horizontalArrangement = Arrangement.spacedBy(8.dp),
-              modifier = Modifier.fillMaxWidth().background(Color(0xFF131B2E)).testTag("viewer_thumbnail_strip"),
+              modifier = Modifier.fillMaxWidth().background(viewerStripBg).testTag("viewer_thumbnail_strip"),
             ) {
               itemsIndexed(
                 items = doc.pages,
@@ -515,11 +545,11 @@ fun DocumentViewerScreen(
                 val active = index == safeIndex
                 Surface(
                   onClick = { onSelectPage(index) },
-                  shape = RoundedCornerShape(10.dp),
+                  shape = RoundedCornerShape(12.dp),
                   border =
                     BorderStroke(
                       width = if (active) 2.5.dp else 1.dp,
-                      color = if (active) Color(0xFF60A5FA) else Color.White.copy(alpha = 0.25f),
+                      color = if (active) viewerAccent else Color.White.copy(alpha = 0.22f),
                     ),
                   modifier = Modifier.width(54.dp).aspectRatio(0.75f).testTag("strip_thumb_${index + 1}"),
                 ) {
@@ -535,28 +565,32 @@ fun DocumentViewerScreen(
                     )
                     Surface(
                       shape = CircleShape,
-                      color = if (active) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.65f),
+                      color = if (active) viewerAccent else Color.Black.copy(alpha = 0.65f),
                       modifier = Modifier.align(Alignment.TopStart).padding(3.dp).size(18.dp),
                     ) {
                       Box(contentAlignment = Alignment.Center) {
                         Text(
                           text = (index + 1).toString(),
                           style = MaterialTheme.typography.labelSmall,
-                          color = Color.White,
+                          color = if (active) MaterialTheme.colorScheme.onPrimary else Color.White,
                         )
                       }
                     }
-                    if (page.isSigned) {
+                    if (page.isSigned || page.isDateStamped) {
                       Surface(
                         shape = CircleShape,
-                        color = Color(0xFF1D4ED8),
-                        modifier = Modifier.align(Alignment.TopEnd).padding(3.dp).size(18.dp).testTag("thumb_signed_badge_${index + 1}"),
+                        color = if (page.isSigned) viewerAccent else Color(0xFF0E7A5D),
+                        modifier = Modifier.align(Alignment.TopEnd).padding(3.dp).size(18.dp).testTag("thumb_badge_${index + 1}"),
                       ) {
                         Box(contentAlignment = Alignment.Center) {
                           Icon(
-                            imageVector = Icons.Outlined.Draw,
-                            contentDescription = stringResource(R.string.signature_page_signed),
-                            tint = Color.White,
+                            imageVector = if (page.isSigned) Icons.Outlined.Draw else Icons.Outlined.Schedule,
+                            contentDescription =
+                              stringResource(
+                                if (page.isSigned) R.string.signature_page_signed
+                                else R.string.stamp_page_stamped
+                              ),
+                            tint = Color(0xFF06291F),
                             modifier = Modifier.size(11.dp),
                           )
                         }
@@ -641,16 +675,16 @@ fun DocumentViewerScreen(
     },
   ) { innerPadding ->
     Column(
-      modifier = Modifier.fillMaxSize().padding(innerPadding).background(Color(0xFF0F172A)),
+      modifier = Modifier.fillMaxSize().padding(innerPadding).background(viewerBg),
     ) {
       // Small signed status line under the viewer toolbar for signed pages
       if (currentPage != null && currentPage.isSigned) {
         Surface(
-          color = Color(0xFF1E3A8A).copy(alpha = 0.85f),
+          color = MaterialTheme.colorScheme.primaryContainer,
           modifier = Modifier.fillMaxWidth().testTag("viewer_signed_indicator"),
         ) {
           Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
           ) {
@@ -661,14 +695,14 @@ fun DocumentViewerScreen(
               Icon(
                 imageVector = Icons.Outlined.Draw,
                 contentDescription = null,
-                tint = Color(0xFFBFDBFE),
+                tint = viewerAccent,
                 modifier = Modifier.size(15.dp),
               )
               Text(
                 text = stringResource(R.string.signature_page_signed),
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = Color.White,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
               )
             }
             if (currentPage.hasPreSignatureBackup) {
@@ -680,14 +714,66 @@ fun DocumentViewerScreen(
                 Icon(
                   imageVector = Icons.AutoMirrored.Rounded.Undo,
                   contentDescription = null,
-                  tint = Color(0xFFBFDBFE),
+                  tint = viewerAccent,
                   modifier = Modifier.size(15.dp),
                 )
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
                   text = stringResource(R.string.signature_undo_action),
                   style = MaterialTheme.typography.labelSmall,
-                  color = Color(0xFFBFDBFE),
+                  color = viewerAccent,
+                )
+              }
+            }
+          }
+        }
+      }
+
+      // Small date-stamped status line under the viewer toolbar
+      if (currentPage != null && currentPage.isDateStamped) {
+        Surface(
+          color = viewerPanel,
+          modifier = Modifier.fillMaxWidth().testTag("viewer_stamped_indicator"),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Outlined.Schedule,
+                contentDescription = null,
+                tint = viewerAccent,
+                modifier = Modifier.size(15.dp),
+              )
+              Text(
+                text = stringResource(R.string.stamp_page_stamped),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = viewerText,
+              )
+            }
+            if (currentPage.hasPreStampBackup) {
+              TextButton(
+                onClick = { onUndoDateStampRequest(safeIndex) },
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                modifier = Modifier.height(48.dp).testTag("viewer_undo_stamp_button"),
+              ) {
+                Icon(
+                  imageVector = Icons.AutoMirrored.Rounded.Undo,
+                  contentDescription = null,
+                  tint = viewerAccent,
+                  modifier = Modifier.size(15.dp),
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                  text = stringResource(R.string.stamp_undo_action),
+                  style = MaterialTheme.typography.labelSmall,
+                  color = viewerAccent,
                 )
               }
             }
@@ -696,7 +782,7 @@ fun DocumentViewerScreen(
       }
 
       Box(
-        modifier = Modifier.weight(1f).fillMaxWidth().background(Color(0xFF0F172A)),
+        modifier = Modifier.weight(1f).fillMaxWidth().background(viewerBg),
         contentAlignment = Alignment.Center,
       ) {
       if (currentPage == null) {
@@ -708,13 +794,13 @@ fun DocumentViewerScreen(
           Icon(
             imageVector = Icons.Outlined.AddPhotoAlternate,
             contentDescription = null,
-            tint = Color(0xFF7FA8FF),
+            tint = viewerAccent,
             modifier = Modifier.size(56.dp),
           )
           Text(
             text = stringResource(R.string.review_no_pages_title),
             style = MaterialTheme.typography.headlineSmall,
-            color = Color.White,
+            color = viewerText,
             textAlign = TextAlign.Center,
           )
           Text(
@@ -763,7 +849,7 @@ fun DocumentViewerScreen(
             contentDescription = stringResource(R.string.page_thumbnail_desc, safeIndex + 1),
             maxDimension = 1800,
             contentScale = ContentScale.Fit,
-            backgroundColor = Color(0xFF0F172A),
+            backgroundColor = viewerBg,
             showLoadingSpinner = true,
             modifier =
               Modifier.fillMaxSize()
@@ -881,14 +967,14 @@ private fun BottomToolbarItem(
 ) {
   val color =
     when {
-      !enabled -> Color.White.copy(alpha = 0.3f)
-      active -> Color(0xFF7FA8FF)
-      else -> Color.White
+      !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f)
+      active -> MaterialTheme.colorScheme.primary
+      else -> MaterialTheme.colorScheme.onSurface
     }
   Surface(
     onClick = onClick,
     enabled = enabled,
-    color = if (active) Color(0xFF24344F) else Color.Transparent,
+    color = if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
     shape = RoundedCornerShape(12.dp),
     modifier = modifier.testTag(tag),
   ) {
@@ -967,11 +1053,11 @@ private fun FilterPreviewThumbnail(
         .testTag(tag),
   ) {
     Surface(
-      shape = RoundedCornerShape(10.dp),
+      shape = RoundedCornerShape(12.dp),
       border =
         BorderStroke(
           width = if (selected) 2.5.dp else 1.dp,
-          color = if (selected) Color(0xFF60A5FA) else Color.White.copy(alpha = 0.25f),
+          color = if (selected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.25f),
         ),
       color = Color.White,
       modifier = Modifier.width(64.dp).aspectRatio(0.75f),
@@ -996,7 +1082,7 @@ private fun FilterPreviewThumbnail(
               Icon(
                 imageVector = Icons.Rounded.Check,
                 contentDescription = null,
-                tint = Color.White,
+                tint = MaterialTheme.colorScheme.onPrimary,
                 modifier = Modifier.size(12.dp),
               )
             }
@@ -1008,7 +1094,7 @@ private fun FilterPreviewThumbnail(
       text = label,
       style = MaterialTheme.typography.labelSmall,
       fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-      color = if (selected) Color(0xFF93C5FD) else Color.White.copy(alpha = 0.85f),
+      color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
       maxLines = 1,
       overflow = TextOverflow.Ellipsis,
       textAlign = TextAlign.Center,

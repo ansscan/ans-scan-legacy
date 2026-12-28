@@ -11,14 +11,23 @@ import android.graphics.ColorMatrixColorFilter
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
+import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextDirectionHeuristics
+import android.text.TextPaint
 import android.util.LruCache
+import androidx.core.content.res.ResourcesCompat
+import com.example.R
 import com.example.model.CropQuad
 import com.example.model.ScanFilter
+import com.example.model.StampCorner
+import com.example.model.StampSize
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -63,6 +72,35 @@ object ImageProcessor {
               contrast, 0f, 0f, 0f, brightness,
               0f, contrast, 0f, 0f, brightness,
               0f, 0f, contrast, 0f, brightness,
+              0f, 0f, 0f, 1f, 0f,
+            )
+          )
+        satMatrix.apply { postConcat(contrastMatrix) }
+      }
+      ScanFilter.BRIGHTEN -> {
+        // Gentle paper lift without crushing dark ink strokes
+        val contrast = 1.07f
+        val lift = 28f
+        ColorMatrix(
+          floatArrayOf(
+            contrast, 0f, 0f, 0f, lift,
+            0f, contrast, 0f, 0f, lift,
+            0f, 0f, contrast, 0f, lift,
+            0f, 0f, 0f, 1f, 0f,
+          )
+        )
+      }
+      ScanFilter.ENHANCE -> {
+        // Modest contrast and saturation boost for dull handheld phone photos
+        val contrast = 1.28f
+        val offset = -8f
+        val satMatrix = ColorMatrix().apply { setSaturation(1.24f) }
+        val contrastMatrix =
+          ColorMatrix(
+            floatArrayOf(
+              contrast, 0f, 0f, 0f, offset,
+              0f, contrast, 0f, 0f, offset,
+              0f, 0f, contrast, 0f, offset,
               0f, 0f, 0f, 1f, 0f,
             )
           )
@@ -325,6 +363,130 @@ object ImageProcessor {
     } finally {
       pageBitmap.recycle()
       sigBitmap.recycle()
+      outputBitmap?.recycle()
+    }
+  }
+
+  /**
+   * Composites an Arabic RTL date/time chip (with optional short note) onto the rendered page
+   * at the chosen corner and size, using the bundled Cairo font.
+   */
+  fun compositeDateStampOntoPage(
+    context: Context,
+    sourcePageFile: File,
+    rotationDegrees: Int,
+    filter: ScanFilter,
+    stampText: String,
+    corner: StampCorner,
+    size: StampSize,
+    outputFile: File,
+    quality: Int = 94,
+  ): Boolean {
+    if (!sourcePageFile.exists() || stampText.isBlank()) return false
+    val pageBitmap =
+      loadProcessedBitmap(
+        file = sourcePageFile,
+        rotationDegrees = rotationDegrees,
+        filter = filter,
+        maxDimension = 2400,
+        useCache = false,
+      ) ?: return false
+
+    var outputBitmap: Bitmap? = null
+    return try {
+      outputBitmap = pageBitmap.copy(Bitmap.Config.ARGB_8888, true)
+      val canvas = Canvas(outputBitmap)
+      val pageW = outputBitmap.width.toFloat()
+      val pageH = outputBitmap.height.toFloat()
+
+      val textSizePx = (pageW * size.textSizeFractionOfWidth).coerceIn(18f, 96f)
+      val typeface =
+        try {
+          ResourcesCompat.getFont(context, R.font.cairo) ?: Typeface.DEFAULT_BOLD
+        } catch (_: Exception) {
+          Typeface.DEFAULT_BOLD
+        }
+
+      val textPaint =
+        TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+          color = Color.parseColor("#ECEDEE")
+          this.textSize = textSizePx
+          this.typeface = Typeface.create(typeface, Typeface.BOLD)
+        }
+
+      val padX = textSizePx * 0.7f
+      val padY = textSizePx * 0.42f
+      val margin = (pageW * 0.032f).coerceIn(18f, 90f)
+      val maxTextWidth = (pageW * 0.72f - padX * 2f).toInt().coerceAtLeast(100)
+
+      val layout =
+        StaticLayout.Builder.obtain(stampText, 0, stampText.length, textPaint, maxTextWidth)
+          .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+          .setTextDirection(TextDirectionHeuristics.RTL)
+          .setIncludePad(false)
+          .build()
+
+      var maxLineWidth = 0f
+      for (i in 0 until layout.lineCount) {
+        maxLineWidth = max(maxLineWidth, layout.getLineWidth(i))
+      }
+
+      val chipW = (maxLineWidth + padX * 2f).coerceAtMost(pageW - margin * 2f)
+      val chipH = layout.height.toFloat() + padY * 2f
+
+      val left =
+        when (corner) {
+          StampCorner.TOP_LEFT, StampCorner.BOTTOM_LEFT -> margin
+          StampCorner.TOP_RIGHT, StampCorner.BOTTOM_RIGHT -> (pageW - margin - chipW).coerceAtLeast(margin)
+        }
+      val top =
+        when (corner) {
+          StampCorner.TOP_LEFT, StampCorner.TOP_RIGHT -> margin
+          StampCorner.BOTTOM_LEFT, StampCorner.BOTTOM_RIGHT -> (pageH - margin - chipH).coerceAtLeast(margin)
+        }
+
+      val chipRect = RectF(left, top, left + chipW, top + chipH)
+      val radius = textSizePx * 0.5f
+
+      val bgPaint =
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+          color = Color.argb(214, 18, 19, 21) // #121315 semi-opaque pill
+          style = Paint.Style.FILL
+        }
+      val borderPaint =
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+          color = Color.argb(220, 25, 195, 150) // #19C396 emerald accent border
+          style = Paint.Style.STROKE
+          strokeWidth = (textSizePx * 0.085f).coerceAtLeast(2f)
+        }
+
+      canvas.drawRoundRect(chipRect, radius, radius, bgPaint)
+      canvas.drawRoundRect(chipRect, radius, radius, borderPaint)
+
+      canvas.save()
+      val textStartX =
+        when (corner) {
+          StampCorner.TOP_LEFT, StampCorner.BOTTOM_LEFT -> left + padX
+          StampCorner.TOP_RIGHT, StampCorner.BOTTOM_RIGHT -> left + chipW - padX - layout.width
+        }
+      canvas.translate(textStartX, top + padY)
+      layout.draw(canvas)
+      canvas.restore()
+
+      outputFile.parentFile?.mkdirs()
+      FileOutputStream(outputFile).use { fos ->
+        outputBitmap.compress(Bitmap.CompressFormat.JPEG, quality, fos)
+        fos.flush()
+      }
+      outputFile.exists() && outputFile.length() > 0L
+    } catch (_: OutOfMemoryError) {
+      outputFile.delete()
+      false
+    } catch (_: Exception) {
+      outputFile.delete()
+      false
+    } finally {
+      pageBitmap.recycle()
       outputBitmap?.recycle()
     }
   }

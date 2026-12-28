@@ -6,6 +6,7 @@ import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
+import com.example.data.BarcodeHistoryRepository
 import com.example.data.DocumentLockHelper
 import com.example.data.DocumentRepository
 import com.example.data.GeminiOcrEngine
@@ -18,6 +19,7 @@ import com.example.data.OcrPreferences
 import com.example.data.SignatureRepository
 import com.example.data.SignatureStroke
 import com.example.data.TesseractOcrEngine
+import com.example.model.BarcodeScanRecord
 import com.example.model.CropQuad
 import com.example.model.LongImageExportResult
 import com.example.model.MAX_DOCUMENT_PAGES
@@ -30,6 +32,8 @@ import com.example.model.PendingShare
 import com.example.model.SavedSignature
 import com.example.model.ScanFilter
 import com.example.model.ScannedDocument
+import com.example.model.StampCorner
+import com.example.model.StampSize
 import com.example.model.StorageStats
 import com.example.util.ArabicUtils
 import java.io.File
@@ -56,6 +60,8 @@ sealed interface AppScreen {
   data class Ocr(val pageIndex: Int) : AppScreen
   data class SignaturePad(val pageIndex: Int? = null) : AppScreen
   data class SignaturePlacement(val pageIndex: Int, val signature: SavedSignature) : AppScreen
+  data class DateStamp(val pageIndex: Int) : AppScreen
+  data object QrResult : AppScreen
   data object IdCardComposer : AppScreen
 }
 
@@ -130,6 +136,8 @@ data class ScannerAppState(
   val lockErrorText: String? = null,
   val lockBusy: Boolean = false,
   val lockAttempts: Map<String, LockAttemptState> = emptyMap(),
+  val barcodeHistory: List<BarcodeScanRecord> = emptyList(),
+  val activeBarcodeRecord: BarcodeScanRecord? = null,
 ) {
   fun isEffectivelyLocked(doc: ScannedDocument): Boolean =
     doc.isLocked && doc.id !in sessionUnlockedDocIds
@@ -175,6 +183,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
   private val appContext = application.applicationContext
   private val repository = DocumentRepository(appContext)
   private val signatureRepository = SignatureRepository(appContext)
+  private val barcodeHistoryRepository = BarcodeHistoryRepository(appContext)
   private val ocrPreferences = OcrPreferences(appContext)
   private val tesseractEngine = TesseractOcrEngine(appContext)
   private var ocrJob: Job? = null
@@ -199,6 +208,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
       val library = repository.loadLibrary()
       val sigs = signatureRepository.loadSignatures()
       val sigBytes = signatureRepository.computeSignaturesBytes()
+      val history = barcodeHistoryRepository.loadHistory()
       val stats = repository.computeStorageStats(library.documents, sigs.size, sigBytes)
       _state.update {
         it.copy(
@@ -206,6 +216,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
           documents = library.documents,
           folders = library.folders,
           savedSignatures = sigs,
+          barcodeHistory = history,
           storageStats = stats,
           hasGeminiApiKey = ocrPreferences.hasApiKey(),
         )
@@ -2080,6 +2091,211 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
 
   private fun emitLockedBlockedMessage() {
     emitSnackbar(appContext.getString(R.string.doc_locked_blocked_action))
+  }
+
+  // endregion
+
+  // region QR & Barcode Scanner (offline Play services scanner + last-20 local history)
+
+  fun onBarcodeScanned(rawValue: String, formatLabel: String) {
+    val trimmed = rawValue.trim()
+    if (trimmed.isEmpty()) {
+      emitSnackbar(appContext.getString(R.string.qr_empty_result))
+      return
+    }
+    viewModelScope.launch {
+      val updatedHistory = barcodeHistoryRepository.addScan(value = trimmed, formatLabel = formatLabel)
+      val newest = updatedHistory.firstOrNull()
+      _state.update {
+        it.copy(
+          barcodeHistory = updatedHistory,
+          activeBarcodeRecord = newest,
+          screen = AppScreen.QrResult,
+        )
+      }
+    }
+  }
+
+  fun selectBarcodeHistoryItem(record: BarcodeScanRecord) {
+    _state.update { it.copy(activeBarcodeRecord = record) }
+  }
+
+  fun closeQrResult() {
+    _state.update { it.copy(screen = AppScreen.MainTabs) }
+  }
+
+  fun clearBarcodeHistory() {
+    viewModelScope.launch {
+      barcodeHistoryRepository.clearHistory()
+      _state.update { it.copy(barcodeHistory = emptyList(), activeBarcodeRecord = null) }
+      emitSnackbar(appContext.getString(R.string.qr_history_cleared))
+    }
+  }
+
+  fun shareBarcodeValue(value: String) {
+    if (value.isBlank()) return
+    viewModelScope.launch {
+      _directShareEvents.emit(
+        PendingShare.PlainText(
+          text = value,
+          displayName = appContext.getString(R.string.qr_share_chooser),
+        )
+      )
+    }
+  }
+
+  fun notifyQrCopied() {
+    emitSnackbar(appContext.getString(R.string.qr_copied))
+  }
+
+  fun onQrCancelled() {
+    emitSnackbar(appContext.getString(R.string.qr_cancelled))
+  }
+
+  fun onQrUnavailable() {
+    emitSnackbar(appContext.getString(R.string.qr_unavailable))
+  }
+
+  fun notifyQrEmptyResult() {
+    emitSnackbar(appContext.getString(R.string.qr_empty_result))
+  }
+
+  fun notifyQrOpenUrlError() {
+    emitSnackbar(appContext.getString(R.string.qr_open_url_error))
+  }
+
+  // endregion
+
+  // region Date Stamp (composite date/time + optional note chip, with undo backup)
+
+  fun openDateStampForPage(pageIndex: Int) {
+    val draft = _state.value.activeDraft ?: return
+    if (_state.value.isEffectivelyLocked(draft.document)) {
+      emitLockedBlockedMessage()
+      return
+    }
+    if (pageIndex in draft.document.pages.indices) {
+      _state.update { it.copy(screen = AppScreen.DateStamp(pageIndex)) }
+    }
+  }
+
+  fun openDateStampForLatestDocument() {
+    val latest = _state.value.latestDocument
+    if (latest == null || latest.pages.isEmpty()) {
+      emitSnackbar(appContext.getString(R.string.stamp_no_document))
+      return
+    }
+    if (_state.value.isEffectivelyLocked(latest)) {
+      emitLockedBlockedMessage()
+      return
+    }
+    _state.update {
+      it.copy(
+        activeDraft = ActiveDraft(document = latest, isNewDocument = false, hasUnsavedChanges = false),
+        screen = AppScreen.DateStamp(0),
+      )
+    }
+  }
+
+  fun closeDateStamp(pageIndex: Int) {
+    if (_state.value.activeDraft != null) {
+      _state.update { it.copy(screen = AppScreen.DocumentViewer(pageIndex)) }
+    } else {
+      _state.update { it.copy(screen = AppScreen.MainTabs) }
+    }
+  }
+
+  fun applyDateStampToPage(
+    pageIndex: Int,
+    stampText: String,
+    corner: StampCorner,
+    size: StampSize,
+  ) {
+    val draft = _state.value.activeDraft ?: return
+    val targetPage = draft.document.pages.getOrNull(pageIndex) ?: return
+    if (_state.value.isEffectivelyLocked(draft.document)) {
+      emitLockedBlockedMessage()
+      return
+    }
+    viewModelScope.launch {
+      _state.update { it.copy(isBusy = true) }
+      val stampedFileName =
+        repository.saveDateStampedPage(
+          docId = draft.document.id,
+          sourceFileName = targetPage.fileName,
+          sourceRotationDegrees = targetPage.rotationDegrees,
+          effectiveFilter = targetPage.effectiveFilter(draft.document.filter),
+          stampText = stampText,
+          corner = corner,
+          size = size,
+        )
+      if (stampedFileName == null) {
+        _state.update { it.copy(isBusy = false) }
+        emitSnackbar(appContext.getString(R.string.stamp_apply_error))
+        return@launch
+      }
+      _state.update { current ->
+        val currentDraft = current.activeDraft ?: return@update current.copy(isBusy = false)
+        val pages =
+          currentDraft.document.pages.mapIndexed { idx, p ->
+            if (idx == pageIndex) {
+              p.copy(
+                fileName = stampedFileName,
+                rotationDegrees = 0,
+                filterOverride = ScanFilter.ORIGINAL,
+                preStampFileName = p.preStampFileName ?: p.fileName,
+                preStampRotationDegrees =
+                  if (p.hasPreStampBackup) p.preStampRotationDegrees else p.rotationDegrees,
+                preStampFilterOverride =
+                  if (p.hasPreStampBackup) p.preStampFilterOverride else p.filterOverride,
+                isDateStamped = true,
+              )
+            } else p
+          }
+        current.copy(
+          isBusy = false,
+          screen = AppScreen.DocumentViewer(pageIndex),
+          activeDraft =
+            currentDraft.copy(
+              document = currentDraft.document.copy(pages = pages),
+              hasUnsavedChanges = true,
+            ),
+        )
+      }
+      emitSnackbar(appContext.getString(R.string.stamp_applied_message))
+    }
+  }
+
+  fun undoDateStampOnPage(pageIndex: Int) {
+    val draft = _state.value.activeDraft ?: return
+    val targetPage = draft.document.pages.getOrNull(pageIndex) ?: return
+    val backupFileName = targetPage.preStampFileName ?: return
+    _state.update { current ->
+      val currentDraft = current.activeDraft ?: return@update current
+      val pages =
+        currentDraft.document.pages.mapIndexed { idx, p ->
+          if (idx == pageIndex) {
+            p.copy(
+              fileName = backupFileName,
+              rotationDegrees = p.preStampRotationDegrees,
+              filterOverride = p.preStampFilterOverride,
+              preStampFileName = null,
+              preStampRotationDegrees = 0,
+              preStampFilterOverride = null,
+              isDateStamped = false,
+            )
+          } else p
+        }
+      current.copy(
+        screen = AppScreen.DocumentViewer(pageIndex),
+        activeDraft =
+          currentDraft.copy(
+            document = currentDraft.document.copy(pages = pages),
+            hasUnsavedChanges = true,
+          ),
+      )
+    }
+    emitSnackbar(appContext.getString(R.string.stamp_restored_message))
   }
 
   // endregion

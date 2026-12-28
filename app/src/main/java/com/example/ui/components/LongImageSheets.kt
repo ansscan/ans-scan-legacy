@@ -192,7 +192,7 @@ fun LongImageResultSheet(
       // Thumbnail preview frame
       Surface(
         shape = RoundedCornerShape(16.dp),
-        color = Color(0xFFF1F5F9),
+        color = MaterialTheme.colorScheme.surfaceVariant,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
         modifier = Modifier.fillMaxWidth().height(230.dp),
       ) {
