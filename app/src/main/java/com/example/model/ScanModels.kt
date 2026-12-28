@@ -5,6 +5,13 @@ import com.example.R
 
 const val MAX_DOCUMENT_PAGES = 50
 
+enum class MainTab(@param:StringRes val labelRes: Int) {
+  HOME(R.string.nav_home),
+  FILES(R.string.nav_files),
+  TOOLS(R.string.nav_tools),
+  ME(R.string.nav_me),
+}
+
 enum class ScanFilter(@param:StringRes val labelRes: Int) {
   ORIGINAL(R.string.filter_original),
   AUTO(R.string.filter_auto),
@@ -22,6 +29,7 @@ data class ScannedPage(
   val fileName: String,
   val rotationDegrees: Int = 0,
   val filterOverride: ScanFilter? = null,
+  val label: String? = null,
 ) {
   fun effectiveFilter(documentFilter: ScanFilter): ScanFilter = filterOverride ?: documentFilter
 }
@@ -56,6 +64,11 @@ sealed interface PendingShare {
       get() = listOf(filePath)
   }
 
+  data class PdfList(val paths: List<String>, val displayName: String) : PendingShare {
+    override val filePaths: List<String>
+      get() = paths
+  }
+
   data class Jpegs(val paths: List<String>, val displayName: String) : PendingShare {
     override val filePaths: List<String>
       get() = paths
@@ -66,14 +79,17 @@ enum class SaveAction {
   LIBRARY_ONLY,
   EXPORT_PDF,
   EXPORT_JPG,
+  OPEN_SHARE_SHEET,
 }
 
-enum class FilterScope {
-  DOCUMENT,
-  PAGE,
+enum class IdCardSide {
+  FRONT,
+  BACK,
 }
 
 enum class ScanLaunchMode {
   NEW_DOCUMENT,
   APPEND_TO_DRAFT,
+  ID_CARD_FRONT,
+  ID_CARD_BACK,
 }

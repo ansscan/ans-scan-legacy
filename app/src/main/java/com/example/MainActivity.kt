@@ -1,9 +1,11 @@
 package com.example
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -18,17 +20,49 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Build
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.DriveFileMove
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DocumentScanner
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -41,31 +75,37 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.model.IdCardSide
 import com.example.model.MAX_DOCUMENT_PAGES
+import com.example.model.MainTab
 import com.example.model.PendingShare
-import com.example.model.SaveAction
 import com.example.model.ScanLaunchMode
 import com.example.model.ScannedDocument
 import com.example.ui.AppScreen
+import com.example.ui.SafPdfSaveRequest
 import com.example.ui.ScannerViewModel
-import com.example.ui.components.AboutDialog
 import com.example.ui.components.ChooseFolderDialog
 import com.example.ui.components.ConfirmActionDialog
-import com.example.ui.components.StorageInfoDialog
+import com.example.ui.components.ShareExportSheet
 import com.example.ui.components.TextInputDialog
-import com.example.ui.screens.HomeScreen
-import com.example.ui.screens.PageViewerScreen
-import com.example.ui.screens.ReviewScreen
+import com.example.ui.screens.DocumentViewerScreen
+import com.example.ui.screens.FilesTab
+import com.example.ui.screens.HomeDashboardTab
+import com.example.ui.screens.IdCardScreen
+import com.example.ui.screens.MeTab
+import com.example.ui.screens.ToolsTab
 import com.example.ui.theme.AnsScanTheme
 import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import java.io.File
+import java.io.FileInputStream
 
 private sealed interface ActiveDialog {
   data object CreateFolder : ActiveDialog
@@ -73,13 +113,12 @@ private sealed interface ActiveDialog {
   data class ConfirmDeleteFolder(val folderName: String) : ActiveDialog
   data class RenameDocument(val doc: ScannedDocument) : ActiveDialog
   data class EditDraftName(val currentName: String) : ActiveDialog
-  data class SaveDraftWithName(val action: SaveAction, val initialName: String) : ActiveDialog
   data class MoveDocument(val doc: ScannedDocument) : ActiveDialog
+  data object BatchMoveSelected : ActiveDialog
+  data object ConfirmBatchDelete : ActiveDialog
   data class ConfirmDeleteDocument(val doc: ScannedDocument) : ActiveDialog
   data class ConfirmDeletePage(val pageIndex: Int) : ActiveDialog
   data object ConfirmDiscardDraft : ActiveDialog
-  data object About : ActiveDialog
-  data object StorageInfo : ActiveDialog
   data object ConfirmClearExports : ActiveDialog
 }
 
@@ -99,6 +138,7 @@ class MainActivity : ComponentActivity() {
   }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AnsScanApp(viewModel: ScannerViewModel) {
   val context = LocalContext.current
@@ -108,10 +148,12 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
   var activeDialog by remember { mutableStateOf<ActiveDialog?>(null) }
   var dialogError by remember { mutableStateOf<String?>(null) }
   var pendingScanMode by remember { mutableStateOf(ScanLaunchMode.NEW_DOCUMENT) }
+  var pendingIdCardPickSide by remember { mutableStateOf(IdCardSide.FRONT) }
+  var pendingSafRequest by remember { mutableStateOf<SafPdfSaveRequest?>(null) }
 
   val shareLabel = stringResource(R.string.share)
 
-  // Listen to Snackbar events (including «مشاركة» action after save/export)
+  // Snackbar events (including «مشاركة» action)
   LaunchedEffect(viewModel) {
     viewModel.snackbarEvents.collect { event ->
       val result =
@@ -130,6 +172,49 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
     }
   }
 
+  // Immediate share events triggered from the Share sheet or batch share
+  LaunchedEffect(viewModel) {
+    viewModel.directShareEvents.collect { payload ->
+      val launched = launchShareIntent(context, payload)
+      if (!launched) {
+        snackbarHostState.showSnackbar(context.getString(R.string.share_error_no_app))
+      }
+    }
+  }
+
+  // Android 7-9 SAF fallback (zero storage permission needed)
+  val safPdfLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { destUri ->
+      val req = pendingSafRequest
+      pendingSafRequest = null
+      if (destUri != null && req != null) {
+        val ok =
+          try {
+            val src = File(req.sourceFilePath)
+            context.contentResolver.openOutputStream(destUri)?.use { out ->
+              FileInputStream(src).use { input ->
+                input.copyTo(out)
+                out.flush()
+              }
+            }
+            true
+          } catch (_: Exception) {
+            false
+          }
+        viewModel.onSafSaveResult(ok)
+      }
+    }
+
+  LaunchedEffect(viewModel) {
+    viewModel.safSaveEvents.collect { request ->
+      pendingSafRequest = request
+      safPdfLauncher.launch(request.suggestedFileName)
+    }
+  }
+
+  // ML Kit Document Scanner launcher
   val scannerLauncher =
     rememberLauncherForActivityResult(
       contract = ActivityResultContracts.StartIntentSenderForResult()
@@ -141,6 +226,8 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
           when (pendingScanMode) {
             ScanLaunchMode.NEW_DOCUMENT -> viewModel.onNewScanCompleted(uris)
             ScanLaunchMode.APPEND_TO_DRAFT -> viewModel.onAppendScanCompleted(uris)
+            ScanLaunchMode.ID_CARD_FRONT -> uris.firstOrNull()?.let(viewModel::setIdCardFront)
+            ScanLaunchMode.ID_CARD_BACK -> uris.firstOrNull()?.let(viewModel::setIdCardBack)
           }
         }
         Activity.RESULT_CANCELED -> viewModel.onScanCancelled()
@@ -148,7 +235,8 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
       }
     }
 
-  val photoPickerLauncher =
+  // Zero-permission Android Photo Picker (multiple images)
+  val multiplePhotoPickerLauncher =
     rememberLauncherForActivityResult(
       contract = ActivityResultContracts.PickMultipleVisualMedia(MAX_DOCUMENT_PAGES)
     ) { uris ->
@@ -156,28 +244,23 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
         when (pendingScanMode) {
           ScanLaunchMode.NEW_DOCUMENT -> viewModel.onNewScanCompleted(uris)
           ScanLaunchMode.APPEND_TO_DRAFT -> viewModel.onAppendScanCompleted(uris)
+          else -> Unit
         }
       }
     }
 
-  val startImageImport: (ScanLaunchMode) -> Unit = { mode ->
-    val remaining =
-      when (mode) {
-        ScanLaunchMode.NEW_DOCUMENT -> MAX_DOCUMENT_PAGES
-        ScanLaunchMode.APPEND_TO_DRAFT -> {
-          val existing = state.activeDraft?.document?.pageCount ?: 0
-          (MAX_DOCUMENT_PAGES - existing).coerceAtLeast(0)
+  // Zero-permission Android Photo Picker (single image for ID card sides)
+  val singlePhotoPickerLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+      if (uri != null) {
+        when (pendingIdCardPickSide) {
+          IdCardSide.FRONT -> viewModel.setIdCardFront(uri)
+          IdCardSide.BACK -> viewModel.setIdCardBack(uri)
         }
       }
-    if (remaining == 0) {
-      viewModel.notifyPageLimitReached()
-    } else {
-      pendingScanMode = mode
-      photoPickerLauncher.launch(
-        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-      )
     }
-  }
 
   val startScanner: (ScanLaunchMode) -> Unit = { mode ->
     val activity = context as? Activity
@@ -189,6 +272,7 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
             val existing = state.activeDraft?.document?.pageCount ?: 0
             (MAX_DOCUMENT_PAGES - existing).coerceAtLeast(0)
           }
+          ScanLaunchMode.ID_CARD_FRONT, ScanLaunchMode.ID_CARD_BACK -> 1
         }
       if (pageLimit == 0) {
         viewModel.notifyPageLimitReached()
@@ -201,8 +285,7 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
             .setGalleryImportAllowed(true)
             .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_JPEG)
             .build()
-        val scanner = GmsDocumentScanning.getClient(options)
-        scanner
+        GmsDocumentScanning.getClient(options)
           .getStartScanIntent(activity)
           .addOnSuccessListener { intentSender ->
             try {
@@ -218,106 +301,333 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
     }
   }
 
+  val startImageImport: (ScanLaunchMode) -> Unit = { mode ->
+    val remaining =
+      when (mode) {
+        ScanLaunchMode.NEW_DOCUMENT -> MAX_DOCUMENT_PAGES
+        ScanLaunchMode.APPEND_TO_DRAFT -> {
+          val existing = state.activeDraft?.document?.pageCount ?: 0
+          (MAX_DOCUMENT_PAGES - existing).coerceAtLeast(0)
+        }
+        else -> 1
+      }
+    if (remaining == 0) {
+      viewModel.notifyPageLimitReached()
+    } else {
+      pendingScanMode = mode
+      multiplePhotoPickerLauncher.launch(
+        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+      )
+    }
+  }
+
+  val pickIdCardSide: (IdCardSide) -> Unit = { side ->
+    pendingIdCardPickSide = side
+    singlePhotoPickerLauncher.launch(
+      PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+    )
+  }
+
+  // Exit selection mode on back press in Files tab
+  BackHandler(enabled = state.screen is AppScreen.MainTabs && state.isSelectionMode) {
+    viewModel.clearSelection()
+  }
+
   Box(modifier = Modifier.fillMaxSize()) {
     when (val screen = state.screen) {
-      AppScreen.Home -> {
-        HomeScreen(
-          state = state,
-          snackbarHostState = snackbarHostState,
-          pageFileProvider = viewModel::pageFile,
-          onSearchChange = viewModel::onSearchQueryChange,
-          onSelectFolder = viewModel::selectFolder,
-          onCreateFolderClick = {
-            dialogError = null
-            activeDialog = ActiveDialog.CreateFolder
+      AppScreen.MainTabs -> {
+        val inSelection = state.currentTab == MainTab.FILES && state.isSelectionMode
+        val showFilesFab =
+          state.currentTab == MainTab.FILES &&
+            !inSelection &&
+            !state.isLoadingLibrary &&
+            state.visibleDocuments.isNotEmpty()
+
+        Scaffold(
+          modifier = Modifier.fillMaxSize(),
+          containerColor = MaterialTheme.colorScheme.background,
+          contentWindowInsets = WindowInsets.safeDrawing,
+          snackbarHost = { SnackbarHost(snackbarHostState) },
+          topBar = {
+            if (inSelection) {
+              TopAppBar(
+                colors =
+                  TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    titleContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                  ),
+                navigationIcon = {
+                  IconButton(
+                    onClick = viewModel::clearSelection,
+                    modifier = Modifier.testTag("selection_close_button"),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Rounded.Close,
+                      contentDescription = stringResource(R.string.clear_selection),
+                    )
+                  }
+                },
+                title = {
+                  Text(
+                    text = stringResource(R.string.selected_count, state.selectedDocIds.size),
+                    style = MaterialTheme.typography.titleLarge,
+                  )
+                },
+                actions = {
+                  IconButton(
+                    onClick = viewModel::selectAllVisibleDocuments,
+                    modifier = Modifier.testTag("selection_all_button"),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Rounded.SelectAll,
+                      contentDescription = stringResource(R.string.select_all),
+                    )
+                  }
+                },
+              )
+            } else {
+              TopAppBar(
+                colors =
+                  TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                  ),
+                title = {
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                  ) {
+                    Surface(
+                      shape = RoundedCornerShape(10.dp),
+                      color = MaterialTheme.colorScheme.primary,
+                      modifier = Modifier.size(34.dp),
+                    ) {
+                      Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                          imageVector = Icons.Rounded.DocumentScanner,
+                          contentDescription = null,
+                          tint = MaterialTheme.colorScheme.onPrimary,
+                          modifier = Modifier.size(19.dp),
+                        )
+                      }
+                    }
+                    Text(
+                      text =
+                        when (state.currentTab) {
+                          MainTab.HOME -> stringResource(R.string.app_name)
+                          MainTab.FILES -> stringResource(R.string.nav_files)
+                          MainTab.TOOLS -> stringResource(R.string.nav_tools)
+                          MainTab.ME -> stringResource(R.string.nav_me)
+                        },
+                      style = MaterialTheme.typography.headlineSmall,
+                      color = MaterialTheme.colorScheme.onBackground,
+                    )
+                  }
+                },
+              )
+            }
           },
-          onRenameFolderClick = { folder ->
-            dialogError = null
-            activeDialog = ActiveDialog.RenameFolder(folder)
+          floatingActionButton = {
+            if (showFilesFab) {
+              ExtendedFloatingActionButton(
+                onClick = { startScanner(ScanLaunchMode.NEW_DOCUMENT) },
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                shape = RoundedCornerShape(18.dp),
+                icon = {
+                  Icon(
+                    imageVector = Icons.Rounded.DocumentScanner,
+                    contentDescription = null,
+                    modifier = Modifier.size(22.dp),
+                  )
+                },
+                text = {
+                  Text(
+                    text = stringResource(R.string.scan_document),
+                    style = MaterialTheme.typography.titleMedium,
+                  )
+                },
+                modifier = Modifier.height(56.dp).testTag("files_scan_fab"),
+              )
+            }
           },
-          onDeleteFolderClick = { folder ->
-            activeDialog = ActiveDialog.ConfirmDeleteFolder(folder)
+          bottomBar = {
+            if (inSelection) {
+              BatchSelectionBar(
+                onShareClick = viewModel::batchShareSelectedPdfs,
+                onMoveClick = { activeDialog = ActiveDialog.BatchMoveSelected },
+                onDeleteClick = { activeDialog = ActiveDialog.ConfirmBatchDelete },
+              )
+            } else {
+              NavigationBar(
+                containerColor = MaterialTheme.colorScheme.surface,
+                tonalElevation = 3.dp,
+                modifier = Modifier.testTag("main_bottom_nav"),
+              ) {
+                MainTab.entries.forEach { tab ->
+                  val selected = state.currentTab == tab
+                  val icon =
+                    when (tab) {
+                      MainTab.HOME -> if (selected) Icons.Rounded.Home else Icons.Outlined.Home
+                      MainTab.FILES -> if (selected) Icons.Rounded.Folder else Icons.Outlined.Folder
+                      MainTab.TOOLS -> if (selected) Icons.Rounded.Build else Icons.Outlined.Build
+                      MainTab.ME -> if (selected) Icons.Rounded.Person else Icons.Outlined.Person
+                    }
+                  NavigationBarItem(
+                    selected = selected,
+                    onClick = { viewModel.selectTab(tab) },
+                    icon = { Icon(icon, contentDescription = stringResource(tab.labelRes)) },
+                    label = { Text(stringResource(tab.labelRes), maxLines = 1) },
+                    modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}"),
+                  )
+                }
+              }
+            }
           },
-          onScanClick = { startScanner(ScanLaunchMode.NEW_DOCUMENT) },
-          onImportImagesClick = { startImageImport(ScanLaunchMode.NEW_DOCUMENT) },
-          onDocumentClick = viewModel::openDocument,
-          onRenameDocumentClick = { doc ->
-            dialogError = null
-            activeDialog = ActiveDialog.RenameDocument(doc)
-          },
-          onMoveDocumentClick = { doc ->
-            activeDialog = ActiveDialog.MoveDocument(doc)
-          },
-          onExportPdfClick = viewModel::exportSavedDocumentPdf,
-          onExportJpgClick = viewModel::exportSavedDocumentJpegs,
-          onDeleteDocumentClick = { doc ->
-            activeDialog = ActiveDialog.ConfirmDeleteDocument(doc)
-          },
-          onAboutClick = { activeDialog = ActiveDialog.About },
-          onStorageInfoClick = {
-            viewModel.refreshStorageStats()
-            activeDialog = ActiveDialog.StorageInfo
-          },
-        )
+        ) { innerPadding ->
+          Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+            when (state.currentTab) {
+              MainTab.HOME -> {
+                HomeDashboardTab(
+                  state = state,
+                  pageFileProvider = viewModel::pageFile,
+                  onSearchChange = viewModel::onSearchQueryChange,
+                  onScanClick = { startScanner(ScanLaunchMode.NEW_DOCUMENT) },
+                  onImportImagesClick = { startImageImport(ScanLaunchMode.NEW_DOCUMENT) },
+                  onIdCardClick = viewModel::openIdCardComposer,
+                  onPdfToolsClick = viewModel::openPdfToolsForLatestDocument,
+                  onNewFolderClick = {
+                    dialogError = null
+                    activeDialog = ActiveDialog.CreateFolder
+                  },
+                  onViewAllClick = { viewModel.selectTab(MainTab.FILES) },
+                  onDocumentClick = viewModel::openDocument,
+                  onRenameDocumentClick = { doc ->
+                    dialogError = null
+                    activeDialog = ActiveDialog.RenameDocument(doc)
+                  },
+                  onMoveDocumentClick = { doc -> activeDialog = ActiveDialog.MoveDocument(doc) },
+                  onShareDocumentClick = viewModel::openShareSheet,
+                  onDeleteDocumentClick = { doc ->
+                    activeDialog = ActiveDialog.ConfirmDeleteDocument(doc)
+                  },
+                )
+              }
+
+              MainTab.FILES -> {
+                FilesTab(
+                  state = state,
+                  pageFileProvider = viewModel::pageFile,
+                  onSearchChange = viewModel::onSearchQueryChange,
+                  onSelectFolder = viewModel::selectFolder,
+                  onCreateFolderClick = {
+                    dialogError = null
+                    activeDialog = ActiveDialog.CreateFolder
+                  },
+                  onRenameFolderClick = { folder ->
+                    dialogError = null
+                    activeDialog = ActiveDialog.RenameFolder(folder)
+                  },
+                  onDeleteFolderClick = { folder ->
+                    activeDialog = ActiveDialog.ConfirmDeleteFolder(folder)
+                  },
+                  onScanClick = { startScanner(ScanLaunchMode.NEW_DOCUMENT) },
+                  onImportImagesClick = { startImageImport(ScanLaunchMode.NEW_DOCUMENT) },
+                  onDocumentClick = viewModel::openDocument,
+                  onToggleSelection = viewModel::toggleDocumentSelection,
+                  onRenameDocumentClick = { doc ->
+                    dialogError = null
+                    activeDialog = ActiveDialog.RenameDocument(doc)
+                  },
+                  onMoveDocumentClick = { doc -> activeDialog = ActiveDialog.MoveDocument(doc) },
+                  onShareDocumentClick = viewModel::openShareSheet,
+                  onDeleteDocumentClick = { doc ->
+                    activeDialog = ActiveDialog.ConfirmDeleteDocument(doc)
+                  },
+                )
+              }
+
+              MainTab.TOOLS -> {
+                ToolsTab(
+                  onScanClick = { startScanner(ScanLaunchMode.NEW_DOCUMENT) },
+                  onImportImagesClick = { startImageImport(ScanLaunchMode.NEW_DOCUMENT) },
+                  onIdCardClick = viewModel::openIdCardComposer,
+                  onPdfToolsClick = viewModel::openPdfToolsForLatestDocument,
+                  onNewFolderClick = {
+                    dialogError = null
+                    activeDialog = ActiveDialog.CreateFolder
+                  },
+                )
+              }
+
+              MainTab.ME -> {
+                MeTab(
+                  versionName = BuildConfig.VERSION_NAME,
+                  stats = state.storageStats,
+                  onClearExportsRequest = { activeDialog = ActiveDialog.ConfirmClearExports },
+                )
+              }
+            }
+          }
+        }
       }
 
-      AppScreen.Review -> {
+      is AppScreen.DocumentViewer -> {
         val draft = state.activeDraft
         if (draft != null) {
-          ReviewScreen(
+          DocumentViewerScreen(
             draft = draft,
+            pageIndex = screen.pageIndex,
             snackbarHostState = snackbarHostState,
             pageFileProvider = viewModel::pageFile,
             onBackClick = {
               if (draft.isNewDocument && draft.hasUnsavedChanges && draft.document.pages.isNotEmpty()) {
                 activeDialog = ActiveDialog.ConfirmDiscardDraft
+              } else if (!draft.isNewDocument && draft.hasUnsavedChanges) {
+                viewModel.saveActiveDraftAndExit()
               } else {
                 viewModel.discardActiveDraft()
               }
             },
-            onEditNameClick = {
+            onRenameClick = {
               dialogError = null
               activeDialog = ActiveDialog.EditDraftName(draft.document.name)
             },
-            onAddPagesClick = { startScanner(ScanLaunchMode.APPEND_TO_DRAFT) },
+            onAddPagesCameraClick = { startScanner(ScanLaunchMode.APPEND_TO_DRAFT) },
             onImportImagesClick = { startImageImport(ScanLaunchMode.APPEND_TO_DRAFT) },
+            onSelectPage = viewModel::selectViewerPage,
             onApplyDocumentFilter = viewModel::applyFilterToDocument,
-            onPageClick = viewModel::openPageViewer,
-            onSaveActionClick = { action ->
-              dialogError = null
-              activeDialog = ActiveDialog.SaveDraftWithName(action, draft.document.name)
+            onApplyPageFilter = viewModel::applyFilterToPage,
+            onRotateLeft = { idx -> viewModel.rotatePage(idx, -90) },
+            onRotateRight = { idx -> viewModel.rotatePage(idx, 90) },
+            onMoveRightInRtl = { idx -> viewModel.movePage(idx, -1) },
+            onMoveLeftInRtl = { idx -> viewModel.movePage(idx, +1) },
+            onDeletePageRequest = { idx -> activeDialog = ActiveDialog.ConfirmDeletePage(idx) },
+            onDeleteDocumentRequest = {
+              activeDialog = ActiveDialog.ConfirmDeleteDocument(draft.document)
             },
+            onSaveLibraryClick = viewModel::saveActiveDraftAndExit,
+            onShareClick = { viewModel.saveActiveDraftAndOpenShareSheet(buildPdfFirst = false) },
+            onSavePdfClick = { viewModel.saveActiveDraftAndOpenShareSheet(buildPdfFirst = true) },
           )
         }
       }
 
-      is AppScreen.PageViewer -> {
-        val draft = state.activeDraft
-        if (draft != null) {
-          PageViewerScreen(
-            draft = draft,
-            pageIndex = screen.pageIndex,
-            pageFileProvider = viewModel::pageFile,
-            onBackClick = viewModel::closePageViewer,
-            onRotateLeft = { viewModel.rotatePage(screen.pageIndex, -90) },
-            onRotateRight = { viewModel.rotatePage(screen.pageIndex, 90) },
-            onMoveRightInRtl = { viewModel.movePage(screen.pageIndex, -1) },
-            onMoveLeftInRtl = { viewModel.movePage(screen.pageIndex, +1) },
-            onApplyPageFilter = { filter -> viewModel.applyFilterToPage(screen.pageIndex, filter) },
-            onDeletePageRequest = {
-              activeDialog = ActiveDialog.ConfirmDeletePage(screen.pageIndex)
-            },
-          )
-        }
+      AppScreen.IdCardComposer -> {
+        IdCardScreen(
+          frontUri = state.idCardFrontUri,
+          backUri = state.idCardBackUri,
+          onBackClick = viewModel::closeIdCardComposer,
+          onScanFront = { startScanner(ScanLaunchMode.ID_CARD_FRONT) },
+          onPickFront = { pickIdCardSide(IdCardSide.FRONT) },
+          onScanBack = { startScanner(ScanLaunchMode.ID_CARD_BACK) },
+          onPickBack = { pickIdCardSide(IdCardSide.BACK) },
+          onComposeClick = viewModel::composeAndOpenIdCard,
+        )
       }
     }
 
-    // Subtle blocking overlay during PDF/JPG export or disk copy
-    AnimatedVisibility(
-      visible = state.isBusy,
-      enter = fadeIn(),
-      exit = fadeOut(),
-    ) {
+    // Subtle blocking overlay during PDF/JPG export, ID card composition, or disk copy
+    AnimatedVisibility(visible = state.isBusy, enter = fadeIn(), exit = fadeOut()) {
       Box(
         modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)),
         contentAlignment = Alignment.Center,
@@ -343,7 +653,20 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
     }
   }
 
-  // Modal dialogs
+  // Share & Export Bottom Sheet
+  state.shareSheetDocument?.let { shareDoc ->
+    ShareExportSheet(
+      document = shareDoc,
+      pageFileProvider = viewModel::pageFile,
+      onDismiss = viewModel::dismissShareSheet,
+      onShareAsPdf = { viewModel.shareDocumentAsPdf(shareDoc) },
+      onShareAsImages = { viewModel.shareDocumentAsImages(shareDoc) },
+      onExportSeparatePdfs = { viewModel.exportDocumentSeparatePdfsAndShare(shareDoc) },
+      onSaveToDownloads = { viewModel.saveDocumentPdfToDownloads(shareDoc) },
+    )
+  }
+
+  // Dialogs
   when (val dialog = activeDialog) {
     ActiveDialog.CreateFolder -> {
       TextInputDialog(
@@ -436,32 +759,6 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
       )
     }
 
-    is ActiveDialog.SaveDraftWithName -> {
-      val titleRes =
-        when (dialog.action) {
-          SaveAction.EXPORT_PDF -> R.string.save_pdf_dialog_title
-          SaveAction.EXPORT_JPG -> R.string.save_jpg_dialog_title
-          SaveAction.LIBRARY_ONLY -> R.string.save_document_dialog_title
-        }
-      val confirmRes =
-        when (dialog.action) {
-          SaveAction.EXPORT_PDF -> R.string.save_pdf
-          SaveAction.EXPORT_JPG -> R.string.save_jpg
-          SaveAction.LIBRARY_ONLY -> R.string.save
-        }
-      TextInputDialog(
-        title = stringResource(titleRes),
-        label = stringResource(R.string.document_name_hint),
-        initialValue = dialog.initialName,
-        confirmLabel = stringResource(confirmRes),
-        onDismiss = { activeDialog = null },
-        onConfirm = { name ->
-          activeDialog = null
-          viewModel.commitDraftAndSave(name, dialog.action)
-        },
-      )
-    }
-
     is ActiveDialog.MoveDocument -> {
       ChooseFolderDialog(
         folders = state.folders,
@@ -474,6 +771,31 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
       )
     }
 
+    ActiveDialog.BatchMoveSelected -> {
+      ChooseFolderDialog(
+        folders = state.folders,
+        currentFolder = null,
+        onDismiss = { activeDialog = null },
+        onSelectFolder = { target ->
+          viewModel.batchMoveSelectedToFolder(target)
+          activeDialog = null
+        },
+      )
+    }
+
+    ActiveDialog.ConfirmBatchDelete -> {
+      ConfirmActionDialog(
+        title = stringResource(R.string.batch_delete_title),
+        message = stringResource(R.string.batch_delete_message, state.selectedDocIds.size),
+        confirmLabel = stringResource(R.string.delete),
+        onDismiss = { activeDialog = null },
+        onConfirm = {
+          activeDialog = null
+          viewModel.batchDeleteSelected()
+        },
+      )
+    }
+
     is ActiveDialog.ConfirmDeleteDocument -> {
       ConfirmActionDialog(
         title = stringResource(R.string.confirm_delete_document_title),
@@ -481,8 +803,8 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
         confirmLabel = stringResource(R.string.delete),
         onDismiss = { activeDialog = null },
         onConfirm = {
-          viewModel.deleteDocument(dialog.doc.id)
           activeDialog = null
+          viewModel.deleteDocument(dialog.doc.id)
         },
       )
     }
@@ -494,8 +816,8 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
         confirmLabel = stringResource(R.string.delete),
         onDismiss = { activeDialog = null },
         onConfirm = {
-          viewModel.deletePage(dialog.pageIndex)
           activeDialog = null
+          viewModel.deletePage(dialog.pageIndex)
         },
       )
     }
@@ -510,21 +832,6 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
           activeDialog = null
           viewModel.discardActiveDraft()
         },
-      )
-    }
-
-    ActiveDialog.About -> {
-      AboutDialog(
-        versionName = BuildConfig.VERSION_NAME,
-        onDismiss = { activeDialog = null },
-      )
-    }
-
-    ActiveDialog.StorageInfo -> {
-      StorageInfoDialog(
-        stats = state.storageStats,
-        onDismiss = { activeDialog = null },
-        onClearExportsRequest = { activeDialog = ActiveDialog.ConfirmClearExports },
       )
     }
 
@@ -545,7 +852,76 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
   }
 }
 
-private fun launchShareIntent(context: android.content.Context, payload: PendingShare): Boolean {
+@Composable
+private fun BatchSelectionBar(
+  onShareClick: () -> Unit,
+  onMoveClick: () -> Unit,
+  onDeleteClick: () -> Unit,
+) {
+  Surface(
+    color = MaterialTheme.colorScheme.surface,
+    tonalElevation = 4.dp,
+    shadowElevation = 8.dp,
+  ) {
+    Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding()) {
+      HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp, horizontal = 12.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        BatchActionItem(
+          icon = Icons.Outlined.Share,
+          label = stringResource(R.string.share),
+          tint = MaterialTheme.colorScheme.primary,
+          onClick = onShareClick,
+          tag = "batch_share_button",
+        )
+        BatchActionItem(
+          icon = Icons.Outlined.DriveFileMove,
+          label = stringResource(R.string.move_to_folder),
+          tint = MaterialTheme.colorScheme.onSurface,
+          onClick = onMoveClick,
+          tag = "batch_move_button",
+        )
+        BatchActionItem(
+          icon = Icons.Outlined.DeleteOutline,
+          label = stringResource(R.string.delete),
+          tint = MaterialTheme.colorScheme.error,
+          onClick = onDeleteClick,
+          tag = "batch_delete_button",
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun BatchActionItem(
+  icon: androidx.compose.ui.graphics.vector.ImageVector,
+  label: String,
+  tint: Color,
+  onClick: () -> Unit,
+  tag: String,
+) {
+  Surface(
+    onClick = onClick,
+    shape = RoundedCornerShape(12.dp),
+    color = Color.Transparent,
+    modifier = Modifier.testTag(tag),
+  ) {
+    Column(
+      modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+      Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(22.dp))
+      Text(label, style = MaterialTheme.typography.labelSmall, color = tint, maxLines = 1)
+    }
+  }
+}
+
+private fun launchShareIntent(context: Context, payload: PendingShare): Boolean {
   return try {
     val authority = "${context.packageName}.fileprovider"
     when (payload) {
@@ -562,6 +938,36 @@ private fun launchShareIntent(context: android.content.Context, payload: Pending
           }
         context.startActivity(
           Intent.createChooser(intent, context.getString(R.string.share_pdf_chooser))
+        )
+        true
+      }
+      is PendingShare.PdfList -> {
+        val uris =
+          ArrayList(
+            payload.paths.mapNotNull { path ->
+              val f = File(path)
+              if (f.exists()) FileProvider.getUriForFile(context, authority, f) else null
+            }
+          )
+        if (uris.isEmpty()) return false
+        val intent =
+          if (uris.size == 1) {
+            Intent(Intent.ACTION_SEND).apply {
+              type = "application/pdf"
+              putExtra(Intent.EXTRA_STREAM, uris.first())
+              putExtra(Intent.EXTRA_TITLE, payload.displayName)
+              addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+          } else {
+            Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+              type = "application/pdf"
+              putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+              putExtra(Intent.EXTRA_TITLE, payload.displayName)
+              addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+          }
+        context.startActivity(
+          Intent.createChooser(intent, context.getString(R.string.share_separate_pdfs_chooser))
         )
         true
       }

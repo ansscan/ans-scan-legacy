@@ -72,6 +72,8 @@ class DocumentRepository(private val context: Context) {
               if (pageObj.isNull("filterOverride")) null else pageObj.optString("filterOverride")
             val filterOverride =
               overrideKey?.takeIf { it.isNotBlank() }?.let { ScanFilter.fromKey(it) }
+            val pageLabel =
+              if (pageObj.isNull("label")) null else pageObj.optString("label").takeIf { it.isNotBlank() }
             val pageFile = File(File(documentsDir, id), fileName)
             if (pageFile.exists()) {
               pages.add(
@@ -80,6 +82,7 @@ class DocumentRepository(private val context: Context) {
                   fileName = fileName,
                   rotationDegrees = rotation,
                   filterOverride = filterOverride,
+                  label = pageLabel,
                 )
               )
             }
@@ -134,6 +137,7 @@ class DocumentRepository(private val context: Context) {
             pageObj.put("fileName", page.fileName)
             pageObj.put("rotationDegrees", ImageProcessor.normalizeRotation(page.rotationDegrees))
             pageObj.put("filterOverride", page.filterOverride?.name ?: JSONObject.NULL)
+            pageObj.put("label", page.label ?: JSONObject.NULL)
             pagesArray.put(pageObj)
           }
           docObj.put("pages", pagesArray)
@@ -274,6 +278,48 @@ class DocumentRepository(private val context: Context) {
         }
       val ok = ImageProcessor.exportPdf(specs, pdfFile)
       if (ok && pdfFile.exists()) pdfFile else null
+    }
+
+  suspend fun composeIdCardToStagedPage(
+    targetDocId: String,
+    frontUri: Uri,
+    backUri: Uri,
+    label: String,
+  ): ScannedPage? =
+    withContext(Dispatchers.IO) {
+      val targetDir = File(stagingDir, targetDocId).apply { mkdirs() }
+      val pageId = UUID.randomUUID().toString()
+      val fileName = "page_${pageId}.jpg"
+      val destFile = File(targetDir, fileName)
+      val ok = ImageProcessor.composeIdCardPage(context, frontUri, backUri, destFile)
+      if (ok) ScannedPage(id = pageId, fileName = fileName, label = label) else null
+    }
+
+  suspend fun exportDocumentSeparatePdfs(doc: ScannedDocument): List<File> =
+    withContext(Dispatchers.IO) {
+      exportsDir.mkdirs()
+      val baseName = ArabicUtils.sanitizeFileName(doc.name, "document_${doc.id.take(6)}")
+      val targetDir = uniqueExportDir(exportsDir, "${baseName}_pages_pdf")
+      val specs =
+        doc.pages.mapNotNull { page ->
+          val file = pageFile(doc.id, page.fileName)
+          if (file.exists()) {
+            ExportPageSpec(
+              file = file,
+              rotationDegrees = page.rotationDegrees,
+              filter = page.effectiveFilter(doc.filter),
+            )
+          } else null
+        }
+      ImageProcessor.exportSeparatePdfs(specs, targetDir, baseName)
+    }
+
+  suspend fun savePdfToDownloads(doc: ScannedDocument): Pair<File, Uri?>? =
+    withContext(Dispatchers.IO) {
+      val pdfFile = exportDocumentPdf(doc) ?: return@withContext null
+      val displayName = ArabicUtils.sanitizeFileName(doc.name, "document_${doc.id.take(6)}")
+      val mediaUri = ImageProcessor.savePdfToPublicDownloads(context, pdfFile, displayName)
+      pdfFile to mediaUri
     }
 
   suspend fun exportDocumentJpegs(doc: ScannedDocument): List<File> =

@@ -2,15 +2,15 @@ package com.example.ui
 
 import android.app.Application
 import android.net.Uri
+import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
 import com.example.data.DocumentRepository
-import com.example.data.ImageProcessor
 import com.example.data.LibraryData
 import com.example.model.MAX_DOCUMENT_PAGES
+import com.example.model.MainTab
 import com.example.model.PendingShare
-import com.example.model.SaveAction
 import com.example.model.ScanFilter
 import com.example.model.ScannedDocument
 import com.example.model.StorageStats
@@ -27,9 +27,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 sealed interface AppScreen {
-  data object Home : AppScreen
-  data object Review : AppScreen
-  data class PageViewer(val pageIndex: Int) : AppScreen
+  data object MainTabs : AppScreen
+  data class DocumentViewer(val pageIndex: Int = 0) : AppScreen
+  data object IdCardComposer : AppScreen
 }
 
 data class ActiveDraft(
@@ -43,17 +43,44 @@ data class SnackbarEvent(
   val sharePayload: PendingShare? = null,
 )
 
+data class SafPdfSaveRequest(
+  val sourceFilePath: String,
+  val suggestedFileName: String,
+)
+
 data class ScannerAppState(
-  val screen: AppScreen = AppScreen.Home,
+  val currentTab: MainTab = MainTab.HOME,
+  val screen: AppScreen = AppScreen.MainTabs,
   val isLoadingLibrary: Boolean = true,
   val isBusy: Boolean = false,
   val documents: List<ScannedDocument> = emptyList(),
   val folders: List<String> = emptyList(),
-  val selectedFolder: String? = null, // null = «كل المستندات»
+  val selectedFolder: String? = null,
   val searchQuery: String = "",
+  val selectedDocIds: Set<String> = emptySet(),
   val activeDraft: ActiveDraft? = null,
+  val shareSheetDocument: ScannedDocument? = null,
+  val idCardFrontUri: Uri? = null,
+  val idCardBackUri: Uri? = null,
   val storageStats: StorageStats = StorageStats(),
 ) {
+  val isSelectionMode: Boolean
+    get() = selectedDocIds.isNotEmpty()
+
+  val recentDocuments: List<ScannedDocument>
+    get() {
+      val normalizedQuery = ArabicUtils.normalizeArabic(searchQuery)
+      return documents
+        .asSequence()
+        .filter { doc ->
+          if (normalizedQuery.isEmpty()) true
+          else ArabicUtils.normalizeArabic(doc.name).contains(normalizedQuery)
+        }
+        .sortedByDescending { it.createdAt }
+        .take(5)
+        .toList()
+    }
+
   val visibleDocuments: List<ScannedDocument>
     get() {
       val normalizedQuery = ArabicUtils.normalizeArabic(searchQuery)
@@ -69,6 +96,9 @@ data class ScannerAppState(
         .sortedByDescending { it.createdAt }
         .toList()
     }
+
+  val latestDocument: ScannedDocument?
+    get() = documents.maxByOrNull { it.createdAt }
 }
 
 class ScannerViewModel(application: Application) : AndroidViewModel(application) {
@@ -78,8 +108,14 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
   private val _state = MutableStateFlow(ScannerAppState())
   val state: StateFlow<ScannerAppState> = _state.asStateFlow()
 
-  private val _snackbarEvents = MutableSharedFlow<SnackbarEvent>(extraBufferCapacity = 4)
+  private val _snackbarEvents = MutableSharedFlow<SnackbarEvent>(extraBufferCapacity = 6)
   val snackbarEvents: SharedFlow<SnackbarEvent> = _snackbarEvents.asSharedFlow()
+
+  private val _directShareEvents = MutableSharedFlow<PendingShare>(extraBufferCapacity = 4)
+  val directShareEvents: SharedFlow<PendingShare> = _directShareEvents.asSharedFlow()
+
+  private val _safSaveEvents = MutableSharedFlow<SafPdfSaveRequest>(extraBufferCapacity = 2)
+  val safSaveEvents: SharedFlow<SafPdfSaveRequest> = _safSaveEvents.asSharedFlow()
 
   init {
     viewModelScope.launch {
@@ -99,12 +135,24 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
 
   fun pageFile(docId: String, fileName: String): File = repository.pageFile(docId, fileName)
 
+  fun selectTab(tab: MainTab) {
+    _state.update {
+      it.copy(
+        currentTab = tab,
+        selectedDocIds = if (tab != MainTab.FILES) emptySet() else it.selectedDocIds,
+      )
+    }
+    if (tab == MainTab.ME) {
+      refreshStorageStats()
+    }
+  }
+
   fun onSearchQueryChange(query: String) {
     _state.update { it.copy(searchQuery = query) }
   }
 
   fun selectFolder(folder: String?) {
-    _state.update { it.copy(selectedFolder = folder) }
+    _state.update { it.copy(selectedFolder = folder, selectedDocIds = emptySet()) }
   }
 
   fun refreshStorageStats() {
@@ -124,6 +172,88 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     }
   }
 
+  // region Multi-select in Files tab
+
+  fun toggleDocumentSelection(docId: String) {
+    _state.update { current ->
+      val next =
+        if (docId in current.selectedDocIds) current.selectedDocIds - docId
+        else current.selectedDocIds + docId
+      current.copy(selectedDocIds = next)
+    }
+  }
+
+  fun selectAllVisibleDocuments() {
+    _state.update { current ->
+      val visibleIds = current.visibleDocuments.map { it.id }.toSet()
+      val next =
+        if (current.selectedDocIds.containsAll(visibleIds) && visibleIds.isNotEmpty()) emptySet()
+        else visibleIds
+      current.copy(selectedDocIds = next)
+    }
+  }
+
+  fun clearSelection() {
+    _state.update { it.copy(selectedDocIds = emptySet()) }
+  }
+
+  fun batchDeleteSelected() {
+    val ids = _state.value.selectedDocIds
+    if (ids.isEmpty()) return
+    viewModelScope.launch {
+      _state.update { it.copy(isBusy = true) }
+      ids.forEach { repository.deleteDocumentFiles(it) }
+      val updatedDocs = _state.value.documents.filterNot { it.id in ids }
+      repository.saveLibrary(LibraryData(documents = updatedDocs, folders = _state.value.folders))
+      val stats = repository.computeStorageStats(updatedDocs)
+      _state.update {
+        it.copy(
+          isBusy = false,
+          documents = updatedDocs,
+          selectedDocIds = emptySet(),
+          storageStats = stats,
+        )
+      }
+      emitSnackbar(appContext.getString(R.string.batch_deleted_message, ids.size))
+    }
+  }
+
+  fun batchMoveSelectedToFolder(folderName: String?) {
+    val ids = _state.value.selectedDocIds
+    if (ids.isEmpty()) return
+    val updatedDocs =
+      _state.value.documents.map { doc ->
+        if (doc.id in ids) doc.copy(folder = folderName) else doc
+      }
+    _state.update { it.copy(documents = updatedDocs, selectedDocIds = emptySet()) }
+    persistLibrary()
+    emitSnackbar(appContext.getString(R.string.batch_moved_message, ids.size))
+  }
+
+  fun batchShareSelectedPdfs() {
+    val ids = _state.value.selectedDocIds
+    val docs = _state.value.documents.filter { it.id in ids }
+    if (docs.isEmpty()) return
+    viewModelScope.launch {
+      _state.update { it.copy(isBusy = true) }
+      val pdfPaths =
+        docs.mapNotNull { doc ->
+          repository.exportDocumentPdf(doc)?.absolutePath
+        }
+      val stats = repository.computeStorageStats(_state.value.documents)
+      _state.update { it.copy(isBusy = false, storageStats = stats, selectedDocIds = emptySet()) }
+      if (pdfPaths.isEmpty()) {
+        emitSnackbar(appContext.getString(R.string.batch_share_empty))
+      } else if (pdfPaths.size == 1) {
+        _directShareEvents.emit(PendingShare.Pdf(pdfPaths.first(), docs.first().name))
+      } else {
+        _directShareEvents.emit(PendingShare.PdfList(pdfPaths, appContext.getString(R.string.app_name)))
+      }
+    }
+  }
+
+  // endregion
+
   // region Folder management
 
   fun createFolder(rawName: String): String? {
@@ -134,7 +264,13 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
       return appContext.getString(R.string.folder_already_exists)
     }
     val updatedFolders = current + name
-    _state.update { it.copy(folders = updatedFolders, selectedFolder = name) }
+    _state.update {
+      it.copy(
+        folders = updatedFolders,
+        selectedFolder = name,
+        currentTab = MainTab.FILES,
+      )
+    }
     persistLibrary()
     return null
   }
@@ -201,11 +337,11 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
 
   // region Document library actions
 
-  fun openDocument(doc: ScannedDocument) {
+  fun openDocument(doc: ScannedDocument, initialPageIndex: Int = 0) {
     _state.update {
       it.copy(
         activeDraft = ActiveDraft(document = doc, isNewDocument = false, hasUnsavedChanges = false),
-        screen = AppScreen.Review,
+        screen = AppScreen.DocumentViewer(initialPageIndex.coerceIn(0, (doc.pages.size - 1).coerceAtLeast(0))),
       )
     }
   }
@@ -223,7 +359,17 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
           draft.copy(document = draft.document.copy(name = newName))
         } else draft
       }
-    _state.update { it.copy(documents = updatedDocs, activeDraft = updatedDraft) }
+    val updatedShare =
+      _state.value.shareSheetDocument?.let { s ->
+        if (s.id == docId) s.copy(name = newName) else s
+      }
+    _state.update {
+      it.copy(
+        documents = updatedDocs,
+        activeDraft = updatedDraft,
+        shareSheetDocument = updatedShare,
+      )
+    }
     persistLibrary()
   }
 
@@ -248,59 +394,222 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
       _state.update { it.copy(isBusy = true) }
       val updatedDocs = _state.value.documents.filterNot { it.id == docId }
       repository.deleteDocumentFiles(docId)
-      val library = LibraryData(documents = updatedDocs, folders = _state.value.folders)
-      repository.saveLibrary(library)
+      repository.saveLibrary(LibraryData(documents = updatedDocs, folders = _state.value.folders))
       val stats = repository.computeStorageStats(updatedDocs)
       _state.update { current ->
         current.copy(
           isBusy = false,
           documents = updatedDocs,
+          selectedDocIds = current.selectedDocIds - docId,
           storageStats = stats,
+          shareSheetDocument =
+            if (current.shareSheetDocument?.id == docId) null else current.shareSheetDocument,
           activeDraft = if (current.activeDraft?.document?.id == docId) null else current.activeDraft,
-          screen = if (current.activeDraft?.document?.id == docId) AppScreen.Home else current.screen,
+          screen = if (current.activeDraft?.document?.id == docId) AppScreen.MainTabs else current.screen,
         )
       }
       emitSnackbar(appContext.getString(R.string.document_deleted_message))
     }
   }
 
-  fun exportSavedDocumentPdf(doc: ScannedDocument) {
+  // endregion
+
+  // region Share sheet & Export actions
+
+  fun openShareSheet(doc: ScannedDocument) {
+    _state.update { it.copy(shareSheetDocument = doc) }
+  }
+
+  fun openPdfToolsForLatestDocument() {
+    val latest = _state.value.latestDocument
+    if (latest == null) {
+      emitSnackbar(appContext.getString(R.string.no_documents_for_pdf_tools))
+    } else {
+      openShareSheet(latest)
+    }
+  }
+
+  fun dismissShareSheet() {
+    _state.update { it.copy(shareSheetDocument = null) }
+  }
+
+  fun saveActiveDraftAndOpenShareSheet(buildPdfFirst: Boolean = false) {
+    val draft = _state.value.activeDraft ?: return
+    if (draft.document.pages.isEmpty()) {
+      emitSnackbar(appContext.getString(R.string.review_no_pages_title))
+      return
+    }
     viewModelScope.launch {
       _state.update { it.copy(isBusy = true) }
+      val committed = persistActiveDraftInternal(draft)
+      if (buildPdfFirst) {
+        repository.exportDocumentPdf(committed)
+      }
+      val stats = repository.computeStorageStats(_state.value.documents)
+      _state.update {
+        it.copy(
+          isBusy = false,
+          storageStats = stats,
+          shareSheetDocument = committed,
+        )
+      }
+    }
+  }
+
+  fun shareDocumentAsPdf(doc: ScannedDocument) {
+    viewModelScope.launch {
+      _state.update { it.copy(isBusy = true, shareSheetDocument = null) }
       val pdfFile = repository.exportDocumentPdf(doc)
       val stats = repository.computeStorageStats(_state.value.documents)
       _state.update { it.copy(isBusy = false, storageStats = stats) }
       if (pdfFile != null) {
-        emitSnackbar(
-          message = appContext.getString(R.string.pdf_saved_message),
-          sharePayload = PendingShare.Pdf(pdfFile.absolutePath, doc.name),
-        )
+        _directShareEvents.emit(PendingShare.Pdf(pdfFile.absolutePath, doc.name))
       } else {
         emitSnackbar(appContext.getString(R.string.export_error_generic))
       }
     }
   }
 
-  fun exportSavedDocumentJpegs(doc: ScannedDocument) {
+  fun shareDocumentAsImages(doc: ScannedDocument) {
     viewModelScope.launch {
-      _state.update { it.copy(isBusy = true) }
+      _state.update { it.copy(isBusy = true, shareSheetDocument = null) }
       val files = repository.exportDocumentJpegs(doc)
       val stats = repository.computeStorageStats(_state.value.documents)
       _state.update { it.copy(isBusy = false, storageStats = stats) }
       if (files.isNotEmpty()) {
-        emitSnackbar(
-          message = appContext.getString(R.string.jpg_saved_message, files.size),
-          sharePayload = PendingShare.Jpegs(files.map { it.absolutePath }, doc.name),
-        )
+        _directShareEvents.emit(PendingShare.Jpegs(files.map { it.absolutePath }, doc.name))
       } else {
         emitSnackbar(appContext.getString(R.string.export_error_generic))
       }
     }
   }
 
+  fun exportDocumentSeparatePdfsAndShare(doc: ScannedDocument) {
+    viewModelScope.launch {
+      _state.update { it.copy(isBusy = true, shareSheetDocument = null) }
+      val files = repository.exportDocumentSeparatePdfs(doc)
+      val stats = repository.computeStorageStats(_state.value.documents)
+      _state.update { it.copy(isBusy = false, storageStats = stats) }
+      if (files.isEmpty()) {
+        emitSnackbar(appContext.getString(R.string.export_error_generic))
+      } else if (files.size == 1) {
+        _directShareEvents.emit(PendingShare.Pdf(files.first().absolutePath, doc.name))
+      } else {
+        emitSnackbar(
+          message = appContext.getString(R.string.separate_pdfs_saved_message, files.size),
+          sharePayload = PendingShare.PdfList(files.map { it.absolutePath }, doc.name),
+        )
+        _directShareEvents.emit(PendingShare.PdfList(files.map { it.absolutePath }, doc.name))
+      }
+    }
+  }
+
+  fun saveDocumentPdfToDownloads(doc: ScannedDocument) {
+    viewModelScope.launch {
+      _state.update { it.copy(isBusy = true, shareSheetDocument = null) }
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val result = repository.savePdfToDownloads(doc)
+        val stats = repository.computeStorageStats(_state.value.documents)
+        _state.update { it.copy(isBusy = false, storageStats = stats) }
+        if (result != null && result.second != null) {
+          emitSnackbar(
+            message = appContext.getString(R.string.saved_to_downloads_success),
+            sharePayload = PendingShare.Pdf(result.first.absolutePath, doc.name),
+          )
+        } else {
+          emitSnackbar(appContext.getString(R.string.saved_to_downloads_error))
+        }
+      } else {
+        // Android 7-9: avoid broad storage permission via zero-permission SAF CreateDocument
+        val pdfFile = repository.exportDocumentPdf(doc)
+        val stats = repository.computeStorageStats(_state.value.documents)
+        _state.update { it.copy(isBusy = false, storageStats = stats) }
+        if (pdfFile != null) {
+          val safeName = ArabicUtils.sanitizeFileName(doc.name, "document") + ".pdf"
+          _safSaveEvents.emit(SafPdfSaveRequest(pdfFile.absolutePath, safeName))
+        } else {
+          emitSnackbar(appContext.getString(R.string.saved_to_downloads_error))
+        }
+      }
+    }
+  }
+
+  fun onSafSaveResult(success: Boolean) {
+    emitSnackbar(
+      appContext.getString(
+        if (success) R.string.saved_to_downloads_success else R.string.saved_to_downloads_error
+      )
+    )
+  }
+
   // endregion
 
-  // region Scanning results
+  // region Scanning & ID Card composer
+
+  fun openIdCardComposer() {
+    _state.update {
+      it.copy(
+        idCardFrontUri = null,
+        idCardBackUri = null,
+        screen = AppScreen.IdCardComposer,
+      )
+    }
+  }
+
+  fun closeIdCardComposer() {
+    _state.update {
+      it.copy(
+        idCardFrontUri = null,
+        idCardBackUri = null,
+        screen = AppScreen.MainTabs,
+      )
+    }
+  }
+
+  fun setIdCardFront(uri: Uri) {
+    _state.update { it.copy(idCardFrontUri = uri) }
+  }
+
+  fun setIdCardBack(uri: Uri) {
+    _state.update { it.copy(idCardBackUri = uri) }
+  }
+
+  fun composeAndOpenIdCard() {
+    val front = _state.value.idCardFrontUri ?: return
+    val back = _state.value.idCardBackUri ?: return
+    viewModelScope.launch {
+      _state.update { it.copy(isBusy = true) }
+      val docId = UUID.randomUUID().toString()
+      val label = appContext.getString(R.string.id_card_page_label)
+      val composedPage = repository.composeIdCardToStagedPage(docId, front, back, label)
+      if (composedPage == null) {
+        _state.update { it.copy(isBusy = false) }
+        emitSnackbar(appContext.getString(R.string.id_card_compose_error))
+        return@launch
+      }
+      val now = System.currentTimeMillis()
+      val docName =
+        "${appContext.getString(R.string.id_card_default_name)} - ${ArabicUtils.formatArabicDate(now)}"
+      val doc =
+        ScannedDocument(
+          id = docId,
+          name = docName,
+          folder = if (_state.value.currentTab == MainTab.FILES) _state.value.selectedFolder else null,
+          createdAt = now,
+          filter = ScanFilter.ORIGINAL,
+          pages = listOf(composedPage),
+        )
+      _state.update {
+        it.copy(
+          isBusy = false,
+          idCardFrontUri = null,
+          idCardBackUri = null,
+          activeDraft = ActiveDraft(document = doc, isNewDocument = true, hasUnsavedChanges = true),
+          screen = AppScreen.DocumentViewer(0),
+        )
+      }
+    }
+  }
 
   fun onNewScanCompleted(uris: List<Uri>) {
     if (uris.isEmpty()) {
@@ -310,8 +619,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     viewModelScope.launch {
       _state.update { it.copy(isBusy = true) }
       val docId = UUID.randomUUID().toString()
-      val limitedUris = uris.take(MAX_DOCUMENT_PAGES)
-      val pages = repository.importScannedUris(targetDocId = docId, uris = limitedUris, isStagedDraft = true)
+      val pages = repository.importScannedUris(docId, uris.take(MAX_DOCUMENT_PAGES), isStagedDraft = true)
       if (pages.isEmpty()) {
         _state.update { it.copy(isBusy = false) }
         emitSnackbar(appContext.getString(R.string.scan_no_pages))
@@ -322,7 +630,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         ScannedDocument(
           id = docId,
           name = ArabicUtils.defaultDocumentName(appContext, now),
-          folder = _state.value.selectedFolder,
+          folder = if (_state.value.currentTab == MainTab.FILES) _state.value.selectedFolder else null,
           createdAt = now,
           filter = ScanFilter.ORIGINAL,
           pages = pages,
@@ -331,7 +639,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         it.copy(
           isBusy = false,
           activeDraft = ActiveDraft(document = draftDoc, isNewDocument = true, hasUnsavedChanges = true),
-          screen = AppScreen.Review,
+          screen = AppScreen.DocumentViewer(0),
         )
       }
     }
@@ -350,12 +658,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     }
     viewModelScope.launch {
       _state.update { it.copy(isBusy = true) }
-      val addedPages =
-        repository.importScannedUris(
-          targetDocId = draft.document.id,
-          uris = uris.take(remaining),
-          isStagedDraft = true,
-        )
+      val addedPages = repository.importScannedUris(draft.document.id, uris.take(remaining), isStagedDraft = true)
       if (addedPages.isEmpty()) {
         _state.update { it.copy(isBusy = false) }
         emitSnackbar(appContext.getString(R.string.scan_no_pages))
@@ -363,10 +666,12 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
       }
       _state.update { current ->
         val currentDraft = current.activeDraft ?: return@update current.copy(isBusy = false)
-        val updatedDoc = currentDraft.document.copy(pages = currentDraft.document.pages + addedPages)
+        val updatedPages = currentDraft.document.pages + addedPages
+        val updatedDoc = currentDraft.document.copy(pages = updatedPages)
         current.copy(
           isBusy = false,
           activeDraft = currentDraft.copy(document = updatedDoc, hasUnsavedChanges = true),
+          screen = AppScreen.DocumentViewer(updatedPages.lastIndex),
         )
       }
     }
@@ -392,29 +697,32 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
 
   // endregion
 
-  // region Review & Page Viewer editing
+  // region Active Document Viewer editing
 
-  fun openPageViewer(index: Int) {
+  fun selectViewerPage(index: Int) {
     val draft = _state.value.activeDraft ?: return
     if (index in draft.document.pages.indices) {
-      _state.update { it.copy(screen = AppScreen.PageViewer(index)) }
+      _state.update { it.copy(screen = AppScreen.DocumentViewer(index)) }
     }
   }
 
-  fun closePageViewer() {
-    _state.update { it.copy(screen = AppScreen.Review) }
-  }
-
-  fun updateDraftName(newName: String) {
+  fun updateDraftName(rawNewName: String) {
+    val newName = rawNewName.trim()
+    if (newName.isEmpty()) return
     _state.update { current ->
       val draft = current.activeDraft ?: return@update current
+      val updatedDoc = draft.document.copy(name = newName)
+      val updatedDocs =
+        if (!draft.isNewDocument) {
+          current.documents.map { if (it.id == updatedDoc.id) updatedDoc else it }
+        } else current.documents
       current.copy(
-        activeDraft =
-          draft.copy(
-            document = draft.document.copy(name = newName),
-            hasUnsavedChanges = true,
-          )
+        documents = updatedDocs,
+        activeDraft = draft.copy(document = updatedDoc, hasUnsavedChanges = true),
       )
+    }
+    if (_state.value.activeDraft?.isNewDocument == false) {
+      persistLibrary()
     }
   }
 
@@ -457,7 +765,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
       val pages =
         draft.document.pages.mapIndexed { idx, page ->
           if (idx == pageIndex) {
-            page.copy(rotationDegrees = ImageProcessor.normalizeRotation(page.rotationDegrees + deltaDegrees))
+            page.copy(rotationDegrees = com.example.data.ImageProcessor.normalizeRotation(page.rotationDegrees + deltaDegrees))
           } else page
         }
       current.copy(
@@ -470,9 +778,6 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     }
   }
 
-  /**
-   * Moves page toward index - 1 (visual right in RTL) or index + 1 (visual left in RTL).
-   */
   fun movePage(pageIndex: Int, deltaIndex: Int) {
     _state.update { current ->
       val draft = current.activeDraft ?: return@update current
@@ -483,11 +788,8 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
       val mutable = draft.document.pages.toMutableList()
       val item = mutable.removeAt(pageIndex)
       mutable.add(targetIndex, item)
-      val nextScreen =
-        if (current.screen is AppScreen.PageViewer) AppScreen.PageViewer(targetIndex)
-        else current.screen
       current.copy(
-        screen = nextScreen,
+        screen = AppScreen.DocumentViewer(targetIndex),
         activeDraft =
           draft.copy(
             document = draft.document.copy(pages = mutable),
@@ -503,15 +805,9 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
       if (pageIndex !in draft.document.pages.indices) return@update current
       val mutable = draft.document.pages.toMutableList()
       mutable.removeAt(pageIndex)
-      val nextScreen =
-        when {
-          mutable.isEmpty() -> AppScreen.Review
-          current.screen is AppScreen.PageViewer ->
-            AppScreen.PageViewer(pageIndex.coerceAtMost(mutable.lastIndex))
-          else -> current.screen
-        }
+      val nextIndex = pageIndex.coerceAtMost((mutable.size - 1).coerceAtLeast(0))
       current.copy(
-        screen = nextScreen,
+        screen = AppScreen.DocumentViewer(nextIndex),
         activeDraft =
           draft.copy(
             document = draft.document.copy(pages = mutable),
@@ -521,70 +817,26 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     }
   }
 
-  fun commitDraftAndSave(rawName: String, action: SaveAction) {
+  fun saveActiveDraftAndExit() {
     val draft = _state.value.activeDraft ?: return
-    if (draft.document.pages.isEmpty()) {
-      emitSnackbar(appContext.getString(R.string.review_no_pages_title))
-      return
-    }
-    val finalName = rawName.trim().ifEmpty { ArabicUtils.defaultDocumentName(appContext, draft.document.createdAt) }
-
     viewModelScope.launch {
+      if (draft.document.pages.isEmpty()) {
+        repository.discardStagedDraft(draft.document.id)
+        _state.update { it.copy(activeDraft = null, screen = AppScreen.MainTabs) }
+        return@launch
+      }
       _state.update { it.copy(isBusy = true) }
-      val committedDoc =
-        repository.commitDocumentFiles(
-          doc = draft.document.copy(name = finalName),
-          isNewDocument = draft.isNewDocument,
-        )
-      val existingDocs = _state.value.documents
-      val updatedDocs =
-        if (existingDocs.any { it.id == committedDoc.id }) {
-          existingDocs.map { if (it.id == committedDoc.id) committedDoc else it }
-        } else {
-          listOf(committedDoc) + existingDocs
-        }.sortedByDescending { it.createdAt }
-
-      repository.saveLibrary(LibraryData(documents = updatedDocs, folders = _state.value.folders))
-
-      val shareEvent: SnackbarEvent =
-        when (action) {
-          SaveAction.LIBRARY_ONLY ->
-            SnackbarEvent(appContext.getString(R.string.document_saved_message))
-          SaveAction.EXPORT_PDF -> {
-            val pdfFile = repository.exportDocumentPdf(committedDoc)
-            if (pdfFile != null) {
-              SnackbarEvent(
-                message = appContext.getString(R.string.pdf_saved_message),
-                sharePayload = PendingShare.Pdf(pdfFile.absolutePath, committedDoc.name),
-              )
-            } else {
-              SnackbarEvent(appContext.getString(R.string.export_error_generic))
-            }
-          }
-          SaveAction.EXPORT_JPG -> {
-            val files = repository.exportDocumentJpegs(committedDoc)
-            if (files.isNotEmpty()) {
-              SnackbarEvent(
-                message = appContext.getString(R.string.jpg_saved_message, files.size),
-                sharePayload = PendingShare.Jpegs(files.map { it.absolutePath }, committedDoc.name),
-              )
-            } else {
-              SnackbarEvent(appContext.getString(R.string.export_error_generic))
-            }
-          }
-        }
-
-      val stats = repository.computeStorageStats(updatedDocs)
+      persistActiveDraftInternal(draft)
+      val stats = repository.computeStorageStats(_state.value.documents)
       _state.update {
         it.copy(
           isBusy = false,
-          documents = updatedDocs,
           storageStats = stats,
           activeDraft = null,
-          screen = AppScreen.Home,
+          screen = AppScreen.MainTabs,
         )
       }
-      _snackbarEvents.emit(shareEvent)
+      emitSnackbar(appContext.getString(R.string.document_saved_message))
     }
   }
 
@@ -597,10 +849,33 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
       _state.update {
         it.copy(
           activeDraft = null,
-          screen = AppScreen.Home,
+          screen = AppScreen.MainTabs,
         )
       }
     }
+  }
+
+  private suspend fun persistActiveDraftInternal(draft: ActiveDraft): ScannedDocument {
+    val committed =
+      repository.commitDocumentFiles(
+        doc = draft.document,
+        isNewDocument = draft.isNewDocument,
+      )
+    val existing = _state.value.documents
+    val updatedDocs =
+      if (existing.any { it.id == committed.id }) {
+        existing.map { if (it.id == committed.id) committed else it }
+      } else {
+        listOf(committed) + existing
+      }.sortedByDescending { it.createdAt }
+    repository.saveLibrary(LibraryData(documents = updatedDocs, folders = _state.value.folders))
+    _state.update {
+      it.copy(
+        documents = updatedDocs,
+        activeDraft = draft.copy(document = committed, isNewDocument = false, hasUnsavedChanges = false),
+      )
+    }
+    return committed
   }
 
   // endregion

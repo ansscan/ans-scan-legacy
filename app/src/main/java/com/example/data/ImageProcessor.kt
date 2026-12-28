@@ -1,5 +1,7 @@
 package com.example.data
 
+import android.content.ContentValues
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -10,24 +12,33 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.pdf.PdfDocument
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.util.LruCache
 import com.example.model.ScanFilter
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * Handles ColorMatrix document filters, EXIF-free rotated bitmap rendering,
- * cached thumbnail generation, A4 PDF creation, and filtered JPEG export.
- * Zero watermarks and strictly offline.
+ * Handles ColorMatrix document filters, bitmap rotation, cached thumbnails,
+ * ID card vertical A4 composition, single/split A4 PDF export, JPEG export,
+ * and zero-permission MediaStore Downloads saving (Android 10+).
  */
 object ImageProcessor {
   // Standard A4 dimensions at 72 points per inch
   private const val A4_WIDTH_PT = 595
   private const val A4_HEIGHT_PT = 842
   private const val A4_MARGIN_PT = 24f
+
+  // High-res A4 bitmap canvas for composed ID card pages (~150 DPI)
+  private const val ID_PAGE_WIDTH_PX = 1240
+  private const val ID_PAGE_HEIGHT_PX = 1754
 
   private val maxMemoryKb = (Runtime.getRuntime().maxMemory() / 1024L).toInt()
   private val cacheSizeKb = (maxMemoryKb / 8).coerceIn(4 * 1024, 24 * 1024)
@@ -41,7 +52,6 @@ object ImageProcessor {
     when (filter) {
       ScanFilter.ORIGINAL -> null
       ScanFilter.AUTO -> {
-        // Gentle clarity boost: slightly lifted whites & deeper ink contrast
         val contrast = 1.24f
         val brightness = -12f
         val satMatrix = ColorMatrix().apply { setSaturation(1.08f) }
@@ -72,7 +82,6 @@ object ImageProcessor {
         satMatrix.apply { postConcat(contrastMatrix) }
       }
       ScanFilter.BLACK_AND_WHITE -> {
-        // High-contrast document scan B&W curve using pure ColorMatrix
         val satMatrix = ColorMatrix().apply { setSaturation(0f) }
         val contrast = 3.2f
         val thresholdShift = -290f
@@ -116,8 +125,67 @@ object ImageProcessor {
     return processed
   }
 
-  fun clearCache() {
-    bitmapCache.evictAll()
+  /**
+   * Composes front and back ID card images onto a single white A4-proportioned JPEG page,
+   * stacked vertically with a clean gap and scaled to fit without cropping or watermarks.
+   */
+  fun composeIdCardPage(
+    context: Context,
+    frontUri: Uri,
+    backUri: Uri,
+    outputFile: File,
+    quality: Int = 92,
+  ): Boolean {
+    val frontBitmap = decodeSampledBitmapFromUri(context, frontUri, 1100) ?: return false
+    val backBitmap =
+      decodeSampledBitmapFromUri(context, backUri, 1100)
+        ?: run {
+          frontBitmap.recycle()
+          return false
+        }
+
+    var canvasBitmap: Bitmap? = null
+    return try {
+      outputFile.parentFile?.mkdirs()
+      canvasBitmap =
+        Bitmap.createBitmap(ID_PAGE_WIDTH_PX, ID_PAGE_HEIGHT_PX, Bitmap.Config.ARGB_8888)
+      val canvas = Canvas(canvasBitmap)
+      canvas.drawColor(Color.WHITE)
+
+      val horizontalMargin = 84f
+      val verticalMargin = 110f
+      val gap = 64f
+      val slotWidth = ID_PAGE_WIDTH_PX - (horizontalMargin * 2f)
+      val slotHeight = (ID_PAGE_HEIGHT_PX - (verticalMargin * 2f) - gap) / 2f
+
+      val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+      drawFitCentered(canvas, frontBitmap, RectF(horizontalMargin, verticalMargin, horizontalMargin + slotWidth, verticalMargin + slotHeight), paint)
+      val secondTop = verticalMargin + slotHeight + gap
+      drawFitCentered(canvas, backBitmap, RectF(horizontalMargin, secondTop, horizontalMargin + slotWidth, secondTop + slotHeight), paint)
+
+      FileOutputStream(outputFile).use { fos ->
+        canvasBitmap.compress(Bitmap.CompressFormat.JPEG, quality, fos)
+        fos.flush()
+      }
+      outputFile.exists() && outputFile.length() > 0L
+    } catch (_: Exception) {
+      outputFile.delete()
+      false
+    } finally {
+      frontBitmap.recycle()
+      backBitmap.recycle()
+      canvasBitmap?.recycle()
+    }
+  }
+
+  private fun drawFitCentered(canvas: Canvas, bmp: Bitmap, bounds: RectF, paint: Paint) {
+    val scale = min(bounds.width() / bmp.width.toFloat(), bounds.height() / bmp.height.toFloat())
+    val w = bmp.width * scale
+    val h = bmp.height * scale
+    val left = bounds.left + (bounds.width() - w) / 2f
+    val top = bounds.top + (bounds.height() - h) / 2f
+    canvas.drawBitmap(bmp, null, RectF(left, top, left + w, top + h), paint)
   }
 
   fun evictFile(file: File) {
@@ -128,10 +196,6 @@ object ImageProcessor {
     }
   }
 
-  /**
-   * Builds a clean A4 PDF (595x842 pt) with white margins and zero watermarks.
-   * Each page image is rotated and filtered via ColorMatrix before drawing.
-   */
   fun exportPdf(
     pageSpecs: List<ExportPageSpec>,
     outputFile: File,
@@ -168,10 +232,9 @@ object ImageProcessor {
           val drawHeight = pageBitmap.height * scale
           val left = (A4_WIDTH_PT - drawWidth) / 2f
           val top = (A4_HEIGHT_PT - drawHeight) / 2f
-          val destRect = RectF(left, top, left + drawWidth, top + drawHeight)
           val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
-          canvas.drawBitmap(pageBitmap, null, destRect, paint)
+          canvas.drawBitmap(pageBitmap, null, RectF(left, top, left + drawWidth, top + drawHeight), paint)
           pdfDocument.finishPage(page)
         } finally {
           pageBitmap.recycle()
@@ -196,8 +259,28 @@ object ImageProcessor {
   }
 
   /**
-   * Saves each page as a filtered, rotated JPEG file with zero watermarks.
+   * Exports each page as its own single-page A4 PDF file without watermarks.
    */
+  fun exportSeparatePdfs(
+    pageSpecs: List<ExportPageSpec>,
+    outputDir: File,
+    baseFileName: String,
+  ): List<File> {
+    if (pageSpecs.isEmpty()) return emptyList()
+    if (outputDir.exists()) outputDir.deleteRecursively()
+    outputDir.mkdirs()
+
+    val created = mutableListOf<File>()
+    pageSpecs.forEachIndexed { index, spec ->
+      val pageNum = (index + 1).toString().padStart(2, '0')
+      val outFile = File(outputDir, "${baseFileName}_page_$pageNum.pdf")
+      if (exportPdf(listOf(spec), outFile) && outFile.exists()) {
+        created.add(outFile)
+      }
+    }
+    return created
+  }
+
   fun exportJpegs(
     pageSpecs: List<ExportPageSpec>,
     outputDir: File,
@@ -235,9 +318,91 @@ object ImageProcessor {
     return exported
   }
 
+  /**
+   * Saves a PDF file into the public Downloads folder via MediaStore on Android 10+ (API 29+)
+   * with zero runtime or manifest permissions.
+   */
+  fun savePdfToPublicDownloads(
+    context: Context,
+    sourcePdf: File,
+    displayName: String,
+  ): Uri? {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !sourcePdf.exists()) return null
+    val resolver = context.contentResolver
+    val fileName = if (displayName.endsWith(".pdf", ignoreCase = true)) displayName else "$displayName.pdf"
+    val values =
+      ContentValues().apply {
+        put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+        put(MediaStore.Downloads.MIME_TYPE, "application/pdf")
+        put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Ans scan")
+        put(MediaStore.Downloads.IS_PENDING, 1)
+      }
+    val itemUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return null
+    return try {
+      resolver.openOutputStream(itemUri)?.use { out ->
+        FileInputStream(sourcePdf).use { input ->
+          input.copyTo(out)
+          out.flush()
+        }
+      } ?: run {
+        resolver.delete(itemUri, null, null)
+        return null
+      }
+      values.clear()
+      values.put(MediaStore.Downloads.IS_PENDING, 0)
+      resolver.update(itemUri, values, null, null)
+      itemUri
+    } catch (_: Exception) {
+      resolver.delete(itemUri, null, null)
+      null
+    }
+  }
+
   fun normalizeRotation(degrees: Int): Int {
     val mod = degrees % 360
     return if (mod < 0) mod + 360 else mod
+  }
+
+  private fun decodeSampledBitmapFromUri(context: Context, uri: Uri, maxDimension: Int): Bitmap? {
+    return try {
+      val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+      context.contentResolver.openInputStream(uri)?.use { stream ->
+        BitmapFactory.decodeStream(stream, null, boundsOptions)
+      }
+      if (boundsOptions.outWidth <= 0 || boundsOptions.outHeight <= 0) return null
+
+      var sampleSize = 1
+      val largest = max(boundsOptions.outWidth, boundsOptions.outHeight)
+      while (largest / sampleSize > maxDimension) {
+        sampleSize *= 2
+      }
+
+      val decodeOptions =
+        BitmapFactory.Options().apply {
+          inSampleSize = sampleSize
+          inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+      val raw =
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+          BitmapFactory.decodeStream(stream, null, decodeOptions)
+        } ?: return null
+
+      val rawLargest = max(raw.width, raw.height)
+      if (rawLargest > maxDimension) {
+        val scale = maxDimension.toFloat() / rawLargest.toFloat()
+        val w = (raw.width * scale).roundToInt().coerceAtLeast(1)
+        val h = (raw.height * scale).roundToInt().coerceAtLeast(1)
+        val scaled = Bitmap.createScaledBitmap(raw, w, h, true)
+        if (scaled !== raw) raw.recycle()
+        scaled
+      } else {
+        raw
+      }
+    } catch (_: OutOfMemoryError) {
+      null
+    } catch (_: Exception) {
+      null
+    }
   }
 
   private fun decodeSampledBitmap(file: File, maxDimension: Int): Bitmap? {

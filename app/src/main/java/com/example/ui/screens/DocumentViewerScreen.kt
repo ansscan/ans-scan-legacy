@@ -1,0 +1,762 @@
+package com.example.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.RotateLeft
+import androidx.compose.material.icons.automirrored.rounded.RotateRight
+import androidx.compose.material.icons.outlined.AddPhotoAlternate
+import androidx.compose.material.icons.outlined.Badge
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.Save
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.DocumentScanner
+import androidx.compose.material.icons.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.model.MAX_DOCUMENT_PAGES
+import com.example.model.ScanFilter
+import com.example.ui.ActiveDraft
+import com.example.ui.components.AsyncPageThumbnail
+import java.io.File
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DocumentViewerScreen(
+  draft: ActiveDraft,
+  pageIndex: Int,
+  snackbarHostState: SnackbarHostState,
+  pageFileProvider: (docId: String, fileName: String) -> File,
+  onBackClick: () -> Unit,
+  onRenameClick: () -> Unit,
+  onAddPagesCameraClick: () -> Unit,
+  onImportImagesClick: () -> Unit,
+  onSelectPage: (Int) -> Unit,
+  onApplyDocumentFilter: (ScanFilter) -> Unit,
+  onApplyPageFilter: (Int, ScanFilter?) -> Unit,
+  onRotateLeft: (Int) -> Unit,
+  onRotateRight: (Int) -> Unit,
+  onMoveRightInRtl: (Int) -> Unit,
+  onMoveLeftInRtl: (Int) -> Unit,
+  onDeletePageRequest: (Int) -> Unit,
+  onDeleteDocumentRequest: () -> Unit,
+  onSaveLibraryClick: () -> Unit,
+  onShareClick: () -> Unit,
+  onSavePdfClick: () -> Unit,
+) {
+  BackHandler(onBack = onBackClick)
+
+  val doc = draft.document
+  val canAddMore = doc.pageCount < MAX_DOCUMENT_PAGES
+  val safeIndex = pageIndex.coerceIn(0, (doc.pages.size - 1).coerceAtLeast(0))
+  val currentPage = doc.pages.getOrNull(safeIndex)
+
+  var showThumbnailStrip by remember(doc.id) { mutableStateOf(doc.pages.size > 1) }
+  var showEditPanel by remember { mutableStateOf(false) }
+  var editWholeDocument by remember { mutableStateOf(false) }
+  var showOverflowMenu by remember { mutableStateOf(false) }
+  var showAddSheet by remember { mutableStateOf(false) }
+
+  // Reset zoom/pan when changing pages or rotation
+  var scale by remember(currentPage?.id, currentPage?.rotationDegrees) { mutableFloatStateOf(1f) }
+  var offset by remember(currentPage?.id, currentPage?.rotationDegrees) { mutableStateOf(Offset.Zero) }
+
+  Scaffold(
+    modifier = Modifier.fillMaxSize(),
+    containerColor = Color(0xFF0F172A),
+    contentWindowInsets = WindowInsets.safeDrawing,
+    snackbarHost = { SnackbarHost(snackbarHostState) },
+    topBar = {
+      TopAppBar(
+        colors =
+          TopAppBarDefaults.topAppBarColors(
+            containerColor = Color(0xFF172033),
+            titleContentColor = Color.White,
+            navigationIconContentColor = Color.White,
+            actionIconContentColor = Color.White,
+          ),
+        navigationIcon = {
+          IconButton(onClick = onBackClick, modifier = Modifier.testTag("viewer_back_button")) {
+            Icon(
+              imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+              contentDescription = stringResource(R.string.navigate_back),
+            )
+          }
+        },
+        title = {
+          Row(
+            modifier =
+              Modifier.clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onRenameClick)
+                .padding(horizontal = 4.dp, vertical = 4.dp)
+                .testTag("viewer_title_rename_button"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            Text(
+              text = doc.name,
+              style = MaterialTheme.typography.titleMedium,
+              color = Color.White,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f, fill = false),
+            )
+            Icon(
+              imageVector = Icons.Outlined.Edit,
+              contentDescription = stringResource(R.string.edit_document_name),
+              tint = Color.White.copy(alpha = 0.8f),
+              modifier = Modifier.size(16.dp),
+            )
+          }
+        },
+        actions = {
+          IconButton(
+            onClick = onAddPagesCameraClick,
+            enabled = canAddMore,
+            modifier = Modifier.testTag("viewer_top_add_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Add,
+              contentDescription = stringResource(R.string.add_pages),
+            )
+          }
+          IconButton(
+            onClick = { showThumbnailStrip = !showThumbnailStrip },
+            modifier = Modifier.testTag("viewer_top_grid_toggle"),
+          ) {
+            Icon(
+              imageVector = Icons.Outlined.GridView,
+              contentDescription = stringResource(R.string.toggle_thumbnails),
+              tint = if (showThumbnailStrip) Color(0xFF7FA8FF) else Color.White,
+            )
+          }
+          Box {
+            IconButton(
+              onClick = { showOverflowMenu = true },
+              modifier = Modifier.testTag("viewer_overflow_button"),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.MoreVert,
+                contentDescription = stringResource(R.string.more_options),
+              )
+            }
+            DropdownMenu(expanded = showOverflowMenu, onDismissRequest = { showOverflowMenu = false }) {
+              DropdownMenuItem(
+                text = { Text(stringResource(R.string.import_images)) },
+                leadingIcon = { Icon(Icons.Outlined.PhotoLibrary, contentDescription = null) },
+                enabled = canAddMore,
+                onClick = {
+                  showOverflowMenu = false
+                  onImportImagesClick()
+                },
+              )
+              DropdownMenuItem(
+                text = { Text(stringResource(R.string.save_to_library)) },
+                leadingIcon = { Icon(Icons.Outlined.Save, contentDescription = null) },
+                enabled = doc.pages.isNotEmpty(),
+                onClick = {
+                  showOverflowMenu = false
+                  onSaveLibraryClick()
+                },
+              )
+              if (currentPage != null) {
+                HorizontalDivider()
+                DropdownMenuItem(
+                  text = { Text(stringResource(R.string.delete_page), color = MaterialTheme.colorScheme.error) },
+                  leadingIcon = {
+                    Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                  },
+                  onClick = {
+                    showOverflowMenu = false
+                    onDeletePageRequest(safeIndex)
+                  },
+                )
+              }
+              DropdownMenuItem(
+                text = { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) },
+                leadingIcon = {
+                  Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                },
+                onClick = {
+                  showOverflowMenu = false
+                  onDeleteDocumentRequest()
+                },
+              )
+            }
+          }
+        },
+      )
+    },
+    bottomBar = {
+      Surface(
+        color = Color(0xFF172033),
+        contentColor = Color.White,
+      ) {
+        Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding()) {
+          // Toggleable edit controls panel (filter, rotate, reorder, delete page)
+          AnimatedVisibility(
+            visible = showEditPanel && currentPage != null,
+            enter = expandVertically(),
+            exit = shrinkVertically(),
+          ) {
+            if (currentPage != null) {
+              val effectiveFilter = currentPage.effectiveFilter(doc.filter)
+              val canMoveRight = safeIndex > 0
+              val canMoveLeft = safeIndex < doc.pages.lastIndex
+
+              Column(modifier = Modifier.fillMaxWidth().background(Color(0xFF1E293B))) {
+                // Scope chips: current page vs whole document
+                Row(
+                  modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  FilterChip(
+                    selected = !editWholeDocument,
+                    onClick = { editWholeDocument = false },
+                    label = { Text(stringResource(R.string.filter_page_scope)) },
+                    colors =
+                      FilterChipDefaults.filterChipColors(
+                        containerColor = Color(0xFF2B3952),
+                        labelColor = Color.White.copy(alpha = 0.85f),
+                        selectedContainerColor = MaterialTheme.colorScheme.primary,
+                        selectedLabelColor = Color.White,
+                      ),
+                    modifier = Modifier.height(40.dp),
+                  )
+                  FilterChip(
+                    selected = editWholeDocument,
+                    onClick = { editWholeDocument = true },
+                    label = { Text(stringResource(R.string.filter_doc_scope)) },
+                    colors =
+                      FilterChipDefaults.filterChipColors(
+                        containerColor = Color(0xFF2B3952),
+                        labelColor = Color.White.copy(alpha = 0.85f),
+                        selectedContainerColor = MaterialTheme.colorScheme.primary,
+                        selectedLabelColor = Color.White,
+                      ),
+                    modifier = Modifier.height(40.dp),
+                  )
+                  Spacer(modifier = Modifier.weight(1f))
+                  if (!editWholeDocument && currentPage.filterOverride != null) {
+                    TextButton(
+                      onClick = { onApplyPageFilter(safeIndex, null) },
+                      contentPadding = PaddingValues(horizontal = 6.dp),
+                    ) {
+                      Text(
+                        text = stringResource(R.string.filter_reset_to_doc),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFF93C5FD),
+                      )
+                    }
+                  }
+                }
+
+                // Filters row
+                LazyRow(
+                  contentPadding = PaddingValues(horizontal = 12.dp),
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp).testTag("viewer_filters_row"),
+                ) {
+                  items(items = ScanFilter.entries, key = { it.name }) { filter ->
+                    val isSelected =
+                      if (editWholeDocument) doc.filter == filter else effectiveFilter == filter
+                    FilterChip(
+                      selected = isSelected,
+                      onClick = {
+                        if (editWholeDocument) onApplyDocumentFilter(filter)
+                        else onApplyPageFilter(safeIndex, filter)
+                      },
+                      label = { Text(stringResource(filter.labelRes)) },
+                      colors =
+                        FilterChipDefaults.filterChipColors(
+                          containerColor = Color(0xFF2B3952),
+                          labelColor = Color.White.copy(alpha = 0.9f),
+                          selectedContainerColor = Color(0xFF3B82F6),
+                          selectedLabelColor = Color.White,
+                        ),
+                      modifier = Modifier.height(44.dp).testTag("viewer_filter_${filter.name}"),
+                    )
+                  }
+                }
+
+                HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+
+                // Rotate / Move / Delete row
+                Row(
+                  modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+                  horizontalArrangement = Arrangement.SpaceEvenly,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  SmallEditControl(
+                    icon = { Icon(Icons.Rounded.KeyboardArrowRight, contentDescription = null, modifier = Modifier.size(22.dp)) },
+                    label = stringResource(R.string.move_page_right),
+                    enabled = canMoveRight,
+                    onClick = { onMoveRightInRtl(safeIndex) },
+                    tag = "viewer_move_right",
+                  )
+                  SmallEditControl(
+                    icon = { Icon(Icons.AutoMirrored.Rounded.RotateRight, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                    label = stringResource(R.string.rotate_right),
+                    enabled = true,
+                    onClick = { onRotateRight(safeIndex) },
+                    tag = "viewer_rotate_right",
+                  )
+                  SmallEditControl(
+                    icon = { Icon(Icons.AutoMirrored.Rounded.RotateLeft, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                    label = stringResource(R.string.rotate_left),
+                    enabled = true,
+                    onClick = { onRotateLeft(safeIndex) },
+                    tag = "viewer_rotate_left",
+                  )
+                  SmallEditControl(
+                    icon = { Icon(Icons.Rounded.KeyboardArrowLeft, contentDescription = null, modifier = Modifier.size(22.dp)) },
+                    label = stringResource(R.string.move_page_left),
+                    enabled = canMoveLeft,
+                    onClick = { onMoveLeftInRtl(safeIndex) },
+                    tag = "viewer_move_left",
+                  )
+                  SmallEditControl(
+                    icon = { Icon(Icons.Outlined.DeleteOutline, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                    label = stringResource(R.string.delete),
+                    enabled = true,
+                    tint = Color(0xFFFF8A80),
+                    onClick = { onDeletePageRequest(safeIndex) },
+                    tag = "viewer_delete_page",
+                  )
+                }
+              }
+            }
+          }
+
+          // Toggleable thumbnail strip
+          AnimatedVisibility(
+            visible = showThumbnailStrip && doc.pages.isNotEmpty(),
+            enter = expandVertically(),
+            exit = shrinkVertically(),
+          ) {
+            LazyRow(
+              contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              modifier = Modifier.fillMaxWidth().background(Color(0xFF131B2E)).testTag("viewer_thumbnail_strip"),
+            ) {
+              itemsIndexed(
+                items = doc.pages,
+                key = { _, page -> page.id },
+              ) { index, page ->
+                val active = index == safeIndex
+                Surface(
+                  onClick = { onSelectPage(index) },
+                  shape = RoundedCornerShape(10.dp),
+                  border =
+                    BorderStroke(
+                      width = if (active) 2.5.dp else 1.dp,
+                      color = if (active) Color(0xFF60A5FA) else Color.White.copy(alpha = 0.25f),
+                    ),
+                  modifier = Modifier.width(54.dp).aspectRatio(0.75f).testTag("strip_thumb_${index + 1}"),
+                ) {
+                  Box(modifier = Modifier.fillMaxSize()) {
+                    AsyncPageThumbnail(
+                      file = pageFileProvider(doc.id, page.fileName),
+                      rotationDegrees = page.rotationDegrees,
+                      filter = page.effectiveFilter(doc.filter),
+                      contentDescription = stringResource(R.string.page_thumbnail_desc, index + 1),
+                      maxDimension = 220,
+                      contentScale = ContentScale.Crop,
+                      modifier = Modifier.fillMaxSize(),
+                    )
+                    Surface(
+                      shape = CircleShape,
+                      color = if (active) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.65f),
+                      modifier = Modifier.align(Alignment.TopStart).padding(3.dp).size(18.dp),
+                    ) {
+                      Box(contentAlignment = Alignment.Center) {
+                        Text(
+                          text = (index + 1).toString(),
+                          style = MaterialTheme.typography.labelSmall,
+                          color = Color.White,
+                        )
+                      }
+                    }
+                    if (!page.label.isNullOrBlank()) {
+                      Surface(
+                        color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.92f),
+                        modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+                      ) {
+                        Text(
+                          text = page.label,
+                          style = MaterialTheme.typography.labelSmall,
+                          color = Color.White,
+                          textAlign = TextAlign.Center,
+                          maxLines = 1,
+                        )
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+
+          HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
+
+          // Bottom 4-item toolbar: «إضافة», «تحرير», «مشاركة», «حفظ PDF»
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            BottomToolbarItem(
+              icon = { Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(24.dp)) },
+              label = stringResource(R.string.viewer_action_add),
+              enabled = canAddMore,
+              active = false,
+              onClick = { showAddSheet = true },
+              tag = "viewer_bar_add",
+            )
+            BottomToolbarItem(
+              icon = { Icon(Icons.Outlined.Tune, contentDescription = null, modifier = Modifier.size(23.dp)) },
+              label = stringResource(R.string.viewer_action_edit),
+              enabled = currentPage != null,
+              active = showEditPanel,
+              onClick = { showEditPanel = !showEditPanel },
+              tag = "viewer_bar_edit",
+            )
+            BottomToolbarItem(
+              icon = { Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(22.dp)) },
+              label = stringResource(R.string.viewer_action_share),
+              enabled = doc.pages.isNotEmpty(),
+              active = false,
+              onClick = onShareClick,
+              tag = "viewer_bar_share",
+            )
+            BottomToolbarItem(
+              icon = { Icon(Icons.Outlined.PictureAsPdf, contentDescription = null, modifier = Modifier.size(23.dp)) },
+              label = stringResource(R.string.viewer_action_save_pdf),
+              enabled = doc.pages.isNotEmpty(),
+              active = false,
+              onClick = onSavePdfClick,
+              tag = "viewer_bar_save_pdf",
+            )
+          }
+        }
+      }
+    },
+  ) { innerPadding ->
+    Box(
+      modifier = Modifier.fillMaxSize().padding(innerPadding).background(Color(0xFF0F172A)),
+      contentAlignment = Alignment.Center,
+    ) {
+      if (currentPage == null) {
+        Column(
+          modifier = Modifier.padding(32.dp),
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          Icon(
+            imageVector = Icons.Outlined.AddPhotoAlternate,
+            contentDescription = null,
+            tint = Color(0xFF7FA8FF),
+            modifier = Modifier.size(56.dp),
+          )
+          Text(
+            text = stringResource(R.string.review_no_pages_title),
+            style = MaterialTheme.typography.headlineSmall,
+            color = Color.White,
+            textAlign = TextAlign.Center,
+          )
+          Text(
+            text = stringResource(R.string.review_no_pages_subtitle),
+            style = MaterialTheme.typography.bodyMedium,
+            color = Color.White.copy(alpha = 0.7f),
+            textAlign = TextAlign.Center,
+          )
+          Button(onClick = onAddPagesCameraClick, modifier = Modifier.height(50.dp)) {
+            Icon(Icons.Rounded.DocumentScanner, contentDescription = null)
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(stringResource(R.string.add_pages_camera))
+          }
+          FilledTonalButton(onClick = onImportImagesClick, modifier = Modifier.height(50.dp)) {
+            Icon(Icons.Outlined.PhotoLibrary, contentDescription = null)
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(stringResource(R.string.import_images))
+          }
+        }
+      } else {
+        Box(
+          modifier =
+            Modifier.fillMaxSize()
+              .clipToBounds()
+              .pointerInput(currentPage.id, currentPage.rotationDegrees) {
+                detectTransformGestures { _, pan, zoom, _ ->
+                  val nextScale = (scale * zoom).coerceIn(1f, 4f)
+                  scale = nextScale
+                  offset =
+                    if (nextScale > 1f) Offset(offset.x + pan.x, offset.y + pan.y) else Offset.Zero
+                }
+              },
+          contentAlignment = Alignment.Center,
+        ) {
+          AsyncPageThumbnail(
+            file = pageFileProvider(doc.id, currentPage.fileName),
+            rotationDegrees = currentPage.rotationDegrees,
+            filter = currentPage.effectiveFilter(doc.filter),
+            contentDescription = stringResource(R.string.page_thumbnail_desc, safeIndex + 1),
+            maxDimension = 1800,
+            contentScale = ContentScale.Fit,
+            backgroundColor = Color(0xFF0F172A),
+            showLoadingSpinner = true,
+            modifier =
+              Modifier.fillMaxSize()
+                .padding(14.dp)
+                .graphicsLayer {
+                  scaleX = scale
+                  scaleY = scale
+                  translationX = offset.x
+                  translationY = offset.y
+                },
+          )
+
+          // Page counter pill + optional ID card badge
+          Row(
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Surface(
+              shape = CircleShape,
+              color = Color.Black.copy(alpha = 0.6f),
+            ) {
+              Text(
+                text = stringResource(R.string.page_viewer_title, safeIndex + 1, doc.pageCount),
+                style = MaterialTheme.typography.labelMedium,
+                color = Color.White,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+              )
+            }
+            if (!currentPage.label.isNullOrBlank()) {
+              Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.92f),
+              ) {
+                Row(
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                  Icon(Icons.Outlined.Badge, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                  Text(
+                    text = currentPage.label,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                  )
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Add pages picker sheet (camera scan or gallery import)
+  if (showAddSheet) {
+    ModalBottomSheet(
+      onDismissRequest = { showAddSheet = false },
+      containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+      Column(
+        modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 18.dp),
+      ) {
+        Text(
+          text = stringResource(R.string.add_pages_sheet_title),
+          style = MaterialTheme.typography.titleLarge,
+          modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+        )
+        Row(
+          modifier =
+            Modifier.fillMaxWidth()
+              .height(58.dp)
+              .clickable {
+                showAddSheet = false
+                onAddPagesCameraClick()
+              }
+              .padding(horizontal = 20.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+          Icon(Icons.Rounded.DocumentScanner, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+          Text(stringResource(R.string.add_pages_camera), style = MaterialTheme.typography.bodyLarge)
+        }
+        Row(
+          modifier =
+            Modifier.fillMaxWidth()
+              .height(58.dp)
+              .clickable {
+                showAddSheet = false
+                onImportImagesClick()
+              }
+              .padding(horizontal = 20.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+          Icon(Icons.Outlined.PhotoLibrary, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+          Text(stringResource(R.string.add_pages_gallery), style = MaterialTheme.typography.bodyLarge)
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun BottomToolbarItem(
+  icon: @Composable () -> Unit,
+  label: String,
+  enabled: Boolean,
+  active: Boolean,
+  onClick: () -> Unit,
+  tag: String,
+) {
+  val color =
+    when {
+      !enabled -> Color.White.copy(alpha = 0.3f)
+      active -> Color(0xFF7FA8FF)
+      else -> Color.White
+    }
+  Surface(
+    onClick = onClick,
+    enabled = enabled,
+    color = if (active) Color(0xFF24344F) else Color.Transparent,
+    shape = RoundedCornerShape(12.dp),
+    modifier = Modifier.testTag(tag),
+  ) {
+    Column(
+      modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+      CompositionLocalProvider(LocalContentColor provides color) {
+        Box(modifier = Modifier.size(26.dp), contentAlignment = Alignment.Center) { icon() }
+      }
+      Text(
+        text = label,
+        style = MaterialTheme.typography.labelSmall,
+        color = color,
+        maxLines = 1,
+      )
+    }
+  }
+}
+
+@Composable
+private fun SmallEditControl(
+  icon: @Composable () -> Unit,
+  label: String,
+  enabled: Boolean,
+  tint: Color = Color.White,
+  onClick: () -> Unit,
+  tag: String,
+) {
+  val color = if (enabled) tint else Color.White.copy(alpha = 0.3f)
+  Surface(
+    onClick = onClick,
+    enabled = enabled,
+    color = Color.Transparent,
+    shape = RoundedCornerShape(10.dp),
+    modifier = Modifier.testTag(tag),
+  ) {
+    Column(
+      modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+      CompositionLocalProvider(LocalContentColor provides color) {
+        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) { icon() }
+      }
+      Text(
+        text = label,
+        style = MaterialTheme.typography.labelSmall,
+        color = color,
+        maxLines = 1,
+      )
+    }
+  }
+}
