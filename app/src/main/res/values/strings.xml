@@ -106,6 +106,7 @@
     <string name="filter_color_scan">مسح ضوئي</string>
     <string name="filter_grayscale">رمادي</string>
     <string name="filter_bw">أبيض وأسود</string>
+    <string name="filter_whiteboard">سبورة</string>
     <string name="filter_page_scope">الصفحة الحالية</string>
     <string name="filter_doc_scope">كل المستند</string>
     <string name="filter_apply_to_all">تطبيق على الكل</string>
@@ -436,6 +437,57 @@
     <string name="confirm_undo_stamp_title">تراجع عن الختم؟</string>
     <string name="confirm_undo_stamp_message">سيتم إزالة ختم التاريخ من هذه الصفحة واستعادة صورتها قبله.</string>
     <string name="stamp_no_document">لا توجد مستندات بعد لإضافة ختم التاريخ</string>
+
+    <!-- Whiteboard Mode -->
+    <string name="tool_whiteboard">وضع السبورة</string>
+    <string name="tool_whiteboard_desc">صوّر السبورة لتبييض الخلفية وإبراز خطوط الأقلام</string>
+    <string name="whiteboard_dialog_title">مسح السبورة</string>
+    <string name="whiteboard_dialog_message">صوّر السبورة بشكل مواجه وتجنّب الإضاءة المنعكسة القوية. سيتم تبييض الخلفية وتقليل ضوضاء الألوان مع إبقاء الكتابة داكنة وواضحة تلقائياً، ويمكنك دائماً الرجوع لفلتر «الأصلي».</string>
+    <string name="whiteboard_start_scan">ابدأ المسح</string>
+    <string name="whiteboard_applied_all">تم تطبيق فلتر «سبورة» على %1$d صفحة</string>
+    <string name="whiteboard_partial_skipped">تم تطبيق فلتر «سبورة» على بعض الصفحات، وتعذّر تحسين الصفحات: %1$s فاحتُفظ بها كما هي</string>
+    <string name="whiteboard_none_improved">لم يمكن تحسين هذه الصورة تلقائياً بفلتر السبورة، لذلك تم الاحتفاظ بها كما هي</string>
+
+    <!-- Book Spread Mode -->
+    <string name="tool_book_mode">وضع الكتاب</string>
+    <string name="tool_book_mode_desc">اقسم صورة صفحتين متقابلتين إلى صفحتين منفصلتين</string>
+    <string name="book_screen_title">وضع الكتاب</string>
+    <string name="book_honest_note">بيقسم الصفحتين المتقابلتين لصفحتين — الانحناء الشديد مش بيتصلّح أوتوماتيك، استخدم الاقتصاص بعدها</string>
+    <string name="book_flatten_toggle">تسطيح</string>
+    <string name="book_flatten_desc">تفتيح خفيف لظل منتصف الكتاب وتحسين التباين فقط</string>
+    <string name="book_right_page_label">صفحة يمين</string>
+    <string name="book_left_page_label">صفحة شمال</string>
+    <string name="book_save_two_pages">حفظ الصفحتين</string>
+    <string name="book_preview_title">معاينة الصفحتين الناتجتين</string>
+    <string name="book_split_error">تعذّر تقسيم صورة الكتاب. حاول مرة أخرى.</string>
+    <string name="book_split_saved">تم حفظ صفحتين منفصلتين — يمكنك تعديل حواف كل صفحة من «اقتصاص»</string>
+    <string name="book_default_name">كتاب</string>
+    <string name="book_drag_handle_cd">اسحب خط التقسيم</string>
+
+    <!-- Office Export (Word & Excel) -->
+    <string name="export_to_word">إلى Word</string>
+    <string name="export_to_excel">إلى Excel</string>
+    <string name="office_export_progress_word">جارٍ إنشاء ملف Word…</string>
+    <string name="office_export_progress_excel">جارٍ إنشاء ملف Excel…</string>
+    <string name="office_export_ocr_page_format">جارٍ قراءة النص من الصفحة %1$d من %2$d (على الجهاز)</string>
+    <string name="office_export_writing">جارٍ تجهيز الملف…</string>
+    <string name="office_export_empty_text">لا يوجد نص قابل للتصدير في هذا المستند</string>
+    <string name="office_export_error">تعذّر إنشاء الملف. يرجى المحاولة مرة أخرى.</string>
+    <string name="office_export_cancelled">تم إلغاء التصدير</string>
+    <string name="office_result_word_title">ملف Word جاهز</string>
+    <string name="office_result_excel_title">ملف Excel جاهز</string>
+    <string name="office_result_word_note">تم تصدير النص فقط (بدون صور مضمنة) لضمان فتح الملف بدون أخطاء في Word وتطبيقات المستندات.</string>
+    <string name="office_result_excel_note">ورقة عمل واحدة «الصفحات» مبنية على أسطر النص فقط (بدون اكتشاف تلقائي للجداول).</string>
+    <string name="office_result_ocr_pages">تم استخراج النص تلقائياً (على الجهاز) من الصفحات: %1$s</string>
+    <string name="office_result_ocr_all_cached">استُخدم النص المستخرج مسبقاً بدون إعادة قراءة الصفحات.</string>
+    <string name="office_saved_downloads_word">تم حفظ ملف Word في مجلد التنزيلات</string>
+    <string name="office_saved_downloads_excel">تم حفظ ملف Excel في مجلد التنزيلات</string>
+    <string name="office_save_downloads_error">تعذّر حفظ الملف في مجلد التنزيلات</string>
+    <string name="share_word_chooser">مشاركة ملف Word</string>
+    <string name="share_excel_chooser">مشاركة ملف Excel</string>
+    <string name="office_excel_sheet_name">الصفحات</string>
+    <string name="office_excel_col_page">الصفحة</string>
+    <string name="office_excel_col_text">النص</string>
 
     <!-- Accessibility / Sharing -->
     <string name="share_pdf_chooser">مشاركة ملف PDF</string>

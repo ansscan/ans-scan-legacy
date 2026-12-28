@@ -58,7 +58,8 @@ enum class ScanFilter(@param:StringRes val labelRes: Int) {
   ENHANCE(R.string.filter_enhance),
   COLOR_SCAN(R.string.filter_color_scan),
   GRAYSCALE(R.string.filter_grayscale),
-  BLACK_AND_WHITE(R.string.filter_bw);
+  BLACK_AND_WHITE(R.string.filter_bw),
+  WHITEBOARD(R.string.filter_whiteboard);
 
   companion object {
     fun fromKey(key: String?): ScanFilter =
@@ -126,6 +127,7 @@ data class ScannedPage(
   val preStampRotationDegrees: Int = 0,
   val preStampFilterOverride: ScanFilter? = null,
   val isDateStamped: Boolean = false,
+  val extractedText: String? = null,
 ) {
   val hasOriginalBackup: Boolean
     get() = !originalFileName.isNullOrBlank()
@@ -206,7 +208,39 @@ sealed interface PendingShare {
     override val filePaths: List<String>
       get() = emptyList()
   }
+
+  data class OfficeDocument(
+    val filePath: String,
+    val displayName: String,
+    val mimeType: String,
+  ) : PendingShare {
+    override val filePaths: List<String>
+      get() = listOf(filePath)
+  }
 }
+
+enum class OfficeExportFormat(
+  val extension: String,
+  val mimeType: String,
+) {
+  WORD(
+    extension = "docx",
+    mimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  ),
+  EXCEL(
+    extension = "xlsx",
+    mimeType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ),
+}
+
+data class OfficeExportResult(
+  val format: OfficeExportFormat,
+  val filePath: String,
+  val displayName: String,
+  val fileSizeBytes: Long,
+  val ocrProcessedPages: List<Int>,
+  val totalPages: Int,
+)
 
 data class LongImageExportResult(
   val filePath: String,
@@ -234,6 +268,8 @@ enum class ScanLaunchMode {
   APPEND_TO_DRAFT,
   ID_CARD_FRONT,
   ID_CARD_BACK,
+  WHITEBOARD,
+  BOOK_SPREAD,
 }
 
 /**

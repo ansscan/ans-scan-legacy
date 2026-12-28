@@ -16,6 +16,7 @@ import com.example.data.LongImageBuildOutcome
 import com.example.data.LongImageFailureKind
 import com.example.data.OcrFailureException
 import com.example.data.OcrPreferences
+import com.example.data.OfficePageText
 import com.example.data.SignatureRepository
 import com.example.data.SignatureStroke
 import com.example.data.TesseractOcrEngine
@@ -28,6 +29,8 @@ import com.example.model.OcrEngine
 import com.example.model.OcrPageResult
 import com.example.model.OcrRange
 import com.example.model.OcrRunResult
+import com.example.model.OfficeExportFormat
+import com.example.model.OfficeExportResult
 import com.example.model.PendingShare
 import com.example.model.SavedSignature
 import com.example.model.ScanFilter
@@ -63,6 +66,7 @@ sealed interface AppScreen {
   data class DateStamp(val pageIndex: Int) : AppScreen
   data object QrResult : AppScreen
   data object IdCardComposer : AppScreen
+  data class BookSplit(val spreadDocId: String, val spreadFileName: String) : AppScreen
 }
 
 data class OcrUiState(
@@ -94,6 +98,14 @@ data class SafSaveRequest(
 
 data class LongImageProgressState(
   val isRunning: Boolean = false,
+  val currentPage: Int = 0,
+  val totalPages: Int = 0,
+)
+
+data class OfficeExportProgressState(
+  val isRunning: Boolean = false,
+  val format: OfficeExportFormat = OfficeExportFormat.WORD,
+  val statusText: String = "",
   val currentPage: Int = 0,
   val totalPages: Int = 0,
 )
@@ -131,6 +143,8 @@ data class ScannerAppState(
   val savedSignatures: List<SavedSignature> = emptyList(),
   val longImageProgress: LongImageProgressState = LongImageProgressState(),
   val longImageResult: LongImageExportResult? = null,
+  val officeExportProgress: OfficeExportProgressState = OfficeExportProgressState(),
+  val officeExportResult: OfficeExportResult? = null,
   val sessionUnlockedDocIds: Set<String> = emptySet(),
   val lockPrompt: LockPromptState? = null,
   val lockErrorText: String? = null,
@@ -188,6 +202,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
   private val tesseractEngine = TesseractOcrEngine(appContext)
   private var ocrJob: Job? = null
   private var longImageJob: Job? = null
+  private var officeExportJob: Job? = null
   private val longImageCancelled = AtomicBoolean(false)
 
   private val _state = MutableStateFlow(ScannerAppState(hasGeminiApiKey = ocrPreferences.hasApiKey()))
@@ -226,6 +241,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
 
   override fun onCleared() {
     ocrJob?.cancel()
+    officeExportJob?.cancel()
     longImageCancelled.set(true)
     longImageJob?.cancel()
     tesseractEngine.release()
@@ -722,6 +738,10 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
       when (mimeType) {
         "text/plain" -> if (success) R.string.ocr_txt_saved_downloads else R.string.ocr_txt_save_error
         "image/jpeg" -> if (success) R.string.long_image_saved_downloads else R.string.long_image_save_downloads_error
+        OfficeExportFormat.WORD.mimeType ->
+          if (success) R.string.office_saved_downloads_word else R.string.office_save_downloads_error
+        OfficeExportFormat.EXCEL.mimeType ->
+          if (success) R.string.office_saved_downloads_excel else R.string.office_save_downloads_error
         else -> if (success) R.string.saved_to_downloads_success else R.string.saved_to_downloads_error
       }
     emitSnackbar(appContext.getString(msgRes))
@@ -827,6 +847,148 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
           screen = AppScreen.DocumentViewer(0),
         )
       }
+    }
+  }
+
+  fun onWhiteboardScanCompleted(uris: List<Uri>) {
+    if (uris.isEmpty()) {
+      emitSnackbar(appContext.getString(R.string.scan_no_pages))
+      return
+    }
+    viewModelScope.launch {
+      _state.update { it.copy(isBusy = true) }
+      val docId = UUID.randomUUID().toString()
+      val importedPages =
+        repository.importScannedUris(docId, uris.take(MAX_DOCUMENT_PAGES), isStagedDraft = true)
+      if (importedPages.isEmpty()) {
+        _state.update { it.copy(isBusy = false) }
+        emitSnackbar(appContext.getString(R.string.scan_no_pages))
+        return@launch
+      }
+
+      // Check each page honestly: only assign ScanFilter.WHITEBOARD if the pipeline actually improved it
+      val skippedPageNumbers = mutableListOf<Int>()
+      val processedPages =
+        withContext(Dispatchers.IO) {
+          importedPages.mapIndexed { idx, page ->
+            val file = repository.pageFile(docId, page.fileName)
+            val improved = ImageProcessor.canWhiteboardImprove(file)
+            if (improved) {
+              page.copy(filterOverride = ScanFilter.WHITEBOARD)
+            } else {
+              skippedPageNumbers.add(idx + 1)
+              page.copy(filterOverride = ScanFilter.ORIGINAL)
+            }
+          }
+        }
+
+      val now = System.currentTimeMillis()
+      val draftDoc =
+        ScannedDocument(
+          id = docId,
+          name = "${appContext.getString(R.string.tool_whiteboard)} - ${ArabicUtils.formatArabicDate(now)}",
+          folder = if (_state.value.currentTab == MainTab.FILES) _state.value.selectedFolder else null,
+          createdAt = now,
+          filter = ScanFilter.ORIGINAL,
+          pages = processedPages,
+        )
+      _state.update {
+        it.copy(
+          isBusy = false,
+          activeDraft = ActiveDraft(document = draftDoc, isNewDocument = true, hasUnsavedChanges = true),
+          screen = AppScreen.DocumentViewer(0),
+        )
+      }
+
+      val message =
+        when {
+          skippedPageNumbers.isEmpty() ->
+            appContext.getString(R.string.whiteboard_applied_all, processedPages.size)
+          skippedPageNumbers.size == processedPages.size ->
+            appContext.getString(R.string.whiteboard_none_improved)
+          else ->
+            appContext.getString(
+              R.string.whiteboard_partial_skipped,
+              skippedPageNumbers.joinToString("، "),
+            )
+        }
+      emitSnackbar(message)
+    }
+  }
+
+  fun onBookSpreadCaptured(uri: Uri) {
+    viewModelScope.launch {
+      _state.update { it.copy(isBusy = true) }
+      val docId = UUID.randomUUID().toString()
+      val spreadFile = repository.stageBookSpreadUri(docId, uri)
+      if (spreadFile == null) {
+        _state.update { it.copy(isBusy = false) }
+        emitSnackbar(appContext.getString(R.string.book_split_error))
+        return@launch
+      }
+      _state.update {
+        it.copy(
+          isBusy = false,
+          screen = AppScreen.BookSplit(spreadDocId = docId, spreadFileName = spreadFile.name),
+        )
+      }
+    }
+  }
+
+  fun cancelBookSplit(spreadDocId: String) {
+    viewModelScope.launch {
+      repository.discardStagedDraft(spreadDocId)
+      _state.update { it.copy(screen = AppScreen.MainTabs) }
+    }
+  }
+
+  fun saveBookSplit(
+    spreadDocId: String,
+    spreadFileName: String,
+    splitFraction: Float,
+    flatten: Boolean,
+  ) {
+    viewModelScope.launch {
+      _state.update { it.copy(isBusy = true) }
+      val spreadFile = repository.pageFile(spreadDocId, spreadFileName)
+      val now = System.currentTimeMillis()
+      val docName =
+        "${appContext.getString(R.string.book_default_name)} - ${ArabicUtils.formatArabicDate(now)}"
+      val rightLabel = "$docName - ${appContext.getString(R.string.book_right_page_label)}"
+      val leftLabel = "$docName - ${appContext.getString(R.string.book_left_page_label)}"
+      val splitPair =
+        repository.stageBookSplitPages(
+          docId = spreadDocId,
+          spreadFile = spreadFile,
+          splitFraction = splitFraction,
+          flatten = flatten,
+          rightLabel = rightLabel,
+          leftLabel = leftLabel,
+        )
+      if (splitPair == null) {
+        _state.update { it.copy(isBusy = false) }
+        emitSnackbar(appContext.getString(R.string.book_split_error))
+        return@launch
+      }
+      val (rightPage, leftPage) = splitPair
+      // RTL Arabic reading order: right page first, left page second
+      val draftDoc =
+        ScannedDocument(
+          id = spreadDocId,
+          name = docName,
+          folder = if (_state.value.currentTab == MainTab.FILES) _state.value.selectedFolder else null,
+          createdAt = now,
+          filter = ScanFilter.ORIGINAL,
+          pages = listOf(rightPage, leftPage),
+        )
+      _state.update {
+        it.copy(
+          isBusy = false,
+          activeDraft = ActiveDraft(document = draftDoc, isNewDocument = true, hasUnsavedChanges = true),
+          screen = AppScreen.DocumentViewer(0),
+        )
+      }
+      emitSnackbar(appContext.getString(R.string.book_split_saved))
     }
   }
 
@@ -1027,6 +1189,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                 originalFileName = p.originalFileName ?: p.fileName,
                 originalRotationDegrees =
                   if (p.hasOriginalBackup) p.originalRotationDegrees else p.rotationDegrees,
+                extractedText = null,
               )
             } else p
           }
@@ -1058,6 +1221,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
               rotationDegrees = p.originalRotationDegrees,
               originalFileName = null,
               originalRotationDegrees = 0,
+              extractedText = null,
             )
           } else p
         }
@@ -1335,10 +1499,28 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
           }
 
           val elapsed = (System.currentTimeMillis() - startTime).coerceAtLeast(1L)
-          _state.update {
-            it.copy(
+          val textByPageNumber = pageResults.associate { it.pageNumber to it.text.trim() }
+          _state.update { current ->
+            val currentDraft = current.activeDraft
+            val updatedDraft =
+              if (currentDraft != null && currentDraft.document.id == doc.id) {
+                val updatedPages =
+                  currentDraft.document.pages.mapIndexed { idx, p ->
+                    val freshText = textByPageNumber[idx + 1]
+                    if (freshText != null) p.copy(extractedText = freshText.takeIf { it.isNotBlank() })
+                    else p
+                  }
+                currentDraft.copy(document = currentDraft.document.copy(pages = updatedPages))
+              } else currentDraft
+            val updatedDocs =
+              if (currentDraft != null && !currentDraft.isNewDocument && currentDraft.document.id == doc.id && updatedDraft != null) {
+                current.documents.map { if (it.id == doc.id) updatedDraft.document else it }
+              } else current.documents
+            current.copy(
+              documents = updatedDocs,
+              activeDraft = updatedDraft,
               ocrState =
-                it.ocrState.copy(
+                current.ocrState.copy(
                   isRunning = false,
                   result =
                     OcrRunResult(
@@ -1348,6 +1530,9 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                     ),
                 ),
             )
+          }
+          if (_state.value.activeDraft?.isNewDocument == false) {
+            persistLibrary()
           }
         } catch (_: CancellationException) {
           _state.update {
@@ -1821,6 +2006,283 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
       } else {
         _state.update { it.copy(isBusy = false) }
         _safSaveEvents.emit(SafSaveRequest(result.filePath, result.displayName, "image/jpeg"))
+      }
+    }
+  }
+
+  // endregion
+
+  // region Offline Office Export (.docx Word & .xlsx Excel)
+
+  fun exportActiveDraftToOffice(format: OfficeExportFormat) {
+    val draft = _state.value.activeDraft ?: return
+    if (_state.value.isEffectivelyLocked(draft.document)) {
+      emitLockedBlockedMessage()
+      return
+    }
+    if (draft.document.pages.isEmpty()) {
+      emitSnackbar(appContext.getString(R.string.office_export_empty_text))
+      return
+    }
+    viewModelScope.launch {
+      _state.update { it.copy(isBusy = true) }
+      val committed = persistActiveDraftInternal(draft)
+      _state.update { it.copy(isBusy = false) }
+      exportDocumentToOffice(committed, format)
+    }
+  }
+
+  fun exportDocumentToOffice(doc: ScannedDocument, format: OfficeExportFormat) {
+    if (_state.value.isEffectivelyLocked(doc)) {
+      emitLockedBlockedMessage()
+      return
+    }
+    if (doc.pages.isEmpty()) {
+      emitSnackbar(appContext.getString(R.string.office_export_empty_text))
+      return
+    }
+
+    officeExportJob?.cancel()
+    officeExportJob =
+      viewModelScope.launch {
+        _state.update {
+          it.copy(
+            shareSheetDocument = null,
+            officeExportResult = null,
+            officeExportProgress =
+              OfficeExportProgressState(
+                isRunning = true,
+                format = format,
+                statusText = appContext.getString(R.string.office_export_writing),
+                currentPage = 0,
+                totalPages = doc.pages.size,
+              ),
+          )
+        }
+
+        val freshTextsByIndex = mutableMapOf<Int, String>()
+        val ocrProcessedPages = mutableListOf<Int>()
+        val pageTexts = mutableListOf<OfficePageText>()
+
+        try {
+          val missingIndices =
+            doc.pages.mapIndexedNotNull { idx, page ->
+              if (page.extractedText.isNullOrBlank()) idx else null
+            }
+
+          if (missingIndices.isNotEmpty()) {
+            withContext(Dispatchers.IO) {
+              _state.update {
+                it.copy(
+                  officeExportProgress =
+                    it.officeExportProgress.copy(
+                      statusText = appContext.getString(R.string.ocr_preparing_engine),
+                      currentPage = 0,
+                      totalPages = missingIndices.size,
+                    ),
+                )
+              }
+              tesseractEngine.prepare()
+
+              missingIndices.forEachIndexed { pos, idx ->
+                ensureActive()
+                val page = doc.pages[idx]
+                val pageNum = idx + 1
+                _state.update {
+                  it.copy(
+                    officeExportProgress =
+                      it.officeExportProgress.copy(
+                        statusText =
+                          appContext.getString(
+                            R.string.office_export_ocr_page_format,
+                            pageNum,
+                            doc.pages.size,
+                          ),
+                        currentPage = pos + 1,
+                        totalPages = missingIndices.size,
+                      ),
+                  )
+                }
+                val file = repository.pageFile(doc.id, page.fileName)
+                val bitmap =
+                  ImageProcessor.loadProcessedBitmap(
+                    file = file,
+                    rotationDegrees = page.rotationDegrees,
+                    filter = page.effectiveFilter(doc.filter),
+                    maxDimension = 2200,
+                    useCache = false,
+                  ) ?: throw OcrFailureException(appContext.getString(R.string.ocr_error_bitmap_load))
+                val extracted =
+                  try {
+                    tesseractEngine.extractText(bitmap).trim()
+                  } finally {
+                    bitmap.recycle()
+                  }
+                ensureActive()
+                freshTextsByIndex[idx] = extracted
+                ocrProcessedPages.add(pageNum)
+              }
+            }
+          }
+
+          // Cache newly extracted OCR text back onto the document pages
+          if (freshTextsByIndex.isNotEmpty()) {
+            _state.update { current ->
+              val updatedDoc =
+                doc.copy(
+                  pages =
+                    doc.pages.mapIndexed { idx, p ->
+                      val fresh = freshTextsByIndex[idx]
+                      if (fresh != null) p.copy(extractedText = fresh.takeIf { it.isNotBlank() })
+                      else p
+                    }
+                )
+              val updatedDocs =
+                current.documents.map { if (it.id == doc.id) updatedDoc else it }
+              val updatedDraft =
+                current.activeDraft?.let { d ->
+                  if (d.document.id == doc.id) d.copy(document = updatedDoc) else d
+                }
+              current.copy(documents = updatedDocs, activeDraft = updatedDraft)
+            }
+            if (_state.value.documents.any { it.id == doc.id }) {
+              persistLibrary()
+            }
+          }
+
+          doc.pages.forEachIndexed { idx, page ->
+            val body = (freshTextsByIndex[idx] ?: page.extractedText.orEmpty()).trim()
+            pageTexts.add(OfficePageText(pageNumber = idx + 1, text = body))
+          }
+
+          if (pageTexts.all { it.text.isBlank() }) {
+            _state.update { it.copy(officeExportProgress = OfficeExportProgressState()) }
+            emitSnackbar(appContext.getString(R.string.office_export_empty_text))
+            return@launch
+          }
+
+          _state.update {
+            it.copy(
+              officeExportProgress =
+                it.officeExportProgress.copy(
+                  statusText = appContext.getString(R.string.office_export_writing),
+                  currentPage = 0,
+                  totalPages = 0,
+                ),
+            )
+          }
+
+          val outputFile =
+            repository.exportOfficeFile(
+              doc = doc,
+              format = format,
+              pagesText = pageTexts,
+              pageHeadingFormatter = { num -> appContext.getString(R.string.ocr_page_heading, num) },
+              sheetName = appContext.getString(R.string.office_excel_sheet_name),
+              pageColHeader = appContext.getString(R.string.office_excel_col_page),
+              textColHeader = appContext.getString(R.string.office_excel_col_text),
+            )
+          val stats = computeFullStorageStats(_state.value.documents)
+          if (outputFile != null) {
+            _state.update {
+              it.copy(
+                storageStats = stats,
+                officeExportProgress = OfficeExportProgressState(),
+                officeExportResult =
+                  OfficeExportResult(
+                    format = format,
+                    filePath = outputFile.absolutePath,
+                    displayName = outputFile.name,
+                    fileSizeBytes = outputFile.length(),
+                    ocrProcessedPages = ocrProcessedPages,
+                    totalPages = doc.pages.size,
+                  ),
+              )
+            }
+          } else {
+            _state.update {
+              it.copy(
+                storageStats = stats,
+                officeExportProgress = OfficeExportProgressState(),
+              )
+            }
+            emitSnackbar(appContext.getString(R.string.office_export_error))
+          }
+        } catch (_: CancellationException) {
+          _state.update { it.copy(officeExportProgress = OfficeExportProgressState()) }
+        } catch (e: OcrFailureException) {
+          _state.update { it.copy(officeExportProgress = OfficeExportProgressState()) }
+          emitSnackbar(e.userMessage)
+        } catch (_: Throwable) {
+          _state.update { it.copy(officeExportProgress = OfficeExportProgressState()) }
+          emitSnackbar(appContext.getString(R.string.office_export_error))
+        }
+      }
+  }
+
+  fun cancelOfficeExport() {
+    val wasRunning = officeExportJob?.isActive == true || _state.value.officeExportProgress.isRunning
+    tesseractEngine.cancel()
+    officeExportJob?.cancel()
+    officeExportJob = null
+    if (wasRunning) {
+      _state.update { it.copy(officeExportProgress = OfficeExportProgressState()) }
+      emitSnackbar(appContext.getString(R.string.office_export_cancelled))
+    }
+  }
+
+  fun dismissOfficeExportResult() {
+    _state.update { it.copy(officeExportResult = null) }
+  }
+
+  fun shareOfficeExportResult(result: OfficeExportResult) {
+    viewModelScope.launch {
+      _directShareEvents.emit(
+        PendingShare.OfficeDocument(
+          filePath = result.filePath,
+          displayName = result.displayName,
+          mimeType = result.format.mimeType,
+        )
+      )
+    }
+  }
+
+  fun saveOfficeExportToDownloads(result: OfficeExportResult) {
+    val file = File(result.filePath)
+    if (!file.exists()) {
+      emitSnackbar(appContext.getString(R.string.office_save_downloads_error))
+      return
+    }
+    viewModelScope.launch {
+      _state.update { it.copy(isBusy = true) }
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val uri = repository.saveOfficeFileToDownloads(file, result.displayName, result.format)
+        _state.update { it.copy(isBusy = false) }
+        if (uri != null) {
+          val okRes =
+            if (result.format == OfficeExportFormat.WORD) R.string.office_saved_downloads_word
+            else R.string.office_saved_downloads_excel
+          emitSnackbar(
+            message = appContext.getString(okRes),
+            sharePayload =
+              PendingShare.OfficeDocument(
+                filePath = result.filePath,
+                displayName = result.displayName,
+                mimeType = result.format.mimeType,
+              ),
+          )
+        } else {
+          emitSnackbar(appContext.getString(R.string.office_save_downloads_error))
+        }
+      } else {
+        _state.update { it.copy(isBusy = false) }
+        _safSaveEvents.emit(
+          SafSaveRequest(
+            sourceFilePath = result.filePath,
+            suggestedFileName = result.displayName,
+            mimeType = result.format.mimeType,
+          )
+        )
       }
     }
   }

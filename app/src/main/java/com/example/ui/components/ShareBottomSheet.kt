@@ -25,6 +25,7 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material.icons.outlined.ViewAgenda
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -63,6 +64,8 @@ fun ShareExportSheet(
   onExportSeparatePdfs: () -> Unit,
   onSaveToDownloads: () -> Unit,
   onExportLongImage: () -> Unit,
+  onExportToWord: () -> Unit,
+  onExportToExcel: () -> Unit,
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -197,6 +200,18 @@ fun ShareExportSheet(
         title = stringResource(R.string.long_image_action),
         onClick = onExportLongImage,
         tag = "share_option_long_image",
+      )
+      ShareOptionRow(
+        icon = Icons.Outlined.Description,
+        title = stringResource(R.string.export_to_word),
+        onClick = onExportToWord,
+        tag = "share_option_word",
+      )
+      ShareOptionRow(
+        icon = Icons.Outlined.TableChart,
+        title = stringResource(R.string.export_to_excel),
+        onClick = onExportToExcel,
+        tag = "share_option_excel",
       )
     }
   }

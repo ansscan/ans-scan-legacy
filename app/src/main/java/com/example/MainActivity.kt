@@ -96,6 +96,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.model.IdCardSide
 import com.example.model.MAX_DOCUMENT_PAGES
 import com.example.model.MainTab
+import com.example.model.OfficeExportFormat
 import com.example.model.PendingShare
 import com.example.model.SavedSignature
 import com.example.model.ScanLaunchMode
@@ -110,10 +111,13 @@ import com.example.ui.components.ConfirmActionDialog
 import com.example.ui.components.ForgotPasswordDialog
 import com.example.ui.components.LongImageProgressDialog
 import com.example.ui.components.LongImageResultSheet
+import com.example.ui.components.OfficeExportProgressDialog
+import com.example.ui.components.OfficeExportResultSheet
 import com.example.ui.components.PasswordVerifyDialog
 import com.example.ui.components.SetDocumentLockDialog
 import com.example.ui.components.ShareExportSheet
 import com.example.ui.components.TextInputDialog
+import com.example.ui.screens.BookSplitScreen
 import com.example.ui.screens.CropScreen
 import com.example.ui.screens.DateStampScreen
 import com.example.ui.screens.DocumentViewerScreen
@@ -156,6 +160,7 @@ private sealed interface ActiveDialog {
   data class ConfirmDeleteSignature(val signature: SavedSignature) : ActiveDialog
   data class ConfirmUndoDateStamp(val pageIndex: Int) : ActiveDialog
   data object ConfirmClearBarcodeHistory : ActiveDialog
+  data object WhiteboardInstruction : ActiveDialog
 }
 
 class MainActivity : ComponentActivity() {
@@ -264,12 +269,28 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
       handleSafResult(destUri, "image/jpeg")
     }
 
+  val safDocxLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.CreateDocument(OfficeExportFormat.WORD.mimeType)
+    ) { destUri ->
+      handleSafResult(destUri, OfficeExportFormat.WORD.mimeType)
+    }
+
+  val safXlsxLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.CreateDocument(OfficeExportFormat.EXCEL.mimeType)
+    ) { destUri ->
+      handleSafResult(destUri, OfficeExportFormat.EXCEL.mimeType)
+    }
+
   LaunchedEffect(viewModel) {
     viewModel.safSaveEvents.collect { request ->
       pendingSafRequest = request
       when (request.mimeType) {
         "text/plain" -> safTxtLauncher.launch(request.suggestedFileName)
         "image/jpeg" -> safImageLauncher.launch(request.suggestedFileName)
+        OfficeExportFormat.WORD.mimeType -> safDocxLauncher.launch(request.suggestedFileName)
+        OfficeExportFormat.EXCEL.mimeType -> safXlsxLauncher.launch(request.suggestedFileName)
         else -> safPdfLauncher.launch(request.suggestedFileName)
       }
     }
@@ -289,6 +310,8 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
             ScanLaunchMode.APPEND_TO_DRAFT -> viewModel.onAppendScanCompleted(uris)
             ScanLaunchMode.ID_CARD_FRONT -> uris.firstOrNull()?.let(viewModel::setIdCardFront)
             ScanLaunchMode.ID_CARD_BACK -> uris.firstOrNull()?.let(viewModel::setIdCardBack)
+            ScanLaunchMode.WHITEBOARD -> viewModel.onWhiteboardScanCompleted(uris)
+            ScanLaunchMode.BOOK_SPREAD -> uris.firstOrNull()?.let(viewModel::onBookSpreadCaptured)
           }
         }
         Activity.RESULT_CANCELED -> viewModel.onScanCancelled()
@@ -328,12 +351,14 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
     if (activity != null) {
       val pageLimit =
         when (mode) {
-          ScanLaunchMode.NEW_DOCUMENT -> MAX_DOCUMENT_PAGES
+          ScanLaunchMode.NEW_DOCUMENT, ScanLaunchMode.WHITEBOARD -> MAX_DOCUMENT_PAGES
           ScanLaunchMode.APPEND_TO_DRAFT -> {
             val existing = state.activeDraft?.document?.pageCount ?: 0
             (MAX_DOCUMENT_PAGES - existing).coerceAtLeast(0)
           }
-          ScanLaunchMode.ID_CARD_FRONT, ScanLaunchMode.ID_CARD_BACK -> 1
+          ScanLaunchMode.ID_CARD_FRONT,
+          ScanLaunchMode.ID_CARD_BACK,
+          ScanLaunchMode.BOOK_SPREAD -> 1
         }
       if (pageLimit == 0) {
         viewModel.notifyPageLimitReached()
@@ -567,6 +592,8 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
                   onScanClick = { startScanner(ScanLaunchMode.NEW_DOCUMENT) },
                   onImportImagesClick = { startImageImport(ScanLaunchMode.NEW_DOCUMENT) },
                   onQrScannerClick = startQrScanner,
+                  onWhiteboardClick = { activeDialog = ActiveDialog.WhiteboardInstruction },
+                  onBookModeClick = { startScanner(ScanLaunchMode.BOOK_SPREAD) },
                   onIdCardClick = viewModel::openIdCardComposer,
                   onSignatureClick = viewModel::openSignaturePadFromLibrary,
                   onDateStampClick = viewModel::openDateStampForLatestDocument,
@@ -645,6 +672,8 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
                   onScanClick = { startScanner(ScanLaunchMode.NEW_DOCUMENT) },
                   onImportImagesClick = { startImageImport(ScanLaunchMode.NEW_DOCUMENT) },
                   onQrScannerClick = startQrScanner,
+                  onWhiteboardClick = { activeDialog = ActiveDialog.WhiteboardInstruction },
+                  onBookModeClick = { startScanner(ScanLaunchMode.BOOK_SPREAD) },
                   onIdCardClick = viewModel::openIdCardComposer,
                   onSignatureClick = viewModel::openSignaturePadFromLibrary,
                   onDateStampClick = viewModel::openDateStampForLatestDocument,
@@ -730,6 +759,8 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
             onDateStampClick = viewModel::openDateStampForPage,
             onUndoDateStampRequest = { idx -> activeDialog = ActiveDialog.ConfirmUndoDateStamp(idx) },
             onExportLongImageClick = viewModel::exportActiveDraftAsLongImage,
+            onExportToWordClick = { viewModel.exportActiveDraftToOffice(OfficeExportFormat.WORD) },
+            onExportToExcelClick = { viewModel.exportActiveDraftToOffice(OfficeExportFormat.EXCEL) },
             onLockToggleClick = { viewModel.requestLockOrUnlockDocument(draft.document) },
             onShareClick = { viewModel.saveActiveDraftAndOpenShareSheet(buildPdfFirst = false) },
             onSavePdfClick = { viewModel.saveActiveDraftAndOpenShareSheet(buildPdfFirst = true) },
@@ -897,6 +928,22 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
           onComposeClick = viewModel::composeAndOpenIdCard,
         )
       }
+
+      is AppScreen.BookSplit -> {
+        val spreadFile = viewModel.pageFile(screen.spreadDocId, screen.spreadFileName)
+        BookSplitScreen(
+          sourceFile = spreadFile,
+          onCancel = { viewModel.cancelBookSplit(screen.spreadDocId) },
+          onSaveSplit = { splitFraction, flatten ->
+            viewModel.saveBookSplit(
+              spreadDocId = screen.spreadDocId,
+              spreadFileName = screen.spreadFileName,
+              splitFraction = splitFraction,
+              flatten = flatten,
+            )
+          },
+        )
+      }
     }
 
     // Subtle blocking overlay during PDF/JPG export, ID card composition, or disk copy
@@ -937,6 +984,8 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
       onExportSeparatePdfs = { viewModel.exportDocumentSeparatePdfsAndShare(shareDoc) },
       onSaveToDownloads = { viewModel.saveDocumentPdfToDownloads(shareDoc) },
       onExportLongImage = { viewModel.exportDocumentLongImage(shareDoc) },
+      onExportToWord = { viewModel.exportDocumentToOffice(shareDoc, OfficeExportFormat.WORD) },
+      onExportToExcel = { viewModel.exportDocumentToOffice(shareDoc, OfficeExportFormat.EXCEL) },
     )
   }
 
@@ -956,6 +1005,27 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
       onDismiss = viewModel::dismissLongImageResult,
       onShare = { viewModel.shareLongImageResult(longResult) },
       onSaveToDownloads = { viewModel.saveLongImageToDownloads(longResult) },
+    )
+  }
+
+  // Office export (.docx / .xlsx) progress dialog
+  if (state.officeExportProgress.isRunning) {
+    OfficeExportProgressDialog(
+      format = state.officeExportProgress.format,
+      statusText = state.officeExportProgress.statusText,
+      currentPage = state.officeExportProgress.currentPage,
+      totalPages = state.officeExportProgress.totalPages,
+      onCancel = viewModel::cancelOfficeExport,
+    )
+  }
+
+  // Office export result sheet
+  state.officeExportResult?.let { officeResult ->
+    OfficeExportResultSheet(
+      result = officeResult,
+      onDismiss = viewModel::dismissOfficeExportResult,
+      onShare = { viewModel.shareOfficeExportResult(officeResult) },
+      onSaveToDownloads = { viewModel.saveOfficeExportToDownloads(officeResult) },
     )
   }
 
@@ -1287,6 +1357,20 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
         onConfirm = {
           activeDialog = null
           viewModel.clearBarcodeHistory()
+        },
+      )
+    }
+
+    ActiveDialog.WhiteboardInstruction -> {
+      ConfirmActionDialog(
+        title = stringResource(R.string.whiteboard_dialog_title),
+        message = stringResource(R.string.whiteboard_dialog_message),
+        confirmLabel = stringResource(R.string.whiteboard_start_scan),
+        isDestructive = false,
+        onDismiss = { activeDialog = null },
+        onConfirm = {
+          activeDialog = null
+          startScanner(ScanLaunchMode.WHITEBOARD)
         },
       )
     }
@@ -1645,6 +1729,23 @@ private fun launchShareIntent(context: Context, payload: PendingShare): Boolean 
         context.startActivity(
           Intent.createChooser(intent, context.getString(R.string.ocr_share_text_chooser))
         )
+        true
+      }
+      is PendingShare.OfficeDocument -> {
+        val file = File(payload.filePath)
+        if (!file.exists()) return false
+        val uri = FileProvider.getUriForFile(context, authority, file)
+        val intent =
+          Intent(Intent.ACTION_SEND).apply {
+            type = payload.mimeType
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_TITLE, payload.displayName)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+          }
+        val chooserRes =
+          if (payload.mimeType == OfficeExportFormat.WORD.mimeType) R.string.share_word_chooser
+          else R.string.share_excel_chooser
+        context.startActivity(Intent.createChooser(intent, context.getString(chooserRes)))
         true
       }
     }

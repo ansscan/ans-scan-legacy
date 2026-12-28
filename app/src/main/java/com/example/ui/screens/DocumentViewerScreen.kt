@@ -39,6 +39,7 @@ import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.Crop
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.GridView
@@ -49,6 +50,7 @@ import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material.icons.outlined.TextSnippet
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.ViewAgenda
@@ -136,6 +138,8 @@ fun DocumentViewerScreen(
   onDateStampClick: (Int) -> Unit,
   onUndoDateStampRequest: (Int) -> Unit,
   onExportLongImageClick: () -> Unit,
+  onExportToWordClick: () -> Unit,
+  onExportToExcelClick: () -> Unit,
   onLockToggleClick: () -> Unit,
   onShareClick: () -> Unit,
   onSavePdfClick: () -> Unit,
@@ -327,6 +331,24 @@ fun DocumentViewerScreen(
                 onClick = {
                   showOverflowMenu = false
                   onExportLongImageClick()
+                },
+              )
+              DropdownMenuItem(
+                text = { Text(stringResource(R.string.export_to_word)) },
+                leadingIcon = { Icon(Icons.Outlined.Description, contentDescription = null) },
+                enabled = doc.pages.isNotEmpty(),
+                onClick = {
+                  showOverflowMenu = false
+                  onExportToWordClick()
+                },
+              )
+              DropdownMenuItem(
+                text = { Text(stringResource(R.string.export_to_excel)) },
+                leadingIcon = { Icon(Icons.Outlined.TableChart, contentDescription = null) },
+                enabled = doc.pages.isNotEmpty(),
+                onClick = {
+                  showOverflowMenu = false
+                  onExportToExcelClick()
                 },
               )
               DropdownMenuItem(
@@ -607,6 +629,8 @@ fun DocumentViewerScreen(
                           color = Color.White,
                           textAlign = TextAlign.Center,
                           maxLines = 1,
+                          overflow = TextOverflow.Ellipsis,
+                          modifier = Modifier.padding(horizontal = 2.dp),
                         )
                       }
                     }
@@ -895,6 +919,8 @@ fun DocumentViewerScreen(
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                   )
                 }
               }

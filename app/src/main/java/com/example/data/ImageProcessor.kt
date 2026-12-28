@@ -153,6 +153,7 @@ object ImageProcessor {
           )
         satMatrix.apply { postConcat(bwMatrix) }
       }
+      ScanFilter.WHITEBOARD -> null // Handled by real pixel-level pipeline in transformBitmap
     }
 
   fun loadProcessedBitmap(
@@ -828,6 +829,353 @@ object ImageProcessor {
   }
 
   /**
+   * Saves an arbitrary exported file (.docx, .xlsx, etc.) into Downloads/Ans scan via MediaStore
+   * on Android 10+ (API 29+) with zero runtime or manifest permissions.
+   */
+  fun saveFileToPublicDownloads(
+    context: Context,
+    sourceFile: File,
+    displayName: String,
+    extension: String,
+    mimeType: String,
+  ): Uri? {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !sourceFile.exists()) return null
+    val resolver = context.contentResolver
+    val cleanExt = extension.trimStart('.')
+    val fileName =
+      if (displayName.endsWith(".$cleanExt", ignoreCase = true)) displayName
+      else "$displayName.$cleanExt"
+    val values =
+      ContentValues().apply {
+        put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+        put(MediaStore.Downloads.MIME_TYPE, mimeType)
+        put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Ans scan")
+        put(MediaStore.Downloads.IS_PENDING, 1)
+      }
+    val itemUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return null
+    return try {
+      resolver.openOutputStream(itemUri)?.use { out ->
+        FileInputStream(sourceFile).use { input ->
+          input.copyTo(out)
+          out.flush()
+        }
+      } ?: run {
+        resolver.delete(itemUri, null, null)
+        return null
+      }
+      values.clear()
+      values.put(MediaStore.Downloads.IS_PENDING, 0)
+      resolver.update(itemUri, values, null, null)
+      itemUri
+    } catch (_: Exception) {
+      resolver.delete(itemUri, null, null)
+      null
+    }
+  }
+
+  /**
+   * Real bitmap whiteboard enhancement:
+   * 1) Per-channel histogram stretch to whiten off-white/grey/tinted board background.
+   * 2) Desaturate coloured background haze/noise while preserving dark marker readability.
+   * 3) Smooth S-curve contrast curve keeping marker strokes dark and crisp.
+   * Returns improved=false (and original unchanged) if the image cannot be meaningfully improved.
+   */
+  fun applyWhiteboardPipeline(source: Bitmap): WhiteboardProcessResult {
+    val w = source.width
+    val h = source.height
+    if (w < 8 || h < 8) return WhiteboardProcessResult(source, improved = false)
+
+    val totalPixels = w * h
+    val pixels =
+      try {
+        IntArray(totalPixels).also { source.getPixels(it, 0, w, 0, 0, w, h) }
+      } catch (_: OutOfMemoryError) {
+        return WhiteboardProcessResult(source, improved = false)
+      }
+
+    // Build per-channel histograms (sampled if huge for snappy performance)
+    val step = max(1, totalPixels / 250_000)
+    val rHist = IntArray(256)
+    val gHist = IntArray(256)
+    val bHist = IntArray(256)
+    var sampled = 0
+    var satSum = 0L
+    var idx = 0
+    while (idx < totalPixels) {
+      val c = pixels[idx]
+      val r = (c shr 16) and 0xFF
+      val g = (c shr 8) and 0xFF
+      val b = c and 0xFF
+      rHist[r]++
+      gHist[g]++
+      bHist[b]++
+      val maxC = max(r, max(g, b))
+      val minC = min(r, min(g, b))
+      satSum += (maxC - minC)
+      sampled++
+      idx += step
+    }
+    if (sampled <= 0) return WhiteboardProcessResult(source, improved = false)
+
+    val loTarget = (sampled * 0.01).toInt().coerceAtLeast(1)
+    val hiTarget = (sampled * 0.88).toInt().coerceAtLeast(loTarget + 1)
+
+    fun percentile(hist: IntArray, target: Int): Int {
+      var acc = 0
+      for (v in 0..255) {
+        acc += hist[v]
+        if (acc >= target) return v
+      }
+      return 255
+    }
+
+    val rLo = percentile(rHist, loTarget)
+    val gLo = percentile(gHist, loTarget)
+    val bLo = percentile(bHist, loTarget)
+    val rHi = percentile(rHist, hiTarget)
+    val gHi = percentile(gHist, hiTarget)
+    val bHi = percentile(bHist, hiTarget)
+
+    val rSpan = rHi - rLo
+    val gSpan = gHi - gLo
+    val bSpan = bHi - bLo
+    val maxSpan = max(rSpan, max(gSpan, bSpan))
+    val avgSat = satSum.toFloat() / sampled.toFloat()
+
+    // Honest bailout: uniform/blank frame or already clean pure-white high-contrast sheet
+    if (maxSpan < 22) {
+      return WhiteboardProcessResult(source, improved = false)
+    }
+    val alreadyNormalized =
+      rLo <= 12 && gLo <= 12 && bLo <= 12 &&
+        rHi >= 246 && gHi >= 246 && bHi >= 246 &&
+        avgSat < 8f
+    if (alreadyNormalized) {
+      return WhiteboardProcessResult(source, improved = false)
+    }
+
+    fun buildStretchLut(lo: Int, hi: Int): IntArray {
+      val lut = IntArray(256)
+      val span = (hi - lo).coerceAtLeast(16)
+      for (v in 0..255) {
+        val stretched = (((v - lo).toFloat() / span.toFloat()) * 255f).roundToInt().coerceIn(0, 255)
+        lut[v] = stretched
+      }
+      return lut
+    }
+
+    val rLut = buildStretchLut(rLo, rHi)
+    val gLut = buildStretchLut(gLo, gHi)
+    val bLut = buildStretchLut(bLo, bHi)
+
+    // Contrast curve keeping marker strokes dark and crisp while cleaning white background
+    val curveLut = IntArray(256)
+    for (v in 0..255) {
+      val t = v / 255f
+      val curved =
+        when {
+          t >= 0.78f -> {
+            // Snap faint board grey/glare smoothly to clean white
+            val norm = (t - 0.78f) / 0.22f
+            (0.92f + norm * 0.08f).coerceIn(0f, 1f)
+          }
+          t <= 0.42f -> {
+            // Deepen marker strokes crisply
+            (t * t * 1.45f).coerceIn(0f, 0.50f)
+          }
+          else -> {
+            // Smooth transition across midtones
+            val mid = (t - 0.42f) / 0.36f
+            (0.256f + mid * (0.92f - 0.256f)).coerceIn(0f, 1f)
+          }
+        }
+      curveLut[v] = (curved * 255f).roundToInt().coerceIn(0, 255)
+    }
+
+    var changedPixels = 0
+    for (i in 0 until totalPixels) {
+      val c = pixels[i]
+      val a = (c ushr 24) and 0xFF
+      val r0 = rLut[(c shr 16) and 0xFF]
+      val g0 = gLut[(c shr 8) and 0xFF]
+      val b0 = bLut[c and 0xFF]
+
+      val luma = ((r0 * 77 + g0 * 150 + b0 * 29) shr 8).coerceIn(0, 255)
+      val maxC = max(r0, max(g0, b0))
+      val minC = min(r0, min(g0, b0))
+      val chroma = maxC - minC
+
+      // Desaturate coloured background haze & marker noise
+      val keepSat =
+        when {
+          luma >= 200 -> 0.08f
+          luma >= 165 && chroma < 48 -> 0.20f
+          luma >= 135 -> 0.45f
+          else -> 0.65f
+        }
+
+      val rD = (luma + (r0 - luma) * keepSat).roundToInt().coerceIn(0, 255)
+      val gD = (luma + (g0 - luma) * keepSat).roundToInt().coerceIn(0, 255)
+      val bD = (luma + (b0 - luma) * keepSat).roundToInt().coerceIn(0, 255)
+
+      val rF = curveLut[rD]
+      val gF = curveLut[gD]
+      val bF = curveLut[bD]
+
+      val next = (a shl 24) or (rF shl 16) or (gF shl 8) or bF
+      if (i % step == 0) {
+        val origR = (c shr 16) and 0xFF
+        val origG = (c shr 8) and 0xFF
+        val origB = c and 0xFF
+        if (kotlin.math.abs(rF - origR) + kotlin.math.abs(gF - origG) + kotlin.math.abs(bF - origB) > 18) {
+          changedPixels++
+        }
+      }
+      pixels[i] = next
+    }
+
+    // If almost nothing moved, be honest and keep original
+    if (changedPixels < (sampled * 0.02).toInt().coerceAtLeast(1)) {
+      return WhiteboardProcessResult(source, improved = false)
+    }
+
+    return try {
+      val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+      out.setPixels(pixels, 0, w, 0, 0, w, h)
+      WhiteboardProcessResult(out, improved = true)
+    } catch (_: OutOfMemoryError) {
+      WhiteboardProcessResult(source, improved = false)
+    }
+  }
+
+  /**
+   * Quick honesty check run on a newly scanned whiteboard page to verify whether the pipeline
+   * meaningfully improves it before auto-assigning the «سبورة» filter.
+   */
+  fun canWhiteboardImprove(file: File): Boolean {
+    val sample = decodeSampledBitmap(file, 480) ?: return false
+    return try {
+      val res = applyWhiteboardPipeline(sample)
+      if (res.bitmap !== sample) res.bitmap.recycle()
+      res.improved
+    } finally {
+      sample.recycle()
+    }
+  }
+
+  /**
+   * Gentle book gutter lighting lift + modest contrast boost (NOT geometric dewarping).
+   * Used when the «تسطيح» toggle is enabled in Book Spread mode.
+   */
+  fun applyBookFlatten(source: Bitmap, isRightPage: Boolean): Bitmap {
+    val w = source.width
+    val h = source.height
+    if (w < 8 || h < 8) return source
+    val pixels =
+      try {
+        IntArray(w * h).also { source.getPixels(it, 0, w, 0, 0, w, h) }
+      } catch (_: OutOfMemoryError) {
+        return source
+      }
+
+    // Precompute per-column illumination lift near the center spine/gutter
+    val liftLut = FloatArray(w)
+    for (x in 0 until w) {
+      // Right page has spine at x=0 (left edge); left page has spine at x=w-1 (right edge)
+      val distFromSpine = if (isRightPage) x.toFloat() / w else (w - 1 - x).toFloat() / w
+      // Strongest lift in the inner 28% near the spine, smoothly tapering to 1.0
+      val factor = if (distFromSpine < 0.28f) {
+        1f + (1f - distFromSpine / 0.28f) * 0.20f
+      } else {
+        1.03f
+      }
+      liftLut[x] = factor
+    }
+
+    val contrast = 1.12f
+    for (y in 0 until h) {
+      val rowOffset = y * w
+      for (x in 0 until w) {
+        val c = pixels[rowOffset + x]
+        val a = (c ushr 24) and 0xFF
+        val gain = liftLut[x]
+        val r = (((((c shr 16) and 0xFF) * gain) - 128f) * contrast + 128f).roundToInt().coerceIn(0, 255)
+        val g = (((((c shr 8) and 0xFF) * gain) - 128f) * contrast + 128f).roundToInt().coerceIn(0, 255)
+        val b = ((((c and 0xFF) * gain) - 128f) * contrast + 128f).roundToInt().coerceIn(0, 255)
+        pixels[rowOffset + x] = (a shl 24) or (r shl 16) or (g shl 8) or b
+      }
+    }
+
+    return try {
+      Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also {
+        it.setPixels(pixels, 0, w, 0, 0, w, h)
+      }
+    } catch (_: OutOfMemoryError) {
+      source
+    }
+  }
+
+  /**
+   * Crops a single photographed book spread into two separate straight JPEG files:
+   * - Right region [splitX .. width] -> rightOutputFile (Arabic book first page)
+   * - Left region  [0 .. splitX]     -> leftOutputFile  (Arabic book second page)
+   */
+  fun splitBookSpread(
+    sourceFile: File,
+    splitFraction: Float,
+    flatten: Boolean,
+    rightOutputFile: File,
+    leftOutputFile: File,
+    quality: Int = 93,
+  ): Boolean {
+    if (!sourceFile.exists()) return false
+    val full = decodeSampledBitmap(sourceFile, 2800) ?: return false
+    var leftBmp: Bitmap? = null
+    var rightBmp: Bitmap? = null
+    var leftOut: Bitmap? = null
+    var rightOut: Bitmap? = null
+    return try {
+      val safeFrac = splitFraction.coerceIn(0.15f, 0.85f)
+      val splitX = (full.width * safeFrac).roundToInt().coerceIn(32, (full.width - 32).coerceAtLeast(32))
+      val rightW = (full.width - splitX).coerceAtLeast(16)
+
+      leftBmp = Bitmap.createBitmap(full, 0, 0, splitX, full.height)
+      rightBmp = Bitmap.createBitmap(full, splitX, 0, rightW, full.height)
+
+      leftOut = if (flatten) applyBookFlatten(leftBmp, isRightPage = false) else leftBmp
+      rightOut = if (flatten) applyBookFlatten(rightBmp, isRightPage = true) else rightBmp
+
+      rightOutputFile.parentFile?.mkdirs()
+      leftOutputFile.parentFile?.mkdirs()
+
+      FileOutputStream(rightOutputFile).use { fos ->
+        rightOut.compress(Bitmap.CompressFormat.JPEG, quality, fos)
+        fos.flush()
+      }
+      FileOutputStream(leftOutputFile).use { fos ->
+        leftOut.compress(Bitmap.CompressFormat.JPEG, quality, fos)
+        fos.flush()
+      }
+      rightOutputFile.exists() && rightOutputFile.length() > 0L &&
+        leftOutputFile.exists() && leftOutputFile.length() > 0L
+    } catch (_: OutOfMemoryError) {
+      rightOutputFile.delete()
+      leftOutputFile.delete()
+      false
+    } catch (_: Exception) {
+      rightOutputFile.delete()
+      leftOutputFile.delete()
+      false
+    } finally {
+      if (leftOut != null && leftOut !== leftBmp) leftOut.recycle()
+      if (rightOut != null && rightOut !== rightBmp) rightOut.recycle()
+      leftBmp?.recycle()
+      rightBmp?.recycle()
+      full.recycle()
+    }
+  }
+
+  /**
    * Memory-safe vertical long image stitcher:
    * - Reads bounds of all pages first with inJustDecodeBounds = true.
    * - Steps output width down (1240 -> 1000 -> 800 -> 640) if total height > 30,000 px
@@ -1122,6 +1470,21 @@ object ImageProcessor {
     rotationDegrees: Int,
     filter: ScanFilter,
   ): Bitmap {
+    if (filter == ScanFilter.WHITEBOARD) {
+      val rotatedBitmap =
+        if (rotationDegrees != 0) {
+          val matrix = Matrix().apply { postRotate(rotationDegrees.toFloat()) }
+          Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
+        } else {
+          source
+        }
+      val wb = applyWhiteboardPipeline(rotatedBitmap)
+      if (wb.bitmap !== rotatedBitmap && rotatedBitmap !== source) {
+        rotatedBitmap.recycle()
+      }
+      return wb.bitmap
+    }
+
     val colorMatrix = colorMatrixFor(filter)
     if (rotationDegrees == 0 && colorMatrix == null) {
       return source
@@ -1157,6 +1520,11 @@ object ImageProcessor {
     return output
   }
 }
+
+data class WhiteboardProcessResult(
+  val bitmap: Bitmap,
+  val improved: Boolean,
+)
 
 data class ExportPageSpec(
   val file: File,

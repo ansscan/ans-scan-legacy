@@ -5,6 +5,7 @@ import android.net.Uri
 import com.example.model.CropQuad
 import com.example.model.DocumentLock
 import com.example.model.OcrEngine
+import com.example.model.OfficeExportFormat
 import com.example.model.ScanFilter
 import com.example.model.ScannedDocument
 import com.example.model.ScannedPage
@@ -119,6 +120,9 @@ class DocumentRepository(private val context: Context) {
             val preStampFilter =
               preStampFilterKey?.takeIf { it.isNotBlank() }?.let { ScanFilter.fromKey(it) }
             val isDateStamped = pageObj.optBoolean("isDateStamped", false)
+            val extractedText =
+              if (pageObj.isNull("extractedText")) null
+              else pageObj.optString("extractedText").takeIf { it.isNotBlank() }
             val pageFile = File(File(documentsDir, id), fileName)
             if (pageFile.exists()) {
               val validBackup =
@@ -145,6 +149,7 @@ class DocumentRepository(private val context: Context) {
                   preStampRotationDegrees = if (validPreStampBackup != null) preStampRotation else 0,
                   preStampFilterOverride = if (validPreStampBackup != null) preStampFilter else null,
                   isDateStamped = isDateStamped,
+                  extractedText = extractedText,
                 )
               )
             }
@@ -219,6 +224,7 @@ class DocumentRepository(private val context: Context) {
             pageObj.put("preStampRotationDegrees", ImageProcessor.normalizeRotation(page.preStampRotationDegrees))
             pageObj.put("preStampFilterOverride", page.preStampFilterOverride?.name ?: JSONObject.NULL)
             pageObj.put("isDateStamped", page.isDateStamped)
+            pageObj.put("extractedText", page.extractedText ?: JSONObject.NULL)
             pagesArray.put(pageObj)
           }
           docObj.put("pages", pagesArray)
@@ -462,6 +468,110 @@ class DocumentRepository(private val context: Context) {
       val destFile = File(targetDir, fileName)
       val ok = ImageProcessor.composeIdCardPage(context, frontUri, backUri, destFile)
       if (ok) ScannedPage(id = pageId, fileName = fileName, label = label) else null
+    }
+
+  suspend fun stageBookSpreadUri(targetDocId: String, uri: Uri): File? =
+    withContext(Dispatchers.IO) {
+      val targetDir = File(stagingDir, targetDocId).apply { mkdirs() }
+      val destFile = File(targetDir, "spread.jpg")
+      try {
+        context.contentResolver.openInputStream(uri)?.use { input ->
+          FileOutputStream(destFile).use { output ->
+            input.copyTo(output)
+            output.flush()
+          }
+        }
+        if (destFile.exists() && destFile.length() > 0L) destFile else {
+          destFile.delete()
+          null
+        }
+      } catch (_: Exception) {
+        destFile.delete()
+        null
+      }
+    }
+
+  suspend fun stageBookSplitPages(
+    docId: String,
+    spreadFile: File,
+    splitFraction: Float,
+    flatten: Boolean,
+    rightLabel: String,
+    leftLabel: String,
+  ): Pair<ScannedPage, ScannedPage>? =
+    withContext(Dispatchers.IO) {
+      val targetDir = File(stagingDir, docId).apply { mkdirs() }
+      val rightId = UUID.randomUUID().toString()
+      val leftId = UUID.randomUUID().toString()
+      val rightFileName = "page_${rightId}.jpg"
+      val leftFileName = "page_${leftId}.jpg"
+      val rightFile = File(targetDir, rightFileName)
+      val leftFile = File(targetDir, leftFileName)
+      val ok =
+        ImageProcessor.splitBookSpread(
+          sourceFile = spreadFile,
+          splitFraction = splitFraction,
+          flatten = flatten,
+          rightOutputFile = rightFile,
+          leftOutputFile = leftFile,
+        )
+      if (!ok) {
+        rightFile.delete()
+        leftFile.delete()
+        return@withContext null
+      }
+      spreadFile.delete()
+      ScannedPage(id = rightId, fileName = rightFileName, label = rightLabel) to
+        ScannedPage(id = leftId, fileName = leftFileName, label = leftLabel)
+    }
+
+  suspend fun exportOfficeFile(
+    doc: ScannedDocument,
+    format: OfficeExportFormat,
+    pagesText: List<OfficePageText>,
+    pageHeadingFormatter: (Int) -> String,
+    sheetName: String,
+    pageColHeader: String,
+    textColHeader: String,
+  ): File? =
+    withContext(Dispatchers.IO) {
+      exportsDir.mkdirs()
+      val baseName = ArabicUtils.sanitizeFileName(doc.name, "document_${doc.id.take(6)}")
+      val outputFile = uniqueExportFile(exportsDir, baseName, format.extension)
+      val ok =
+        when (format) {
+          OfficeExportFormat.WORD ->
+            OfficeExportGenerator.writeDocx(
+              documentTitle = doc.name,
+              pages = pagesText,
+              pageHeadingFormatter = pageHeadingFormatter,
+              outputFile = outputFile,
+            )
+          OfficeExportFormat.EXCEL ->
+            OfficeExportGenerator.writeXlsx(
+              pages = pagesText,
+              sheetName = sheetName,
+              pageColumnHeader = pageColHeader,
+              textColumnHeader = textColHeader,
+              outputFile = outputFile,
+            )
+        }
+      if (ok && outputFile.exists() && outputFile.length() > 0L) outputFile else null
+    }
+
+  suspend fun saveOfficeFileToDownloads(
+    sourceFile: File,
+    displayName: String,
+    format: OfficeExportFormat,
+  ): Uri? =
+    withContext(Dispatchers.IO) {
+      ImageProcessor.saveFileToPublicDownloads(
+        context = context,
+        sourceFile = sourceFile,
+        displayName = displayName,
+        extension = format.extension,
+        mimeType = format.mimeType,
+      )
     }
 
   suspend fun exportDocumentSeparatePdfs(doc: ScannedDocument): List<File> =

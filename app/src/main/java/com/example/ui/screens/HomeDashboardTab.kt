@@ -21,10 +21,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Draw
+import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Tv
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Search
@@ -60,6 +62,8 @@ fun HomeDashboardTab(
   onScanClick: () -> Unit,
   onImportImagesClick: () -> Unit,
   onQrScannerClick: () -> Unit,
+  onWhiteboardClick: () -> Unit,
+  onBookModeClick: () -> Unit,
   onIdCardClick: () -> Unit,
   onSignatureClick: () -> Unit,
   onDateStampClick: () -> Unit,
@@ -166,6 +170,24 @@ fun HomeDashboardTab(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
           ) {
             HomeToolCard(
+              icon = Icons.Outlined.Tv,
+              label = stringResource(R.string.tool_whiteboard),
+              tint = Color(0xFF5EEAD4),
+              bgColor = Color(0x245EEAD4),
+              onClick = onWhiteboardClick,
+              tag = "home_tool_whiteboard",
+              modifier = Modifier.weight(1f),
+            )
+            HomeToolCard(
+              icon = Icons.Outlined.MenuBook,
+              label = stringResource(R.string.tool_book_mode),
+              tint = Color(0xFFC084FC),
+              bgColor = Color(0x24C084FC),
+              onClick = onBookModeClick,
+              tag = "home_tool_book_mode",
+              modifier = Modifier.weight(1f),
+            )
+            HomeToolCard(
               icon = Icons.Outlined.Badge,
               label = stringResource(R.string.tool_id_card),
               tint = Color(0xFFA78BFA),
@@ -174,6 +196,12 @@ fun HomeDashboardTab(
               tag = "home_tool_id_card",
               modifier = Modifier.weight(1f),
             )
+          }
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
             HomeToolCard(
               icon = Icons.Outlined.Draw,
               label = stringResource(R.string.tool_signature),
@@ -216,7 +244,6 @@ fun HomeDashboardTab(
               tag = "home_tool_folder",
               modifier = Modifier.weight(1f),
             )
-            Spacer(modifier = Modifier.weight(1f))
           }
         }
       }

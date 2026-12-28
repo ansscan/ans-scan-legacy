@@ -18,10 +18,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Draw
+import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Tv
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -43,6 +45,8 @@ fun ToolsTab(
   onScanClick: () -> Unit,
   onImportImagesClick: () -> Unit,
   onQrScannerClick: () -> Unit,
+  onWhiteboardClick: () -> Unit,
+  onBookModeClick: () -> Unit,
   onIdCardClick: () -> Unit,
   onSignatureClick: () -> Unit,
   onDateStampClick: () -> Unit,
@@ -94,6 +98,28 @@ fun ToolsTab(
           bgColor = Color(0x2434D399),
           onClick = onQrScannerClick,
           tag = "tools_qr_card",
+        )
+      }
+      item {
+        ToolRowCard(
+          icon = Icons.Outlined.Tv,
+          title = stringResource(R.string.tool_whiteboard),
+          description = stringResource(R.string.tool_whiteboard_desc),
+          tint = Color(0xFF5EEAD4),
+          bgColor = Color(0x245EEAD4),
+          onClick = onWhiteboardClick,
+          tag = "tools_whiteboard_card",
+        )
+      }
+      item {
+        ToolRowCard(
+          icon = Icons.Outlined.MenuBook,
+          title = stringResource(R.string.tool_book_mode),
+          description = stringResource(R.string.tool_book_mode_desc),
+          tint = Color(0xFFC084FC),
+          bgColor = Color(0x24C084FC),
+          onClick = onBookModeClick,
+          tag = "tools_book_mode_card",
         )
       }
       item {
