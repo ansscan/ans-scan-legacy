@@ -17,10 +17,12 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.util.LruCache
+import com.example.model.CropQuad
 import com.example.model.ScanFilter
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -52,8 +54,8 @@ object ImageProcessor {
     when (filter) {
       ScanFilter.ORIGINAL -> null
       ScanFilter.AUTO -> {
-        val contrast = 1.24f
-        val brightness = -12f
+        val contrast = 1.22f
+        val brightness = -10f
         val satMatrix = ColorMatrix().apply { setSaturation(1.08f) }
         val contrastMatrix =
           ColorMatrix(
@@ -65,6 +67,23 @@ object ImageProcessor {
             )
           )
         satMatrix.apply { postConcat(contrastMatrix) }
+      }
+      ScanFilter.COLOR_SCAN -> {
+        // Color document scan look: whitens shadowed paper (200+ -> 255) while deepening ink
+        // and keeping stamps/headers vibrant without turning into pure black & white.
+        val contrast = 1.65f
+        val offset = -60f
+        val satMatrix = ColorMatrix().apply { setSaturation(1.32f) }
+        val scanMatrix =
+          ColorMatrix(
+            floatArrayOf(
+              contrast, 0f, 0f, 0f, offset,
+              0f, contrast, 0f, 0f, offset,
+              0f, 0f, contrast, 0f, offset,
+              0f, 0f, 0f, 1f, 0f,
+            )
+          )
+        satMatrix.apply { postConcat(scanMatrix) }
       }
       ScanFilter.GRAYSCALE -> {
         val satMatrix = ColorMatrix().apply { setSaturation(0f) }
@@ -123,6 +142,135 @@ object ImageProcessor {
       bitmapCache.put(cacheKey, processed)
     }
     return processed
+  }
+
+  /**
+   * Real 4-point projective perspective warp using Matrix.setPolyToPoly(..., 4)
+   * with bilinear pixel filtering (Paint.FILTER_BITMAP_FLAG).
+   * Returns null if the quadrilateral is degenerate or non-convex.
+   */
+  fun warpPerspective(
+    source: Bitmap,
+    quad: CropQuad,
+    maxOutputDim: Int = 2200,
+  ): Bitmap? {
+    val sw = source.width.toFloat()
+    val sh = source.height.toFloat()
+    if (sw < 8f || sh < 8f) return null
+
+    val tlX = quad.topLeft.x * sw
+    val tlY = quad.topLeft.y * sh
+    val trX = quad.topRight.x * sw
+    val trY = quad.topRight.y * sh
+    val brX = quad.bottomRight.x * sw
+    val brY = quad.bottomRight.y * sh
+    val blX = quad.bottomLeft.x * sw
+    val blY = quad.bottomLeft.y * sh
+
+    if (!isConvexQuad(tlX, tlY, trX, trY, brX, brY, blX, blY)) {
+      return null
+    }
+
+    val topW = hypot((trX - tlX).toDouble(), (trY - tlY).toDouble()).toFloat()
+    val bottomW = hypot((brX - blX).toDouble(), (brY - blY).toDouble()).toFloat()
+    val leftH = hypot((blX - tlX).toDouble(), (blY - tlY).toDouble()).toFloat()
+    val rightH = hypot((brX - trX).toDouble(), (brY - trY).toDouble()).toFloat()
+
+    var dstW = max(topW, bottomW)
+    var dstH = max(leftH, rightH)
+    if (dstW < 32f || dstH < 32f) return null
+
+    val maxSide = max(dstW, dstH)
+    if (maxSide > maxOutputDim) {
+      val scale = maxOutputDim.toFloat() / maxSide
+      dstW *= scale
+      dstH *= scale
+    }
+
+    val outW = dstW.roundToInt().coerceAtLeast(32)
+    val outH = dstH.roundToInt().coerceAtLeast(32)
+
+    val srcPts = floatArrayOf(tlX, tlY, trX, trY, brX, brY, blX, blY)
+    val dstPts = floatArrayOf(0f, 0f, outW.toFloat(), 0f, outW.toFloat(), outH.toFloat(), 0f, outH.toFloat())
+
+    val matrix = Matrix()
+    if (!matrix.setPolyToPoly(srcPts, 0, dstPts, 0, 4)) {
+      return null
+    }
+
+    return try {
+      val output = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+      val canvas = Canvas(output)
+      canvas.drawColor(Color.WHITE)
+      val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
+      canvas.drawBitmap(source, matrix, paint)
+      output
+    } catch (_: OutOfMemoryError) {
+      null
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  /**
+   * Loads the source file at the given rotation, applies the real 4-point perspective warp,
+   * and writes the cropped JPEG result without altering the original file.
+   */
+  fun savePerspectiveCrop(
+    sourceFile: File,
+    rotationDegrees: Int,
+    quad: CropQuad,
+    outputFile: File,
+    quality: Int = 94,
+  ): Boolean {
+    val rotated =
+      loadProcessedBitmap(
+        file = sourceFile,
+        rotationDegrees = rotationDegrees,
+        filter = ScanFilter.ORIGINAL,
+        maxDimension = 2600,
+        useCache = false,
+      ) ?: return false
+
+    var warped: Bitmap? = null
+    return try {
+      warped = warpPerspective(rotated, quad, maxOutputDim = 2400) ?: return false
+      outputFile.parentFile?.mkdirs()
+      FileOutputStream(outputFile).use { fos ->
+        warped.compress(Bitmap.CompressFormat.JPEG, quality, fos)
+        fos.flush()
+      }
+      outputFile.exists() && outputFile.length() > 0L
+    } catch (_: Exception) {
+      outputFile.delete()
+      false
+    } finally {
+      rotated.recycle()
+      warped?.recycle()
+    }
+  }
+
+  private fun isConvexQuad(
+    x0: Float, y0: Float,
+    x1: Float, y1: Float,
+    x2: Float, y2: Float,
+    x3: Float, y3: Float,
+  ): Boolean {
+    val xs = floatArrayOf(x0, x1, x2, x3)
+    val ys = floatArrayOf(y0, y1, y2, y3)
+    var hasPos = false
+    var hasNeg = false
+    for (i in 0 until 4) {
+      val ax = xs[(i + 1) % 4] - xs[i]
+      val ay = ys[(i + 1) % 4] - ys[i]
+      val bx = xs[(i + 2) % 4] - xs[(i + 1) % 4]
+      val by = ys[(i + 2) % 4] - ys[(i + 1) % 4]
+      val cross = ax * by - ay * bx
+      if (cross > 1e-2f) hasPos = true
+      if (cross < -1e-2f) hasNeg = true
+      if (hasPos && hasNeg) return false
+    }
+    return hasPos || hasNeg
   }
 
   /**

@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.R
 import com.example.data.DocumentRepository
 import com.example.data.LibraryData
+import com.example.model.CropQuad
 import com.example.model.MAX_DOCUMENT_PAGES
 import com.example.model.MainTab
 import com.example.model.PendingShare
@@ -29,6 +30,7 @@ import kotlinx.coroutines.launch
 sealed interface AppScreen {
   data object MainTabs : AppScreen
   data class DocumentViewer(val pageIndex: Int = 0) : AppScreen
+  data class CropPage(val pageIndex: Int) : AppScreen
   data object IdCardComposer : AppScreen
 }
 
@@ -797,6 +799,91 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
           ),
       )
     }
+  }
+
+  fun openCropScreen(pageIndex: Int) {
+    val draft = _state.value.activeDraft ?: return
+    if (pageIndex in draft.document.pages.indices) {
+      _state.update { it.copy(screen = AppScreen.CropPage(pageIndex)) }
+    }
+  }
+
+  fun closeCropScreen(pageIndex: Int) {
+    _state.update { it.copy(screen = AppScreen.DocumentViewer(pageIndex)) }
+  }
+
+  fun applyPerspectiveCrop(pageIndex: Int, quad: CropQuad, rotationDegrees: Int) {
+    val draft = _state.value.activeDraft ?: return
+    val targetPage = draft.document.pages.getOrNull(pageIndex) ?: return
+    viewModelScope.launch {
+      _state.update { it.copy(isBusy = true) }
+      val croppedFileName =
+        repository.saveCroppedPage(
+          docId = draft.document.id,
+          sourceFileName = targetPage.fileName,
+          sourceRotationDegrees = rotationDegrees,
+          quad = quad,
+        )
+      if (croppedFileName == null) {
+        _state.update { it.copy(isBusy = false) }
+        emitSnackbar(appContext.getString(R.string.crop_error_generic))
+        return@launch
+      }
+      _state.update { current ->
+        val currentDraft = current.activeDraft ?: return@update current.copy(isBusy = false)
+        val pages =
+          currentDraft.document.pages.mapIndexed { idx, p ->
+            if (idx == pageIndex) {
+              p.copy(
+                fileName = croppedFileName,
+                rotationDegrees = 0,
+                originalFileName = p.originalFileName ?: p.fileName,
+                originalRotationDegrees =
+                  if (p.hasOriginalBackup) p.originalRotationDegrees else p.rotationDegrees,
+              )
+            } else p
+          }
+        current.copy(
+          isBusy = false,
+          screen = AppScreen.DocumentViewer(pageIndex),
+          activeDraft =
+            currentDraft.copy(
+              document = currentDraft.document.copy(pages = pages),
+              hasUnsavedChanges = true,
+            ),
+        )
+      }
+      emitSnackbar(appContext.getString(R.string.crop_applied_message))
+    }
+  }
+
+  fun restoreOriginalPage(pageIndex: Int) {
+    val draft = _state.value.activeDraft ?: return
+    val targetPage = draft.document.pages.getOrNull(pageIndex) ?: return
+    val backupFileName = targetPage.originalFileName ?: return
+    _state.update { current ->
+      val currentDraft = current.activeDraft ?: return@update current
+      val pages =
+        currentDraft.document.pages.mapIndexed { idx, p ->
+          if (idx == pageIndex) {
+            p.copy(
+              fileName = backupFileName,
+              rotationDegrees = p.originalRotationDegrees,
+              originalFileName = null,
+              originalRotationDegrees = 0,
+            )
+          } else p
+        }
+      current.copy(
+        screen = AppScreen.DocumentViewer(pageIndex),
+        activeDraft =
+          currentDraft.copy(
+            document = currentDraft.document.copy(pages = pages),
+            hasUnsavedChanges = true,
+          ),
+      )
+    }
+    emitSnackbar(appContext.getString(R.string.crop_restored_message))
   }
 
   fun deletePage(pageIndex: Int) {

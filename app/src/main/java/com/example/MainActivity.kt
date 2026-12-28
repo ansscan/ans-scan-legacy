@@ -94,6 +94,7 @@ import com.example.ui.components.ChooseFolderDialog
 import com.example.ui.components.ConfirmActionDialog
 import com.example.ui.components.ShareExportSheet
 import com.example.ui.components.TextInputDialog
+import com.example.ui.screens.CropScreen
 import com.example.ui.screens.DocumentViewerScreen
 import com.example.ui.screens.FilesTab
 import com.example.ui.screens.HomeDashboardTab
@@ -118,6 +119,7 @@ private sealed interface ActiveDialog {
   data object ConfirmBatchDelete : ActiveDialog
   data class ConfirmDeleteDocument(val doc: ScannedDocument) : ActiveDialog
   data class ConfirmDeletePage(val pageIndex: Int) : ActiveDialog
+  data class ConfirmRestoreOriginal(val pageIndex: Int) : ActiveDialog
   data object ConfirmDiscardDraft : ActiveDialog
   data object ConfirmClearExports : ActiveDialog
 }
@@ -601,6 +603,7 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
             onRotateRight = { idx -> viewModel.rotatePage(idx, 90) },
             onMoveRightInRtl = { idx -> viewModel.movePage(idx, -1) },
             onMoveLeftInRtl = { idx -> viewModel.movePage(idx, +1) },
+            onCropClick = viewModel::openCropScreen,
             onDeletePageRequest = { idx -> activeDialog = ActiveDialog.ConfirmDeletePage(idx) },
             onDeleteDocumentRequest = {
               activeDialog = ActiveDialog.ConfirmDeleteDocument(draft.document)
@@ -608,6 +611,24 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
             onSaveLibraryClick = viewModel::saveActiveDraftAndExit,
             onShareClick = { viewModel.saveActiveDraftAndOpenShareSheet(buildPdfFirst = false) },
             onSavePdfClick = { viewModel.saveActiveDraftAndOpenShareSheet(buildPdfFirst = true) },
+          )
+        }
+      }
+
+      is AppScreen.CropPage -> {
+        val draft = state.activeDraft
+        val targetPage = draft?.document?.pages?.getOrNull(screen.pageIndex)
+        if (draft != null && targetPage != null) {
+          CropScreen(
+            page = targetPage,
+            pageFile = viewModel.pageFile(draft.document.id, targetPage.fileName),
+            onBackClick = { viewModel.closeCropScreen(screen.pageIndex) },
+            onRestoreOriginalRequest = {
+              activeDialog = ActiveDialog.ConfirmRestoreOriginal(screen.pageIndex)
+            },
+            onApplyCrop = { quad, rotation ->
+              viewModel.applyPerspectiveCrop(screen.pageIndex, quad, rotation)
+            },
           )
         }
       }
@@ -818,6 +839,20 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
         onConfirm = {
           activeDialog = null
           viewModel.deletePage(dialog.pageIndex)
+        },
+      )
+    }
+
+    is ActiveDialog.ConfirmRestoreOriginal -> {
+      ConfirmActionDialog(
+        title = stringResource(R.string.confirm_restore_original_title),
+        message = stringResource(R.string.confirm_restore_original_message),
+        confirmLabel = stringResource(R.string.crop_restore_original),
+        isDestructive = false,
+        onDismiss = { activeDialog = null },
+        onConfirm = {
+          activeDialog = null
+          viewModel.restoreOriginalPage(dialog.pageIndex)
         },
       )
     }

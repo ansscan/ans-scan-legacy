@@ -15,6 +15,7 @@ enum class MainTab(@param:StringRes val labelRes: Int) {
 enum class ScanFilter(@param:StringRes val labelRes: Int) {
   ORIGINAL(R.string.filter_original),
   AUTO(R.string.filter_auto),
+  COLOR_SCAN(R.string.filter_color_scan),
   GRAYSCALE(R.string.filter_grayscale),
   BLACK_AND_WHITE(R.string.filter_bw);
 
@@ -30,7 +31,12 @@ data class ScannedPage(
   val rotationDegrees: Int = 0,
   val filterOverride: ScanFilter? = null,
   val label: String? = null,
+  val originalFileName: String? = null,
+  val originalRotationDegrees: Int = 0,
 ) {
+  val hasOriginalBackup: Boolean
+    get() = !originalFileName.isNullOrBlank()
+
   fun effectiveFilter(documentFilter: ScanFilter): ScanFilter = filterOverride ?: documentFilter
 }
 
@@ -92,4 +98,40 @@ enum class ScanLaunchMode {
   APPEND_TO_DRAFT,
   ID_CARD_FRONT,
   ID_CARD_BACK,
+}
+
+/**
+ * Normalized quadrilateral corners in [0f..1f] image coordinate space:
+ * top-left, top-right, bottom-right, bottom-left.
+ */
+data class NormalizedPoint(val x: Float, val y: Float)
+
+data class CropQuad(
+  val topLeft: NormalizedPoint = NormalizedPoint(0.05f, 0.05f),
+  val topRight: NormalizedPoint = NormalizedPoint(0.95f, 0.05f),
+  val bottomRight: NormalizedPoint = NormalizedPoint(0.95f, 0.95f),
+  val bottomLeft: NormalizedPoint = NormalizedPoint(0.05f, 0.95f),
+) {
+  fun asList(): List<NormalizedPoint> = listOf(topLeft, topRight, bottomRight, bottomLeft)
+
+  fun withCorner(index: Int, point: NormalizedPoint): CropQuad {
+    val clamped = NormalizedPoint(point.x.coerceIn(0f, 1f), point.y.coerceIn(0f, 1f))
+    return when (index) {
+      0 -> copy(topLeft = clamped)
+      1 -> copy(topRight = clamped)
+      2 -> copy(bottomRight = clamped)
+      3 -> copy(bottomLeft = clamped)
+      else -> this
+    }
+  }
+
+  companion object {
+    val FULL_FRAME =
+      CropQuad(
+        topLeft = NormalizedPoint(0.03f, 0.03f),
+        topRight = NormalizedPoint(0.97f, 0.03f),
+        bottomRight = NormalizedPoint(0.97f, 0.97f),
+        bottomLeft = NormalizedPoint(0.03f, 0.97f),
+      )
+  }
 }

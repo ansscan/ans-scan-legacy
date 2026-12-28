@@ -7,6 +7,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,6 +36,7 @@ import androidx.compose.material.icons.automirrored.rounded.RotateLeft
 import androidx.compose.material.icons.automirrored.rounded.RotateRight
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.Badge
+import androidx.compose.material.icons.outlined.Crop
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.GridView
@@ -53,8 +55,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -65,10 +65,13 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -116,6 +119,7 @@ fun DocumentViewerScreen(
   onRotateRight: (Int) -> Unit,
   onMoveRightInRtl: (Int) -> Unit,
   onMoveLeftInRtl: (Int) -> Unit,
+  onCropClick: (Int) -> Unit,
   onDeletePageRequest: (Int) -> Unit,
   onDeleteDocumentRequest: () -> Unit,
   onSaveLibraryClick: () -> Unit,
@@ -131,7 +135,7 @@ fun DocumentViewerScreen(
 
   var showThumbnailStrip by remember(doc.id) { mutableStateOf(doc.pages.size > 1) }
   var showEditPanel by remember { mutableStateOf(false) }
-  var editWholeDocument by remember { mutableStateOf(false) }
+  var applyFilterToAll by remember { mutableStateOf(false) }
   var showOverflowMenu by remember { mutableStateOf(false) }
   var showAddSheet by remember { mutableStateOf(false) }
 
@@ -283,40 +287,35 @@ fun DocumentViewerScreen(
               val canMoveLeft = safeIndex < doc.pages.lastIndex
 
               Column(modifier = Modifier.fillMaxWidth().background(Color(0xFF1E293B))) {
-                // Scope chips: current page vs whole document
+                // Header row with «تطبيق على الكل» toggle and optional reset link
                 Row(
-                  modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                  modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
                   verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                  FilterChip(
-                    selected = !editWholeDocument,
-                    onClick = { editWholeDocument = false },
-                    label = { Text(stringResource(R.string.filter_page_scope)) },
-                    colors =
-                      FilterChipDefaults.filterChipColors(
-                        containerColor = Color(0xFF2B3952),
-                        labelColor = Color.White.copy(alpha = 0.85f),
-                        selectedContainerColor = MaterialTheme.colorScheme.primary,
-                        selectedLabelColor = Color.White,
-                      ),
-                    modifier = Modifier.height(40.dp),
-                  )
-                  FilterChip(
-                    selected = editWholeDocument,
-                    onClick = { editWholeDocument = true },
-                    label = { Text(stringResource(R.string.filter_doc_scope)) },
-                    colors =
-                      FilterChipDefaults.filterChipColors(
-                        containerColor = Color(0xFF2B3952),
-                        labelColor = Color.White.copy(alpha = 0.85f),
-                        selectedContainerColor = MaterialTheme.colorScheme.primary,
-                        selectedLabelColor = Color.White,
-                      ),
-                    modifier = Modifier.height(40.dp),
-                  )
-                  Spacer(modifier = Modifier.weight(1f))
-                  if (!editWholeDocument && currentPage.filterOverride != null) {
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier =
+                      Modifier.clickable { applyFilterToAll = !applyFilterToAll }
+                        .testTag("filter_apply_all_toggle"),
+                  ) {
+                    Switch(
+                      checked = applyFilterToAll,
+                      onCheckedChange = { applyFilterToAll = it },
+                      colors =
+                        SwitchDefaults.colors(
+                          checkedThumbColor = Color.White,
+                          checkedTrackColor = MaterialTheme.colorScheme.primary,
+                        ),
+                    )
+                    Text(
+                      text = stringResource(R.string.filter_apply_to_all),
+                      style = MaterialTheme.typography.labelLarge,
+                      color = Color.White.copy(alpha = 0.92f),
+                    )
+                  }
+                  if (!applyFilterToAll && currentPage.filterOverride != null) {
                     TextButton(
                       onClick = { onApplyPageFilter(safeIndex, null) },
                       contentPadding = PaddingValues(horizontal = 6.dp),
@@ -330,42 +329,47 @@ fun DocumentViewerScreen(
                   }
                 }
 
-                // Filters row
+                // Live-preview filter thumbnail strip
+                val pageFile = pageFileProvider(doc.id, currentPage.fileName)
                 LazyRow(
-                  contentPadding = PaddingValues(horizontal = 12.dp),
-                  horizontalArrangement = Arrangement.spacedBy(8.dp),
-                  modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp).testTag("viewer_filters_row"),
+                  contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                  horizontalArrangement = Arrangement.spacedBy(10.dp),
+                  modifier = Modifier.fillMaxWidth().testTag("viewer_filters_row"),
                 ) {
                   items(items = ScanFilter.entries, key = { it.name }) { filter ->
                     val isSelected =
-                      if (editWholeDocument) doc.filter == filter else effectiveFilter == filter
-                    FilterChip(
+                      if (applyFilterToAll) doc.filter == filter else effectiveFilter == filter
+                    FilterPreviewThumbnail(
+                      file = pageFile,
+                      rotationDegrees = currentPage.rotationDegrees,
+                      filter = filter,
+                      label = stringResource(filter.labelRes),
                       selected = isSelected,
                       onClick = {
-                        if (editWholeDocument) onApplyDocumentFilter(filter)
+                        if (applyFilterToAll) onApplyDocumentFilter(filter)
                         else onApplyPageFilter(safeIndex, filter)
                       },
-                      label = { Text(stringResource(filter.labelRes)) },
-                      colors =
-                        FilterChipDefaults.filterChipColors(
-                          containerColor = Color(0xFF2B3952),
-                          labelColor = Color.White.copy(alpha = 0.9f),
-                          selectedContainerColor = Color(0xFF3B82F6),
-                          selectedLabelColor = Color.White,
-                        ),
-                      modifier = Modifier.height(44.dp).testTag("viewer_filter_${filter.name}"),
+                      tag = "viewer_filter_${filter.name}",
                     )
                   }
                 }
 
                 HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
 
-                // Rotate / Move / Delete row
+                // Crop / Rotate / Move / Delete row
                 Row(
                   modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
                   horizontalArrangement = Arrangement.SpaceEvenly,
                   verticalAlignment = Alignment.CenterVertically,
                 ) {
+                  SmallEditControl(
+                    icon = { Icon(Icons.Outlined.Crop, contentDescription = null, modifier = Modifier.size(21.dp)) },
+                    label = stringResource(R.string.crop_action),
+                    enabled = true,
+                    tint = Color(0xFF93C5FD),
+                    onClick = { onCropClick(safeIndex) },
+                    tag = "viewer_crop_button",
+                  )
                   SmallEditControl(
                     icon = { Icon(Icons.Rounded.KeyboardArrowRight, contentDescription = null, modifier = Modifier.size(22.dp)) },
                     label = stringResource(R.string.move_page_right),
@@ -565,6 +569,13 @@ fun DocumentViewerScreen(
           modifier =
             Modifier.fillMaxSize()
               .clipToBounds()
+              .pointerInput(showEditPanel) {
+                detectTapGestures {
+                  if (showEditPanel) {
+                    showEditPanel = false
+                  }
+                }
+              }
               .pointerInput(currentPage.id, currentPage.rotationDegrees) {
                 detectTransformGestures { _, pan, zoom, _ ->
                   val nextScale = (scale * zoom).coerceIn(1f, 4f)
@@ -760,3 +771,74 @@ private fun SmallEditControl(
     }
   }
 }
+
+@Composable
+private fun FilterPreviewThumbnail(
+  file: File,
+  rotationDegrees: Int,
+  filter: ScanFilter,
+  label: String,
+  selected: Boolean,
+  onClick: () -> Unit,
+  tag: String,
+) {
+  Column(
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.spacedBy(5.dp),
+    modifier =
+      Modifier.width(72.dp)
+        .clip(RoundedCornerShape(12.dp))
+        .clickable(onClick = onClick)
+        .padding(vertical = 2.dp)
+        .testTag(tag),
+  ) {
+    Surface(
+      shape = RoundedCornerShape(10.dp),
+      border =
+        BorderStroke(
+          width = if (selected) 2.5.dp else 1.dp,
+          color = if (selected) Color(0xFF60A5FA) else Color.White.copy(alpha = 0.25f),
+        ),
+      color = Color.White,
+      modifier = Modifier.width(64.dp).aspectRatio(0.75f),
+    ) {
+      Box(modifier = Modifier.fillMaxSize()) {
+        AsyncPageThumbnail(
+          file = file,
+          rotationDegrees = rotationDegrees,
+          filter = filter,
+          contentDescription = label,
+          maxDimension = 200,
+          contentScale = ContentScale.Crop,
+          modifier = Modifier.fillMaxSize(),
+        )
+        if (selected) {
+          Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(18.dp),
+          ) {
+            Box(contentAlignment = Alignment.Center) {
+              Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(12.dp),
+              )
+            }
+          }
+        }
+      }
+    }
+    Text(
+      text = label,
+      style = MaterialTheme.typography.labelSmall,
+      fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+      color = if (selected) Color(0xFF93C5FD) else Color.White.copy(alpha = 0.85f),
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+      textAlign = TextAlign.Center,
+    )
+  }
+}
+

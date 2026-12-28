@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.Context
 import android.net.Uri
+import com.example.model.CropQuad
 import com.example.model.ScanFilter
 import com.example.model.ScannedDocument
 import com.example.model.ScannedPage
@@ -74,8 +75,15 @@ class DocumentRepository(private val context: Context) {
               overrideKey?.takeIf { it.isNotBlank() }?.let { ScanFilter.fromKey(it) }
             val pageLabel =
               if (pageObj.isNull("label")) null else pageObj.optString("label").takeIf { it.isNotBlank() }
+            val originalFileName =
+              if (pageObj.isNull("originalFileName")) null
+              else pageObj.optString("originalFileName").takeIf { it.isNotBlank() }
+            val originalRotation =
+              ImageProcessor.normalizeRotation(pageObj.optInt("originalRotationDegrees", 0))
             val pageFile = File(File(documentsDir, id), fileName)
             if (pageFile.exists()) {
+              val validBackup =
+                originalFileName?.takeIf { File(File(documentsDir, id), it).exists() }
               pages.add(
                 ScannedPage(
                   id = pageId,
@@ -83,6 +91,8 @@ class DocumentRepository(private val context: Context) {
                   rotationDegrees = rotation,
                   filterOverride = filterOverride,
                   label = pageLabel,
+                  originalFileName = validBackup,
+                  originalRotationDegrees = if (validBackup != null) originalRotation else 0,
                 )
               )
             }
@@ -138,6 +148,8 @@ class DocumentRepository(private val context: Context) {
             pageObj.put("rotationDegrees", ImageProcessor.normalizeRotation(page.rotationDegrees))
             pageObj.put("filterOverride", page.filterOverride?.name ?: JSONObject.NULL)
             pageObj.put("label", page.label ?: JSONObject.NULL)
+            pageObj.put("originalFileName", page.originalFileName ?: JSONObject.NULL)
+            pageObj.put("originalRotationDegrees", ImageProcessor.normalizeRotation(page.originalRotationDegrees))
             pagesArray.put(pageObj)
           }
           docObj.put("pages", pagesArray)
@@ -214,12 +226,16 @@ class DocumentRepository(private val context: Context) {
       val keptFileNames = mutableSetOf<String>()
       doc.pages.forEach { page ->
         keptFileNames.add(page.fileName)
-        val dest = File(finalDir, page.fileName)
-        val srcStaged = File(stagedDir, page.fileName)
-        if (!dest.exists() && srcStaged.exists()) {
-          if (!srcStaged.renameTo(dest)) {
-            srcStaged.copyTo(dest, overwrite = true)
-            srcStaged.delete()
+        page.originalFileName?.let { keptFileNames.add(it) }
+
+        listOfNotNull(page.fileName, page.originalFileName).forEach { fName ->
+          val dest = File(finalDir, fName)
+          val srcStaged = File(stagedDir, fName)
+          if (!dest.exists() && srcStaged.exists()) {
+            if (!srcStaged.renameTo(dest)) {
+              srcStaged.copyTo(dest, overwrite = true)
+              srcStaged.delete()
+            }
           }
         }
       }
@@ -278,6 +294,22 @@ class DocumentRepository(private val context: Context) {
         }
       val ok = ImageProcessor.exportPdf(specs, pdfFile)
       if (ok && pdfFile.exists()) pdfFile else null
+    }
+
+  suspend fun saveCroppedPage(
+    docId: String,
+    sourceFileName: String,
+    sourceRotationDegrees: Int,
+    quad: CropQuad,
+  ): String? =
+    withContext(Dispatchers.IO) {
+      val srcFile = pageFile(docId, sourceFileName)
+      if (!srcFile.exists()) return@withContext null
+      val targetDir = File(stagingDir, docId).apply { mkdirs() }
+      val croppedFileName = "cropped_${UUID.randomUUID()}.jpg"
+      val outFile = File(targetDir, croppedFileName)
+      val ok = ImageProcessor.savePerspectiveCrop(srcFile, sourceRotationDegrees, quad, outFile)
+      if (ok) croppedFileName else null
     }
 
   suspend fun composeIdCardToStagedPage(

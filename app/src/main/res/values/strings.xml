@@ -100,11 +100,30 @@
     <string name="filters_label">الفلتر</string>
     <string name="filter_original">الأصلي</string>
     <string name="filter_auto">تلقائي</string>
+    <string name="filter_color_scan">مسح ضوئي</string>
     <string name="filter_grayscale">رمادي</string>
     <string name="filter_bw">أبيض وأسود</string>
     <string name="filter_page_scope">الصفحة الحالية</string>
     <string name="filter_doc_scope">كل المستند</string>
+    <string name="filter_apply_to_all">تطبيق على الكل</string>
     <string name="filter_reset_to_doc">الرجوع لفلتر المستند</string>
+
+    <!-- Manual perspective crop -->
+    <string name="crop_action">اقتصاص</string>
+    <string name="crop_title">اقتصاص الصفحة</string>
+    <string name="crop_hint">اسحب الزوايا الأربع لمحاذاة حواف المستند</string>
+    <string name="crop_rotate_90">تدوير 90°</string>
+    <string name="crop_reset">إعادة تعيين</string>
+    <string name="crop_preview">معاينة</string>
+    <string name="crop_edit_corners">تعديل الزوايا</string>
+    <string name="crop_done">تم</string>
+    <string name="crop_restore_original">استعادة الأصل</string>
+    <string name="crop_applied_message">تم اقتصاص الصفحة وتعديل المنظور</string>
+    <string name="crop_restored_message">تمت استعادة الصورة الأصلية</string>
+    <string name="crop_invalid_quad">يرجى ضبط الزوايا الأربع بشكل صحيح</string>
+    <string name="crop_error_generic">تعذّر تطبيق الاقتصاص</string>
+    <string name="confirm_restore_original_title">استعادة الأصل؟</string>
+    <string name="confirm_restore_original_message">سيتم التراجع عن الاقتصاص وإرجاع الصورة الأصلية لهذه الصفحة.</string>
 
     <!-- Page viewer -->
     <string name="page_viewer_title">صفحة %1$d من %2$d</string>
