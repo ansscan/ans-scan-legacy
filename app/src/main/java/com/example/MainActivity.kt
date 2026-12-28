@@ -127,9 +127,12 @@ import com.example.ui.screens.IdCardScreen
 import com.example.ui.screens.MeTab
 import com.example.ui.screens.OcrScreen
 import com.example.ui.screens.QrResultScreen
+import com.example.ui.screens.RestoreEnhanceScreen
 import com.example.ui.screens.SignaturePadScreen
 import com.example.ui.screens.SignaturePlacementScreen
+import com.example.ui.screens.SmartEraseScreen
 import com.example.ui.screens.ToolsTab
+import com.example.ui.screens.TranslateScreen
 import com.example.ui.screens.isSafeHttpUrl
 import com.example.ui.theme.AnsScanTheme
 import com.google.mlkit.vision.barcode.common.Barcode
@@ -159,6 +162,9 @@ private sealed interface ActiveDialog {
   data class ConfirmUndoSignature(val pageIndex: Int) : ActiveDialog
   data class ConfirmDeleteSignature(val signature: SavedSignature) : ActiveDialog
   data class ConfirmUndoDateStamp(val pageIndex: Int) : ActiveDialog
+  data class ConfirmUndoRestore(val pageIndex: Int) : ActiveDialog
+  data class ConfirmUndoErase(val pageIndex: Int) : ActiveDialog
+  data object TranslateNeedsKey : ActiveDialog
   data object ConfirmClearBarcodeHistory : ActiveDialog
   data object WhiteboardInstruction : ActiveDialog
 }
@@ -669,12 +675,21 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
 
               MainTab.TOOLS -> {
                 ToolsTab(
+                  hasGeminiApiKey = state.hasGeminiApiKey,
                   onScanClick = { startScanner(ScanLaunchMode.NEW_DOCUMENT) },
                   onImportImagesClick = { startImageImport(ScanLaunchMode.NEW_DOCUMENT) },
                   onQrScannerClick = startQrScanner,
                   onWhiteboardClick = { activeDialog = ActiveDialog.WhiteboardInstruction },
                   onBookModeClick = { startScanner(ScanLaunchMode.BOOK_SPREAD) },
                   onIdCardClick = viewModel::openIdCardComposer,
+                  onRestoreEnhanceClick = viewModel::openRestoreEnhanceForLatestDocument,
+                  onTranslateClick = {
+                    if (state.hasGeminiApiKey) {
+                      viewModel.openTranslateForLatestDocument()
+                    } else {
+                      activeDialog = ActiveDialog.TranslateNeedsKey
+                    }
+                  },
                   onSignatureClick = viewModel::openSignaturePadFromLibrary,
                   onDateStampClick = viewModel::openDateStampForLatestDocument,
                   onPdfToolsClick = viewModel::openPdfToolsForLatestDocument,
@@ -754,6 +769,17 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
             },
             onSaveLibraryClick = viewModel::saveActiveDraftAndExit,
             onOcrClick = viewModel::openOcrScreen,
+            onTranslateClick = { idx ->
+              if (state.hasGeminiApiKey) {
+                viewModel.openTranslateForPage(idx)
+              } else {
+                activeDialog = ActiveDialog.TranslateNeedsKey
+              }
+            },
+            onRestoreEnhanceClick = viewModel::openRestoreEnhanceForPage,
+            onUndoRestoreRequest = { idx -> activeDialog = ActiveDialog.ConfirmUndoRestore(idx) },
+            onSmartEraseClick = viewModel::openSmartEraseForPage,
+            onUndoEraseRequest = { idx -> activeDialog = ActiveDialog.ConfirmUndoErase(idx) },
             onSignatureClick = viewModel::openSignaturePadForPage,
             onUndoSignatureRequest = { idx -> activeDialog = ActiveDialog.ConfirmUndoSignature(idx) },
             onDateStampClick = viewModel::openDateStampForPage,
@@ -811,6 +837,64 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
             onShareText = viewModel::shareOcrPlainText,
             onSaveTextFile = viewModel::saveOcrTextFile,
             onSaveTextToDownloads = viewModel::saveOcrTextToDownloads,
+          )
+        }
+      }
+
+      is AppScreen.RestoreEnhance -> {
+        val draft = state.activeDraft
+        val targetPage = draft?.document?.pages?.getOrNull(screen.pageIndex)
+        if (draft != null && targetPage != null) {
+          RestoreEnhanceScreen(
+            pageFile = viewModel.pageFile(draft.document.id, targetPage.fileName),
+            pageRotationDegrees = targetPage.rotationDegrees,
+            effectiveFilter = targetPage.effectiveFilter(draft.document.filter),
+            snackbarHostState = snackbarHostState,
+            onCancel = { viewModel.closeRestoreEnhance(screen.pageIndex) },
+            onApply = { params -> viewModel.applyRestoreEnhanceToPage(screen.pageIndex, params) },
+            onNoChangeNotice = viewModel::notifyRestoreNoChange,
+          )
+        }
+      }
+
+      is AppScreen.SmartErase -> {
+        val draft = state.activeDraft
+        val targetPage = draft?.document?.pages?.getOrNull(screen.pageIndex)
+        if (draft != null && targetPage != null) {
+          SmartEraseScreen(
+            pageFile = viewModel.pageFile(draft.document.id, targetPage.fileName),
+            pageRotationDegrees = targetPage.rotationDegrees,
+            effectiveFilter = targetPage.effectiveFilter(draft.document.filter),
+            snackbarHostState = snackbarHostState,
+            onCancel = { viewModel.closeSmartErase(screen.pageIndex) },
+            onApplyStrokes = { strokes -> viewModel.applySmartEraseToPage(screen.pageIndex, strokes) },
+            onShowMessage = viewModel::notifySmartEraseMessage,
+          )
+        }
+      }
+
+      is AppScreen.Translate -> {
+        val draft = state.activeDraft
+        if (draft != null) {
+          TranslateScreen(
+            documentName = draft.document.name,
+            pageIndex = screen.pageIndex,
+            totalDocumentPages = draft.document.pageCount,
+            translateState = state.translateState,
+            snackbarHostState = snackbarHostState,
+            onBackClick = { viewModel.closeTranslate(screen.pageIndex) },
+            onTargetLanguageSelected = viewModel::setTranslateTargetLanguage,
+            onRangeSelected = viewModel::setTranslateRange,
+            onStartTranslate = { viewModel.startTranslate(screen.pageIndex) },
+            onCancelTranslate = viewModel::cancelTranslate,
+            onCopyText = { text ->
+              val clipboard =
+                context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+              clipboard?.setPrimaryClip(ClipData.newPlainText(draft.document.name, text))
+              viewModel.notifyTranslateCopied()
+            },
+            onShareText = viewModel::shareTranslatedText,
+            onSaveTextToDownloads = viewModel::saveTranslatedTextToDownloads,
           )
         }
       }
@@ -1344,6 +1428,48 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
         onConfirm = {
           activeDialog = null
           viewModel.undoDateStampOnPage(dialog.pageIndex)
+        },
+      )
+    }
+
+    is ActiveDialog.ConfirmUndoRestore -> {
+      ConfirmActionDialog(
+        title = stringResource(R.string.confirm_undo_restore_title),
+        message = stringResource(R.string.confirm_undo_restore_message),
+        confirmLabel = stringResource(R.string.restore_undo_full_action),
+        isDestructive = false,
+        onDismiss = { activeDialog = null },
+        onConfirm = {
+          activeDialog = null
+          viewModel.undoRestoreOnPage(dialog.pageIndex)
+        },
+      )
+    }
+
+    is ActiveDialog.ConfirmUndoErase -> {
+      ConfirmActionDialog(
+        title = stringResource(R.string.confirm_undo_erase_title),
+        message = stringResource(R.string.confirm_undo_erase_message),
+        confirmLabel = stringResource(R.string.erase_undo_action),
+        isDestructive = false,
+        onDismiss = { activeDialog = null },
+        onConfirm = {
+          activeDialog = null
+          viewModel.undoSmartEraseOnPage(dialog.pageIndex)
+        },
+      )
+    }
+
+    ActiveDialog.TranslateNeedsKey -> {
+      ConfirmActionDialog(
+        title = stringResource(R.string.translate_needs_key_dialog_title),
+        message = stringResource(R.string.translate_needs_key_dialog_message),
+        confirmLabel = stringResource(R.string.translate_go_to_settings),
+        isDestructive = false,
+        onDismiss = { activeDialog = null },
+        onConfirm = {
+          activeDialog = null
+          viewModel.openKeySettingsFromTranslate()
         },
       )
     }

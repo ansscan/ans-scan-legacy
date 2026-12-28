@@ -4,8 +4,10 @@ import android.content.Context
 import android.net.Uri
 import com.example.model.CropQuad
 import com.example.model.DocumentLock
+import com.example.model.EraseStroke
 import com.example.model.OcrEngine
 import com.example.model.OfficeExportFormat
+import com.example.model.RestoreEnhanceParams
 import com.example.model.ScanFilter
 import com.example.model.ScannedDocument
 import com.example.model.ScannedPage
@@ -123,6 +125,28 @@ class DocumentRepository(private val context: Context) {
             val extractedText =
               if (pageObj.isNull("extractedText")) null
               else pageObj.optString("extractedText").takeIf { it.isNotBlank() }
+            val preRestoreFileName =
+              if (pageObj.isNull("preRestoreFileName")) null
+              else pageObj.optString("preRestoreFileName").takeIf { it.isNotBlank() }
+            val preRestoreRotation =
+              ImageProcessor.normalizeRotation(pageObj.optInt("preRestoreRotationDegrees", 0))
+            val preRestoreFilterKey =
+              if (pageObj.isNull("preRestoreFilterOverride")) null
+              else pageObj.optString("preRestoreFilterOverride")
+            val preRestoreFilter =
+              preRestoreFilterKey?.takeIf { it.isNotBlank() }?.let { ScanFilter.fromKey(it) }
+            val isRestored = pageObj.optBoolean("isRestored", false)
+            val preEraseFileName =
+              if (pageObj.isNull("preEraseFileName")) null
+              else pageObj.optString("preEraseFileName").takeIf { it.isNotBlank() }
+            val preEraseRotation =
+              ImageProcessor.normalizeRotation(pageObj.optInt("preEraseRotationDegrees", 0))
+            val preEraseFilterKey =
+              if (pageObj.isNull("preEraseFilterOverride")) null
+              else pageObj.optString("preEraseFilterOverride")
+            val preEraseFilter =
+              preEraseFilterKey?.takeIf { it.isNotBlank() }?.let { ScanFilter.fromKey(it) }
+            val isSmartErased = pageObj.optBoolean("isSmartErased", false)
             val pageFile = File(File(documentsDir, id), fileName)
             if (pageFile.exists()) {
               val validBackup =
@@ -131,6 +155,10 @@ class DocumentRepository(private val context: Context) {
                 preSigFileName?.takeIf { File(File(documentsDir, id), it).exists() }
               val validPreStampBackup =
                 preStampFileName?.takeIf { File(File(documentsDir, id), it).exists() }
+              val validPreRestoreBackup =
+                preRestoreFileName?.takeIf { File(File(documentsDir, id), it).exists() }
+              val validPreEraseBackup =
+                preEraseFileName?.takeIf { File(File(documentsDir, id), it).exists() }
               pages.add(
                 ScannedPage(
                   id = pageId,
@@ -150,6 +178,14 @@ class DocumentRepository(private val context: Context) {
                   preStampFilterOverride = if (validPreStampBackup != null) preStampFilter else null,
                   isDateStamped = isDateStamped,
                   extractedText = extractedText,
+                  preRestoreFileName = validPreRestoreBackup,
+                  preRestoreRotationDegrees = if (validPreRestoreBackup != null) preRestoreRotation else 0,
+                  preRestoreFilterOverride = if (validPreRestoreBackup != null) preRestoreFilter else null,
+                  isRestored = isRestored,
+                  preEraseFileName = validPreEraseBackup,
+                  preEraseRotationDegrees = if (validPreEraseBackup != null) preEraseRotation else 0,
+                  preEraseFilterOverride = if (validPreEraseBackup != null) preEraseFilter else null,
+                  isSmartErased = isSmartErased,
                 )
               )
             }
@@ -225,6 +261,14 @@ class DocumentRepository(private val context: Context) {
             pageObj.put("preStampFilterOverride", page.preStampFilterOverride?.name ?: JSONObject.NULL)
             pageObj.put("isDateStamped", page.isDateStamped)
             pageObj.put("extractedText", page.extractedText ?: JSONObject.NULL)
+            pageObj.put("preRestoreFileName", page.preRestoreFileName ?: JSONObject.NULL)
+            pageObj.put("preRestoreRotationDegrees", ImageProcessor.normalizeRotation(page.preRestoreRotationDegrees))
+            pageObj.put("preRestoreFilterOverride", page.preRestoreFilterOverride?.name ?: JSONObject.NULL)
+            pageObj.put("isRestored", page.isRestored)
+            pageObj.put("preEraseFileName", page.preEraseFileName ?: JSONObject.NULL)
+            pageObj.put("preEraseRotationDegrees", ImageProcessor.normalizeRotation(page.preEraseRotationDegrees))
+            pageObj.put("preEraseFilterOverride", page.preEraseFilterOverride?.name ?: JSONObject.NULL)
+            pageObj.put("isSmartErased", page.isSmartErased)
             pagesArray.put(pageObj)
           }
           docObj.put("pages", pagesArray)
@@ -304,12 +348,16 @@ class DocumentRepository(private val context: Context) {
         page.originalFileName?.let { keptFileNames.add(it) }
         page.preSignatureFileName?.let { keptFileNames.add(it) }
         page.preStampFileName?.let { keptFileNames.add(it) }
+        page.preRestoreFileName?.let { keptFileNames.add(it) }
+        page.preEraseFileName?.let { keptFileNames.add(it) }
 
         listOfNotNull(
           page.fileName,
           page.originalFileName,
           page.preSignatureFileName,
           page.preStampFileName,
+          page.preRestoreFileName,
+          page.preEraseFileName,
         ).forEach { fName ->
           val dest = File(finalDir, fName)
           val srcStaged = File(stagedDir, fName)
@@ -453,6 +501,60 @@ class DocumentRepository(private val context: Context) {
           outputFile = outFile,
         )
       if (ok) stampedFileName else null
+    }
+
+  /**
+   * Returns pair(status, fileName): status 1=saved, 0=unchanged (no file written), -1=error.
+   */
+  suspend fun saveRestoredPage(
+    docId: String,
+    sourceFileName: String,
+    sourceRotationDegrees: Int,
+    effectiveFilter: ScanFilter,
+    params: RestoreEnhanceParams,
+  ): Pair<Int, String?> =
+    withContext(Dispatchers.IO) {
+      val srcFile = pageFile(docId, sourceFileName)
+      if (!srcFile.exists()) return@withContext -1 to null
+      val targetDir = File(stagingDir, docId).apply { mkdirs() }
+      val outName = "restored_${UUID.randomUUID()}.jpg"
+      val outFile = File(targetDir, outName)
+      val status =
+        ImageProcessor.saveRestoredPage(
+          sourcePageFile = srcFile,
+          rotationDegrees = sourceRotationDegrees,
+          filter = effectiveFilter,
+          params = params,
+          outputFile = outFile,
+        )
+      status to (if (status == 1) outName else null)
+    }
+
+  /**
+   * Returns pair(status, fileName): status 1=saved, 0=unchanged (no file written), -1=error.
+   */
+  suspend fun saveSmartErasedPage(
+    docId: String,
+    sourceFileName: String,
+    sourceRotationDegrees: Int,
+    effectiveFilter: ScanFilter,
+    strokes: List<EraseStroke>,
+  ): Pair<Int, String?> =
+    withContext(Dispatchers.IO) {
+      val srcFile = pageFile(docId, sourceFileName)
+      if (!srcFile.exists()) return@withContext -1 to null
+      val targetDir = File(stagingDir, docId).apply { mkdirs() }
+      val outName = "erased_${UUID.randomUUID()}.jpg"
+      val outFile = File(targetDir, outName)
+      val status =
+        ImageProcessor.saveSmartErasedPage(
+          sourcePageFile = srcFile,
+          rotationDegrees = sourceRotationDegrees,
+          filter = effectiveFilter,
+          strokes = strokes,
+          outputFile = outFile,
+        )
+      status to (if (status == 1) outName else null)
     }
 
   suspend fun composeIdCardToStagedPage(

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Draw
@@ -23,6 +24,7 @@ import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.outlined.Tv
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material3.Icon
@@ -42,12 +44,15 @@ import com.example.R
 
 @Composable
 fun ToolsTab(
+  hasGeminiApiKey: Boolean,
   onScanClick: () -> Unit,
   onImportImagesClick: () -> Unit,
   onQrScannerClick: () -> Unit,
   onWhiteboardClick: () -> Unit,
   onBookModeClick: () -> Unit,
   onIdCardClick: () -> Unit,
+  onRestoreEnhanceClick: () -> Unit,
+  onTranslateClick: () -> Unit,
   onSignatureClick: () -> Unit,
   onDateStampClick: () -> Unit,
   onPdfToolsClick: () -> Unit,
@@ -135,6 +140,31 @@ fun ToolsTab(
       }
       item {
         ToolRowCard(
+          icon = Icons.Outlined.AutoFixHigh,
+          title = stringResource(R.string.tool_restore_enhance),
+          description = stringResource(R.string.tool_restore_enhance_desc),
+          tint = Color(0xFF22D3EE),
+          bgColor = Color(0x2422D3EE),
+          onClick = onRestoreEnhanceClick,
+          tag = "tools_restore_enhance_card",
+        )
+      }
+      item {
+        ToolRowCard(
+          icon = Icons.Outlined.Translate,
+          title = stringResource(R.string.tool_translate),
+          description = stringResource(R.string.tool_translate_desc),
+          tint = Color(0xFFFB923C),
+          bgColor = Color(0x24FB923C),
+          onClick = onTranslateClick,
+          tag = "tools_translate_card",
+          badgeText =
+            if (!hasGeminiApiKey) stringResource(R.string.translate_needs_key_badge) else null,
+          badgeTag = "tools_translate_needs_key_badge",
+        )
+      }
+      item {
+        ToolRowCard(
           icon = Icons.Outlined.Draw,
           title = stringResource(R.string.tool_signature),
           description = stringResource(R.string.tool_signature_desc),
@@ -190,6 +220,8 @@ private fun ToolRowCard(
   bgColor: Color,
   onClick: () -> Unit,
   tag: String,
+  badgeText: String? = null,
+  badgeTag: String? = null,
 ) {
   Surface(
     onClick = onClick,
@@ -218,12 +250,34 @@ private fun ToolRowCard(
         modifier = Modifier.weight(1f),
         verticalArrangement = Arrangement.spacedBy(3.dp),
       ) {
-        Text(
-          text = title,
-          style = MaterialTheme.typography.titleMedium,
-          fontWeight = FontWeight.SemiBold,
-          color = MaterialTheme.colorScheme.onSurface,
-        )
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+          )
+          if (!badgeText.isNullOrBlank()) {
+            Surface(
+              shape = RoundedCornerShape(8.dp),
+              color = Color(0x28FBBF24),
+              border = BorderStroke(0.5.dp, Color(0x66FBBF24)),
+              modifier = if (badgeTag != null) Modifier.testTag(badgeTag) else Modifier,
+            ) {
+              Text(
+                text = badgeText,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = Color(0xFFFBBF24),
+                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+              )
+            }
+          }
+        }
         Text(
           text = description,
           style = MaterialTheme.typography.bodySmall,

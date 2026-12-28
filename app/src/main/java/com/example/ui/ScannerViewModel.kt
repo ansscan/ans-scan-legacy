@@ -10,6 +10,7 @@ import com.example.data.BarcodeHistoryRepository
 import com.example.data.DocumentLockHelper
 import com.example.data.DocumentRepository
 import com.example.data.GeminiOcrEngine
+import com.example.data.GeminiTranslateEngine
 import com.example.data.ImageProcessor
 import com.example.data.LibraryData
 import com.example.data.LongImageBuildOutcome
@@ -20,8 +21,10 @@ import com.example.data.OfficePageText
 import com.example.data.SignatureRepository
 import com.example.data.SignatureStroke
 import com.example.data.TesseractOcrEngine
+import com.example.data.TranslateFailureException
 import com.example.model.BarcodeScanRecord
 import com.example.model.CropQuad
+import com.example.model.EraseStroke
 import com.example.model.LongImageExportResult
 import com.example.model.MAX_DOCUMENT_PAGES
 import com.example.model.MainTab
@@ -32,12 +35,16 @@ import com.example.model.OcrRunResult
 import com.example.model.OfficeExportFormat
 import com.example.model.OfficeExportResult
 import com.example.model.PendingShare
+import com.example.model.RestoreEnhanceParams
 import com.example.model.SavedSignature
 import com.example.model.ScanFilter
 import com.example.model.ScannedDocument
 import com.example.model.StampCorner
 import com.example.model.StampSize
 import com.example.model.StorageStats
+import com.example.model.TranslatePageResult
+import com.example.model.TranslateRunResult
+import com.example.model.TranslateTargetLanguage
 import com.example.util.ArabicUtils
 import java.io.File
 import java.util.UUID
@@ -60,7 +67,10 @@ sealed interface AppScreen {
   data object MainTabs : AppScreen
   data class DocumentViewer(val pageIndex: Int = 0) : AppScreen
   data class CropPage(val pageIndex: Int) : AppScreen
+  data class RestoreEnhance(val pageIndex: Int) : AppScreen
+  data class SmartErase(val pageIndex: Int) : AppScreen
   data class Ocr(val pageIndex: Int) : AppScreen
+  data class Translate(val pageIndex: Int) : AppScreen
   data class SignaturePad(val pageIndex: Int? = null) : AppScreen
   data class SignaturePlacement(val pageIndex: Int, val signature: SavedSignature) : AppScreen
   data class DateStamp(val pageIndex: Int) : AppScreen
@@ -76,6 +86,17 @@ data class OcrUiState(
   val currentPage: Int = 0,
   val totalPages: Int = 0,
   val result: OcrRunResult? = null,
+  val errorMessage: String? = null,
+)
+
+data class TranslateUiState(
+  val targetLanguage: TranslateTargetLanguage = TranslateTargetLanguage.ENGLISH,
+  val selectedRange: OcrRange = OcrRange.CURRENT_PAGE,
+  val isRunning: Boolean = false,
+  val statusText: String = "",
+  val currentPage: Int = 0,
+  val totalPages: Int = 0,
+  val result: TranslateRunResult? = null,
   val errorMessage: String? = null,
 )
 
@@ -140,6 +161,7 @@ data class ScannerAppState(
   val storageStats: StorageStats = StorageStats(),
   val hasGeminiApiKey: Boolean = false,
   val ocrState: OcrUiState = OcrUiState(),
+  val translateState: TranslateUiState = TranslateUiState(),
   val savedSignatures: List<SavedSignature> = emptyList(),
   val longImageProgress: LongImageProgressState = LongImageProgressState(),
   val longImageResult: LongImageExportResult? = null,
@@ -201,6 +223,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
   private val ocrPreferences = OcrPreferences(appContext)
   private val tesseractEngine = TesseractOcrEngine(appContext)
   private var ocrJob: Job? = null
+  private var translateJob: Job? = null
   private var longImageJob: Job? = null
   private var officeExportJob: Job? = null
   private val longImageCancelled = AtomicBoolean(false)
@@ -241,6 +264,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
 
   override fun onCleared() {
     ocrJob?.cancel()
+    translateJob?.cancel()
     officeExportJob?.cancel()
     longImageCancelled.set(true)
     longImageJob?.cancel()
@@ -2758,6 +2782,660 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
       )
     }
     emitSnackbar(appContext.getString(R.string.stamp_restored_message))
+  }
+
+  // endregion
+
+  // region Restore & Enhance («استعادة وتحسين»)
+
+  fun openRestoreEnhanceForPage(pageIndex: Int) {
+    val draft = _state.value.activeDraft ?: return
+    if (_state.value.isEffectivelyLocked(draft.document)) {
+      emitLockedBlockedMessage()
+      return
+    }
+    if (pageIndex in draft.document.pages.indices) {
+      _state.update { it.copy(screen = AppScreen.RestoreEnhance(pageIndex)) }
+    }
+  }
+
+  fun openRestoreEnhanceForLatestDocument() {
+    val latest = _state.value.latestDocument
+    if (latest == null || latest.pages.isEmpty()) {
+      emitSnackbar(appContext.getString(R.string.restore_no_document))
+      return
+    }
+    if (_state.value.isEffectivelyLocked(latest)) {
+      emitLockedBlockedMessage()
+      return
+    }
+    _state.update {
+      it.copy(
+        activeDraft = ActiveDraft(document = latest, isNewDocument = false, hasUnsavedChanges = false),
+        screen = AppScreen.RestoreEnhance(0),
+      )
+    }
+  }
+
+  fun closeRestoreEnhance(pageIndex: Int) {
+    if (_state.value.activeDraft != null) {
+      _state.update { it.copy(screen = AppScreen.DocumentViewer(pageIndex)) }
+    } else {
+      _state.update { it.copy(screen = AppScreen.MainTabs) }
+    }
+  }
+
+  fun notifyRestoreNoChange() {
+    emitSnackbar(appContext.getString(R.string.restore_no_change_notice))
+  }
+
+  fun applyRestoreEnhanceToPage(pageIndex: Int, params: RestoreEnhanceParams) {
+    if (params.isZero) {
+      emitSnackbar(appContext.getString(R.string.restore_no_change_notice))
+      return
+    }
+    val draft = _state.value.activeDraft ?: return
+    val targetPage = draft.document.pages.getOrNull(pageIndex) ?: return
+    if (_state.value.isEffectivelyLocked(draft.document)) {
+      emitLockedBlockedMessage()
+      return
+    }
+    viewModelScope.launch {
+      _state.update { it.copy(isBusy = true) }
+      val (status, fileName) =
+        repository.saveRestoredPage(
+          docId = draft.document.id,
+          sourceFileName = targetPage.fileName,
+          sourceRotationDegrees = targetPage.rotationDegrees,
+          effectiveFilter = targetPage.effectiveFilter(draft.document.filter),
+          params = params,
+        )
+      when (status) {
+        1 -> {
+          val newName = fileName ?: run {
+            _state.update { it.copy(isBusy = false) }
+            emitSnackbar(appContext.getString(R.string.restore_apply_error))
+            return@launch
+          }
+          _state.update { current ->
+            val currentDraft = current.activeDraft ?: return@update current.copy(isBusy = false)
+            val pages =
+              currentDraft.document.pages.mapIndexed { idx, p ->
+                if (idx == pageIndex) {
+                  p.copy(
+                    fileName = newName,
+                    rotationDegrees = 0,
+                    filterOverride = ScanFilter.ORIGINAL,
+                    preRestoreFileName = p.preRestoreFileName ?: p.fileName,
+                    preRestoreRotationDegrees =
+                      if (p.hasPreRestoreBackup) p.preRestoreRotationDegrees else p.rotationDegrees,
+                    preRestoreFilterOverride =
+                      if (p.hasPreRestoreBackup) p.preRestoreFilterOverride else p.filterOverride,
+                    isRestored = true,
+                    extractedText = null,
+                  )
+                } else p
+              }
+            current.copy(
+              isBusy = false,
+              screen = AppScreen.DocumentViewer(pageIndex),
+              activeDraft =
+                currentDraft.copy(
+                  document = currentDraft.document.copy(pages = pages),
+                  hasUnsavedChanges = true,
+                ),
+            )
+          }
+          emitSnackbar(appContext.getString(R.string.restore_applied_message))
+        }
+        0 -> {
+          _state.update { it.copy(isBusy = false) }
+          emitSnackbar(appContext.getString(R.string.restore_identical_notice))
+        }
+        else -> {
+          _state.update { it.copy(isBusy = false) }
+          emitSnackbar(appContext.getString(R.string.restore_apply_error))
+        }
+      }
+    }
+  }
+
+  fun undoRestoreOnPage(pageIndex: Int) {
+    val draft = _state.value.activeDraft ?: return
+    val targetPage = draft.document.pages.getOrNull(pageIndex) ?: return
+    val backupFileName = targetPage.preRestoreFileName ?: return
+    _state.update { current ->
+      val currentDraft = current.activeDraft ?: return@update current
+      val pages =
+        currentDraft.document.pages.mapIndexed { idx, p ->
+          if (idx == pageIndex) {
+            p.copy(
+              fileName = backupFileName,
+              rotationDegrees = p.preRestoreRotationDegrees,
+              filterOverride = p.preRestoreFilterOverride,
+              preRestoreFileName = null,
+              preRestoreRotationDegrees = 0,
+              preRestoreFilterOverride = null,
+              isRestored = false,
+              extractedText = null,
+            )
+          } else p
+        }
+      current.copy(
+        screen = AppScreen.DocumentViewer(pageIndex),
+        activeDraft =
+          currentDraft.copy(
+            document = currentDraft.document.copy(pages = pages),
+            hasUnsavedChanges = true,
+          ),
+      )
+    }
+    emitSnackbar(appContext.getString(R.string.restore_restored_message))
+  }
+
+  // endregion
+
+  // region Smart Erase («مسح ذكي»)
+
+  fun openSmartEraseForPage(pageIndex: Int) {
+    val draft = _state.value.activeDraft ?: return
+    if (_state.value.isEffectivelyLocked(draft.document)) {
+      emitLockedBlockedMessage()
+      return
+    }
+    if (pageIndex in draft.document.pages.indices) {
+      _state.update { it.copy(screen = AppScreen.SmartErase(pageIndex)) }
+    }
+  }
+
+  fun closeSmartErase(pageIndex: Int) {
+    if (_state.value.activeDraft != null) {
+      _state.update { it.copy(screen = AppScreen.DocumentViewer(pageIndex)) }
+    } else {
+      _state.update { it.copy(screen = AppScreen.MainTabs) }
+    }
+  }
+
+  fun notifySmartEraseMessage(message: String) {
+    emitSnackbar(message)
+  }
+
+  fun applySmartEraseToPage(pageIndex: Int, strokes: List<EraseStroke>) {
+    if (strokes.isEmpty()) {
+      emitSnackbar(appContext.getString(R.string.erase_empty_mask_error))
+      return
+    }
+    val draft = _state.value.activeDraft ?: return
+    val targetPage = draft.document.pages.getOrNull(pageIndex) ?: return
+    if (_state.value.isEffectivelyLocked(draft.document)) {
+      emitLockedBlockedMessage()
+      return
+    }
+    viewModelScope.launch {
+      _state.update { it.copy(isBusy = true) }
+      val (status, fileName) =
+        repository.saveSmartErasedPage(
+          docId = draft.document.id,
+          sourceFileName = targetPage.fileName,
+          sourceRotationDegrees = targetPage.rotationDegrees,
+          effectiveFilter = targetPage.effectiveFilter(draft.document.filter),
+          strokes = strokes,
+        )
+      when (status) {
+        1 -> {
+          val newName = fileName ?: run {
+            _state.update { it.copy(isBusy = false) }
+            emitSnackbar(appContext.getString(R.string.erase_apply_error))
+            return@launch
+          }
+          _state.update { current ->
+            val currentDraft = current.activeDraft ?: return@update current.copy(isBusy = false)
+            val pages =
+              currentDraft.document.pages.mapIndexed { idx, p ->
+                if (idx == pageIndex) {
+                  p.copy(
+                    fileName = newName,
+                    rotationDegrees = 0,
+                    filterOverride = ScanFilter.ORIGINAL,
+                    preEraseFileName = p.preEraseFileName ?: p.fileName,
+                    preEraseRotationDegrees =
+                      if (p.hasPreEraseBackup) p.preEraseRotationDegrees else p.rotationDegrees,
+                    preEraseFilterOverride =
+                      if (p.hasPreEraseBackup) p.preEraseFilterOverride else p.filterOverride,
+                    isSmartErased = true,
+                    extractedText = null,
+                  )
+                } else p
+              }
+            current.copy(
+              isBusy = false,
+              screen = AppScreen.DocumentViewer(pageIndex),
+              activeDraft =
+                currentDraft.copy(
+                  document = currentDraft.document.copy(pages = pages),
+                  hasUnsavedChanges = true,
+                ),
+            )
+          }
+          emitSnackbar(appContext.getString(R.string.erase_applied_message))
+        }
+        0 -> {
+          _state.update { it.copy(isBusy = false) }
+          emitSnackbar(appContext.getString(R.string.erase_no_change_error))
+        }
+        else -> {
+          _state.update { it.copy(isBusy = false) }
+          emitSnackbar(appContext.getString(R.string.erase_apply_error))
+        }
+      }
+    }
+  }
+
+  fun undoSmartEraseOnPage(pageIndex: Int) {
+    val draft = _state.value.activeDraft ?: return
+    val targetPage = draft.document.pages.getOrNull(pageIndex) ?: return
+    val backupFileName = targetPage.preEraseFileName ?: return
+    _state.update { current ->
+      val currentDraft = current.activeDraft ?: return@update current
+      val pages =
+        currentDraft.document.pages.mapIndexed { idx, p ->
+          if (idx == pageIndex) {
+            p.copy(
+              fileName = backupFileName,
+              rotationDegrees = p.preEraseRotationDegrees,
+              filterOverride = p.preEraseFilterOverride,
+              preEraseFileName = null,
+              preEraseRotationDegrees = 0,
+              preEraseFilterOverride = null,
+              isSmartErased = false,
+              extractedText = null,
+            )
+          } else p
+        }
+      current.copy(
+        screen = AppScreen.DocumentViewer(pageIndex),
+        activeDraft =
+          currentDraft.copy(
+            document = currentDraft.document.copy(pages = pages),
+            hasUnsavedChanges = true,
+          ),
+      )
+    }
+    emitSnackbar(appContext.getString(R.string.erase_restored_message))
+  }
+
+  // endregion
+
+  // region Translate (optional, uses existing Gemini API key in OcrPreferences)
+
+  fun openTranslateForPage(pageIndex: Int) {
+    val draft = _state.value.activeDraft ?: return
+    if (_state.value.isEffectivelyLocked(draft.document)) {
+      emitLockedBlockedMessage()
+      return
+    }
+    if (draft.document.pages.isEmpty()) return
+    val safeIndex = pageIndex.coerceIn(0, draft.document.pages.lastIndex)
+    translateJob?.cancel()
+    _state.update {
+      it.copy(
+        hasGeminiApiKey = ocrPreferences.hasApiKey(),
+        screen = AppScreen.Translate(safeIndex),
+        translateState = TranslateUiState(targetLanguage = it.translateState.targetLanguage),
+      )
+    }
+  }
+
+  fun openTranslateForLatestDocument() {
+    val latest = _state.value.latestDocument
+    if (latest == null || latest.pages.isEmpty()) {
+      emitSnackbar(appContext.getString(R.string.translate_no_document))
+      return
+    }
+    if (_state.value.isEffectivelyLocked(latest)) {
+      emitLockedBlockedMessage()
+      return
+    }
+    translateJob?.cancel()
+    _state.update {
+      it.copy(
+        hasGeminiApiKey = ocrPreferences.hasApiKey(),
+        activeDraft = ActiveDraft(document = latest, isNewDocument = false, hasUnsavedChanges = false),
+        screen = AppScreen.Translate(0),
+        translateState = TranslateUiState(targetLanguage = it.translateState.targetLanguage),
+      )
+    }
+  }
+
+  fun closeTranslate(pageIndex: Int) {
+    cancelTranslateInternal(showToast = false)
+    if (_state.value.activeDraft != null) {
+      _state.update {
+        it.copy(
+          screen = AppScreen.DocumentViewer(pageIndex),
+          translateState = it.translateState.copy(isRunning = false),
+        )
+      }
+    } else {
+      _state.update {
+        it.copy(
+          screen = AppScreen.MainTabs,
+          translateState = it.translateState.copy(isRunning = false),
+        )
+      }
+    }
+  }
+
+  fun openKeySettingsFromTranslate() {
+    cancelTranslateInternal(showToast = false)
+    _state.update {
+      it.copy(
+        currentTab = MainTab.ME,
+        screen = AppScreen.MainTabs,
+        translateState = it.translateState.copy(isRunning = false),
+      )
+    }
+    refreshStorageStats()
+  }
+
+  fun setTranslateTargetLanguage(lang: TranslateTargetLanguage) {
+    _state.update {
+      it.copy(translateState = it.translateState.copy(targetLanguage = lang, errorMessage = null))
+    }
+  }
+
+  fun setTranslateRange(range: OcrRange) {
+    _state.update {
+      it.copy(translateState = it.translateState.copy(selectedRange = range, errorMessage = null))
+    }
+  }
+
+  fun startTranslate(currentPageIndex: Int) {
+    val draft = _state.value.activeDraft ?: return
+    val doc = draft.document
+    if (doc.pages.isEmpty()) return
+
+    val apiKey = ocrPreferences.getApiKey().orEmpty()
+    if (apiKey.isBlank()) {
+      _state.update {
+        it.copy(
+          hasGeminiApiKey = false,
+          translateState =
+            it.translateState.copy(
+              errorMessage = appContext.getString(R.string.translate_needs_key_dialog_message),
+            ),
+        )
+      }
+      return
+    }
+
+    val cfg = _state.value.translateState
+    val targetLang = cfg.targetLanguage
+    val targetIndices =
+      if (cfg.selectedRange == OcrRange.CURRENT_PAGE) {
+        listOf(currentPageIndex.coerceIn(0, doc.pages.lastIndex))
+      } else {
+        doc.pages.indices.toList()
+      }
+
+    translateJob?.cancel()
+    translateJob =
+      viewModelScope.launch {
+        val startTime = System.currentTimeMillis()
+        val freshTextsByIndex = mutableMapOf<Int, String>()
+        val ocrProcessedPages = mutableListOf<Int>()
+
+        _state.update {
+          it.copy(
+            translateState =
+              it.translateState.copy(
+                isRunning = true,
+                statusText = appContext.getString(R.string.ocr_preparing_engine),
+                currentPage = 0,
+                totalPages = targetIndices.size,
+                result = null,
+                errorMessage = null,
+              ),
+          )
+        }
+
+        try {
+          val missingIndices = targetIndices.filter { idx -> doc.pages[idx].extractedText.isNullOrBlank() }
+
+          if (missingIndices.isNotEmpty()) {
+            withContext(Dispatchers.IO) {
+              tesseractEngine.prepare()
+              missingIndices.forEachIndexed { pos, idx ->
+                ensureActive()
+                val page = doc.pages[idx]
+                val pageNum = idx + 1
+                _state.update {
+                  it.copy(
+                    translateState =
+                      it.translateState.copy(
+                        statusText =
+                          appContext.getString(
+                            R.string.translate_ocr_progress_format,
+                            pageNum,
+                            doc.pages.size,
+                          ),
+                        currentPage = pos + 1,
+                        totalPages = missingIndices.size,
+                      ),
+                  )
+                }
+                val file = repository.pageFile(doc.id, page.fileName)
+                val bitmap =
+                  ImageProcessor.loadProcessedBitmap(
+                    file = file,
+                    rotationDegrees = page.rotationDegrees,
+                    filter = page.effectiveFilter(doc.filter),
+                    maxDimension = 2200,
+                    useCache = false,
+                  ) ?: throw OcrFailureException(appContext.getString(R.string.ocr_error_bitmap_load))
+                val extracted =
+                  try {
+                    tesseractEngine.extractText(bitmap).trim()
+                  } finally {
+                    bitmap.recycle()
+                  }
+                ensureActive()
+                freshTextsByIndex[idx] = extracted
+                ocrProcessedPages.add(pageNum)
+              }
+            }
+          }
+
+          // Cache newly extracted OCR text back onto the pages
+          if (freshTextsByIndex.isNotEmpty()) {
+            _state.update { current ->
+              val currentDraft = current.activeDraft
+              val updatedDoc =
+                doc.copy(
+                  pages =
+                    doc.pages.mapIndexed { idx, p ->
+                      val fresh = freshTextsByIndex[idx]
+                      if (fresh != null) p.copy(extractedText = fresh.takeIf { it.isNotBlank() })
+                      else p
+                    }
+                )
+              val updatedDocs =
+                current.documents.map { if (it.id == doc.id) updatedDoc else it }
+              val updatedDraft =
+                if (currentDraft != null && currentDraft.document.id == doc.id) {
+                  currentDraft.copy(document = updatedDoc)
+                } else currentDraft
+              current.copy(documents = updatedDocs, activeDraft = updatedDraft)
+            }
+            if (_state.value.documents.any { it.id == doc.id }) {
+              persistLibrary()
+            }
+          }
+
+          val sourcePages =
+            targetIndices.map { idx ->
+              val body = (freshTextsByIndex[idx] ?: doc.pages[idx].extractedText.orEmpty()).trim()
+              idx to body
+            }
+
+          if (sourcePages.all { it.second.isBlank() }) {
+            _state.update {
+              it.copy(
+                translateState =
+                  it.translateState.copy(
+                    isRunning = false,
+                    errorMessage = appContext.getString(R.string.translate_empty_text),
+                  ),
+              )
+            }
+            return@launch
+          }
+
+          val translatedResults = mutableListOf<TranslatePageResult>()
+          withContext(Dispatchers.IO) {
+            sourcePages.forEachIndexed { pos, (idx, originalText) ->
+              ensureActive()
+              _state.update {
+                it.copy(
+                  translateState =
+                    it.translateState.copy(
+                      statusText =
+                        appContext.getString(
+                          R.string.translate_running_progress_format,
+                          pos + 1,
+                          sourcePages.size,
+                        ),
+                      currentPage = pos + 1,
+                      totalPages = sourcePages.size,
+                    ),
+                )
+              }
+              val translated =
+                if (originalText.isBlank()) {
+                  ""
+                } else {
+                  GeminiTranslateEngine.translateText(
+                    context = appContext,
+                    apiKey = apiKey,
+                    sourceText = originalText,
+                    targetLanguage = targetLang,
+                  )
+                }
+              ensureActive()
+              translatedResults.add(
+                TranslatePageResult(
+                  pageNumber = idx + 1,
+                  originalText = originalText,
+                  translatedText = translated,
+                )
+              )
+            }
+          }
+
+          val elapsed = (System.currentTimeMillis() - startTime).coerceAtLeast(1L)
+          _state.update {
+            it.copy(
+              translateState =
+                it.translateState.copy(
+                  isRunning = false,
+                  result =
+                    TranslateRunResult(
+                      targetLanguage = targetLang,
+                      pages = translatedResults,
+                      ocrProcessedPages = ocrProcessedPages,
+                      elapsedMillis = elapsed,
+                    ),
+                ),
+            )
+          }
+        } catch (_: CancellationException) {
+          _state.update { it.copy(translateState = it.translateState.copy(isRunning = false)) }
+        } catch (e: OcrFailureException) {
+          _state.update {
+            it.copy(
+              translateState =
+                it.translateState.copy(isRunning = false, errorMessage = e.userMessage),
+            )
+          }
+        } catch (e: TranslateFailureException) {
+          _state.update {
+            it.copy(
+              translateState =
+                it.translateState.copy(isRunning = false, errorMessage = e.userMessage),
+            )
+          }
+        } catch (_: Throwable) {
+          _state.update {
+            it.copy(
+              translateState =
+                it.translateState.copy(
+                  isRunning = false,
+                  errorMessage = appContext.getString(R.string.translate_error_generic),
+                ),
+            )
+          }
+        }
+      }
+  }
+
+  fun cancelTranslate() {
+    cancelTranslateInternal(showToast = true)
+  }
+
+  private fun cancelTranslateInternal(showToast: Boolean) {
+    val wasRunning = translateJob?.isActive == true || _state.value.translateState.isRunning
+    tesseractEngine.cancel()
+    translateJob?.cancel()
+    translateJob = null
+    if (wasRunning) {
+      _state.update { it.copy(translateState = it.translateState.copy(isRunning = false)) }
+      if (showToast) {
+        emitSnackbar(appContext.getString(R.string.translate_cancelled_message))
+      }
+    }
+  }
+
+  fun shareTranslatedText(text: String) {
+    if (text.isBlank()) return
+    val docName = _state.value.activeDraft?.document?.name ?: appContext.getString(R.string.app_name)
+    viewModelScope.launch {
+      _directShareEvents.emit(PendingShare.PlainText(text = text, displayName = docName))
+    }
+  }
+
+  fun notifyTranslateCopied() {
+    emitSnackbar(appContext.getString(R.string.translate_copied_message))
+  }
+
+  fun saveTranslatedTextToDownloads(text: String) {
+    if (text.isBlank()) return
+    val docName = _state.value.activeDraft?.document?.name ?: appContext.getString(R.string.app_name)
+    viewModelScope.launch {
+      _state.update { it.copy(isBusy = true) }
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val result = repository.saveTextToDownloads("${docName}_translation", text)
+        val stats = computeFullStorageStats(_state.value.documents)
+        _state.update { it.copy(isBusy = false, storageStats = stats) }
+        if (result != null && result.second != null) {
+          emitSnackbar(
+            message = appContext.getString(R.string.translate_txt_saved_downloads),
+            sharePayload = PendingShare.TextFile(result.first.absolutePath, docName),
+          )
+        } else {
+          emitSnackbar(appContext.getString(R.string.translate_txt_save_error))
+        }
+      } else {
+        val txtFile = repository.saveOcrTextFile("${docName}_translation", text)
+        val stats = computeFullStorageStats(_state.value.documents)
+        _state.update { it.copy(isBusy = false, storageStats = stats) }
+        if (txtFile != null) {
+          val safeName = ArabicUtils.sanitizeFileName(docName, "document") + "_translation.txt"
+          _safSaveEvents.emit(SafSaveRequest(txtFile.absolutePath, safeName, "text/plain"))
+        } else {
+          emitSnackbar(appContext.getString(R.string.translate_txt_save_error))
+        }
+      }
+    }
   }
 
   // endregion

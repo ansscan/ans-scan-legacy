@@ -25,6 +25,8 @@ import android.util.LruCache
 import androidx.core.content.res.ResourcesCompat
 import com.example.R
 import com.example.model.CropQuad
+import com.example.model.EraseStroke
+import com.example.model.RestoreEnhanceParams
 import com.example.model.ScanFilter
 import com.example.model.StampCorner
 import com.example.model.StampSize
@@ -1060,6 +1062,106 @@ object ImageProcessor {
       res.improved
     } finally {
       sample.recycle()
+    }
+  }
+
+  fun applyRestoreEnhance(
+    source: Bitmap,
+    params: RestoreEnhanceParams,
+  ): RestoreEnhanceResult = ImageRestoreEraseProcessor.applyRestoreEnhance(source, params)
+
+  fun applySmartErase(
+    source: Bitmap,
+    strokes: List<EraseStroke>,
+  ): SmartEraseResult = ImageRestoreEraseProcessor.applySmartErase(source, strokes)
+
+  /**
+   * Runs restore/enhance at full safe resolution and writes the result JPEG.
+   * Returns 1 = written, 0 = unchanged (no file written), -1 = error.
+   */
+  fun saveRestoredPage(
+    sourcePageFile: File,
+    rotationDegrees: Int,
+    filter: ScanFilter,
+    params: RestoreEnhanceParams,
+    outputFile: File,
+    maxDimension: Int = 2600,
+    quality: Int = 93,
+  ): Int {
+    if (params.isZero) return 0
+    val base =
+      loadProcessedBitmap(
+        file = sourcePageFile,
+        rotationDegrees = rotationDegrees,
+        filter = filter,
+        maxDimension = maxDimension,
+        useCache = false,
+      ) ?: return -1
+    var processed: Bitmap? = null
+    return try {
+      val result = ImageRestoreEraseProcessor.applyRestoreEnhance(base, params)
+      if (!result.changed) return 0
+      processed = result.bitmap
+      outputFile.parentFile?.mkdirs()
+      FileOutputStream(outputFile).use { fos ->
+        processed.compress(Bitmap.CompressFormat.JPEG, quality, fos)
+        fos.flush()
+      }
+      if (outputFile.exists() && outputFile.length() > 0L) 1 else -1
+    } catch (_: OutOfMemoryError) {
+      outputFile.delete()
+      -1
+    } catch (_: Exception) {
+      outputFile.delete()
+      -1
+    } finally {
+      if (processed != null && processed !== base) processed.recycle()
+      base.recycle()
+    }
+  }
+
+  /**
+   * Runs Smart Erase at safe high resolution and writes the result JPEG.
+   * Returns 1 = written, 0 = unchanged (no file written), -1 = error.
+   */
+  fun saveSmartErasedPage(
+    sourcePageFile: File,
+    rotationDegrees: Int,
+    filter: ScanFilter,
+    strokes: List<EraseStroke>,
+    outputFile: File,
+    maxDimension: Int = 2200,
+    quality: Int = 93,
+  ): Int {
+    if (strokes.isEmpty()) return 0
+    val base =
+      loadProcessedBitmap(
+        file = sourcePageFile,
+        rotationDegrees = rotationDegrees,
+        filter = filter,
+        maxDimension = maxDimension,
+        useCache = false,
+      ) ?: return -1
+    var processed: Bitmap? = null
+    return try {
+      val result = ImageRestoreEraseProcessor.applySmartErase(base, strokes)
+      if (!result.changed) return 0
+      processed = result.bitmap
+      outputFile.parentFile?.mkdirs()
+      FileOutputStream(outputFile).use { fos ->
+        processed.compress(Bitmap.CompressFormat.JPEG, quality, fos)
+        fos.flush()
+      }
+      if (outputFile.exists() && outputFile.length() > 0L) 1 else -1
+    } catch (_: OutOfMemoryError) {
+      outputFile.delete()
+      -1
+    } catch (_: Exception) {
+      outputFile.delete()
+      -1
+    } finally {
+      if (processed != null && processed !== base) processed.recycle()
+      base.recycle()
     }
   }
 

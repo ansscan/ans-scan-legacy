@@ -36,6 +36,8 @@ import androidx.compose.material.icons.automirrored.rounded.RotateLeft
 import androidx.compose.material.icons.automirrored.rounded.RotateRight
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
+import androidx.compose.material.icons.outlined.AutoFixHigh
+import androidx.compose.material.icons.outlined.AutoFixOff
 import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.Crop
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -52,6 +54,7 @@ import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material.icons.outlined.TextSnippet
+import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.ViewAgenda
 import androidx.compose.material.icons.rounded.Add
@@ -133,6 +136,11 @@ fun DocumentViewerScreen(
   onDeleteDocumentRequest: () -> Unit,
   onSaveLibraryClick: () -> Unit,
   onOcrClick: (Int) -> Unit,
+  onTranslateClick: (Int) -> Unit,
+  onRestoreEnhanceClick: (Int) -> Unit,
+  onUndoRestoreRequest: (Int) -> Unit,
+  onSmartEraseClick: (Int) -> Unit,
+  onUndoEraseRequest: (Int) -> Unit,
   onSignatureClick: (Int) -> Unit,
   onUndoSignatureRequest: (Int) -> Unit,
   onDateStampClick: (Int) -> Unit,
@@ -286,6 +294,58 @@ fun DocumentViewerScreen(
                   onOcrClick(safeIndex)
                 },
               )
+              DropdownMenuItem(
+                text = { Text(stringResource(R.string.tool_translate)) },
+                leadingIcon = { Icon(Icons.Outlined.Translate, contentDescription = null) },
+                enabled = currentPage != null,
+                onClick = {
+                  showOverflowMenu = false
+                  onTranslateClick(safeIndex)
+                },
+                modifier = Modifier.testTag("viewer_menu_translate"),
+              )
+              DropdownMenuItem(
+                text = { Text(stringResource(R.string.tool_restore_enhance)) },
+                leadingIcon = { Icon(Icons.Outlined.AutoFixHigh, contentDescription = null) },
+                enabled = currentPage != null,
+                onClick = {
+                  showOverflowMenu = false
+                  onRestoreEnhanceClick(safeIndex)
+                },
+                modifier = Modifier.testTag("viewer_menu_restore_enhance"),
+              )
+              if (currentPage != null && currentPage.isRestored && currentPage.hasPreRestoreBackup) {
+                DropdownMenuItem(
+                  text = { Text(stringResource(R.string.restore_undo_full_action)) },
+                  leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = null) },
+                  onClick = {
+                    showOverflowMenu = false
+                    onUndoRestoreRequest(safeIndex)
+                  },
+                  modifier = Modifier.testTag("viewer_menu_undo_restore"),
+                )
+              }
+              DropdownMenuItem(
+                text = { Text(stringResource(R.string.tool_smart_erase)) },
+                leadingIcon = { Icon(Icons.Outlined.AutoFixOff, contentDescription = null) },
+                enabled = currentPage != null,
+                onClick = {
+                  showOverflowMenu = false
+                  onSmartEraseClick(safeIndex)
+                },
+                modifier = Modifier.testTag("viewer_menu_smart_erase"),
+              )
+              if (currentPage != null && currentPage.isSmartErased && currentPage.hasPreEraseBackup) {
+                DropdownMenuItem(
+                  text = { Text(stringResource(R.string.erase_undo_action)) },
+                  leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = null) },
+                  onClick = {
+                    showOverflowMenu = false
+                    onUndoEraseRequest(safeIndex)
+                  },
+                  modifier = Modifier.testTag("viewer_menu_undo_erase"),
+                )
+              }
               DropdownMenuItem(
                 text = { Text(stringResource(R.string.tool_signature)) },
                 leadingIcon = { Icon(Icons.Outlined.Draw, contentDescription = null) },
@@ -796,6 +856,110 @@ fun DocumentViewerScreen(
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
                   text = stringResource(R.string.stamp_undo_action),
+                  style = MaterialTheme.typography.labelSmall,
+                  color = viewerAccent,
+                )
+              }
+            }
+          }
+        }
+      }
+
+      // Small restore/enhance status line with undo button
+      if (currentPage != null && currentPage.isRestored) {
+        Surface(
+          color = viewerPanel,
+          modifier = Modifier.fillMaxWidth().testTag("viewer_restored_indicator"),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Outlined.AutoFixHigh,
+                contentDescription = null,
+                tint = viewerAccent,
+                modifier = Modifier.size(15.dp),
+              )
+              Text(
+                text = stringResource(R.string.restore_page_restored),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = viewerText,
+              )
+            }
+            if (currentPage.hasPreRestoreBackup) {
+              TextButton(
+                onClick = { onUndoRestoreRequest(safeIndex) },
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                modifier = Modifier.height(48.dp).testTag("viewer_undo_restore_button"),
+              ) {
+                Icon(
+                  imageVector = Icons.AutoMirrored.Rounded.Undo,
+                  contentDescription = null,
+                  tint = viewerAccent,
+                  modifier = Modifier.size(15.dp),
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                  text = stringResource(R.string.restore_undo_action),
+                  style = MaterialTheme.typography.labelSmall,
+                  color = viewerAccent,
+                )
+              }
+            }
+          }
+        }
+      }
+
+      // Small smart-erased status line with undo button
+      if (currentPage != null && currentPage.isSmartErased) {
+        Surface(
+          color = viewerPanel,
+          modifier = Modifier.fillMaxWidth().testTag("viewer_erased_indicator"),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Outlined.AutoFixOff,
+                contentDescription = null,
+                tint = viewerAccent,
+                modifier = Modifier.size(15.dp),
+              )
+              Text(
+                text = stringResource(R.string.erase_page_erased),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = viewerText,
+              )
+            }
+            if (currentPage.hasPreEraseBackup) {
+              TextButton(
+                onClick = { onUndoEraseRequest(safeIndex) },
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                modifier = Modifier.height(48.dp).testTag("viewer_undo_erase_button"),
+              ) {
+                Icon(
+                  imageVector = Icons.AutoMirrored.Rounded.Undo,
+                  contentDescription = null,
+                  tint = viewerAccent,
+                  modifier = Modifier.size(15.dp),
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                  text = stringResource(R.string.erase_undo_action),
                   style = MaterialTheme.typography.labelSmall,
                   color = viewerAccent,
                 )

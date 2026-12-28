@@ -128,6 +128,14 @@ data class ScannedPage(
   val preStampFilterOverride: ScanFilter? = null,
   val isDateStamped: Boolean = false,
   val extractedText: String? = null,
+  val preRestoreFileName: String? = null,
+  val preRestoreRotationDegrees: Int = 0,
+  val preRestoreFilterOverride: ScanFilter? = null,
+  val isRestored: Boolean = false,
+  val preEraseFileName: String? = null,
+  val preEraseRotationDegrees: Int = 0,
+  val preEraseFilterOverride: ScanFilter? = null,
+  val isSmartErased: Boolean = false,
 ) {
   val hasOriginalBackup: Boolean
     get() = !originalFileName.isNullOrBlank()
@@ -137,6 +145,12 @@ data class ScannedPage(
 
   val hasPreStampBackup: Boolean
     get() = !preStampFileName.isNullOrBlank()
+
+  val hasPreRestoreBackup: Boolean
+    get() = !preRestoreFileName.isNullOrBlank()
+
+  val hasPreEraseBackup: Boolean
+    get() = !preEraseFileName.isNullOrBlank()
 
   fun effectiveFilter(documentFilter: ScanFilter): ScanFilter = filterOverride ?: documentFilter
 }
@@ -305,5 +319,69 @@ data class CropQuad(
         bottomRight = NormalizedPoint(0.97f, 0.97f),
         bottomLeft = NormalizedPoint(0.03f, 0.97f),
       )
+  }
+}
+
+data class RestoreEnhanceParams(
+  val sharpen: Int = 0,
+  val denoise: Int = 0,
+  val contrast: Int = 0,
+) {
+  val isZero: Boolean
+    get() = sharpen <= 0 && denoise <= 0 && contrast <= 0
+
+  companion object {
+    val ZERO = RestoreEnhanceParams(sharpen = 0, denoise = 0, contrast = 0)
+    val AUTO_DOCUMENT = RestoreEnhanceParams(sharpen = 40, denoise = 25, contrast = 35)
+  }
+}
+
+data class EraseStroke(
+  val points: List<NormalizedPoint>,
+  val brushWidthFraction: Float,
+)
+
+enum class TranslateTargetLanguage(
+  @param:StringRes val labelRes: Int,
+  val apiLanguageName: String,
+  val isRtl: Boolean,
+) {
+  ARABIC(R.string.translate_lang_arabic, "Arabic", true),
+  ENGLISH(R.string.translate_lang_english, "English", false),
+}
+
+data class TranslatePageResult(
+  val pageNumber: Int,
+  val originalText: String,
+  val translatedText: String,
+)
+
+data class TranslateRunResult(
+  val targetLanguage: TranslateTargetLanguage,
+  val pages: List<TranslatePageResult>,
+  val ocrProcessedPages: List<Int>,
+  val elapsedMillis: Long,
+) {
+  val isEmpty: Boolean
+    get() = pages.all { it.translatedText.isBlank() }
+
+  fun toOriginalPlainText(pageHeadingFormatter: (Int) -> String): String {
+    if (pages.isEmpty()) return ""
+    if (pages.size == 1) return pages.first().originalText.trim()
+    return pages.joinToString(separator = "\n\n") { p ->
+      val body = p.originalText.trim()
+      if (body.isEmpty()) "${pageHeadingFormatter(p.pageNumber)}\n—"
+      else "${pageHeadingFormatter(p.pageNumber)}\n$body"
+    }
+  }
+
+  fun toTranslatedPlainText(pageHeadingFormatter: (Int) -> String): String {
+    if (pages.isEmpty()) return ""
+    if (pages.size == 1) return pages.first().translatedText.trim()
+    return pages.joinToString(separator = "\n\n") { p ->
+      val body = p.translatedText.trim()
+      if (body.isEmpty()) "${pageHeadingFormatter(p.pageNumber)}\n—"
+      else "${pageHeadingFormatter(p.pageNumber)}\n$body"
+    }
   }
 }

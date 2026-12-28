@@ -493,4 +493,81 @@
     <string name="share_pdf_chooser">مشاركة ملف PDF</string>
     <string name="share_jpg_chooser">مشاركة صور JPG</string>
     <string name="share_separate_pdfs_chooser">مشاركة ملفات PDF المنفصلة</string>
+
+    <!-- Restore & Enhance -->
+    <string name="tool_restore_enhance">استعادة وتحسين</string>
+    <string name="tool_restore_enhance_desc">اضبط الحدّة وإزالة التشويش والتباين يدوياً على الصفحة</string>
+    <string name="restore_screen_title">استعادة وتحسين</string>
+    <string name="restore_sharpen_label">الحدّة</string>
+    <string name="restore_denoise_label">إزالة التشويش</string>
+    <string name="restore_contrast_label">التباين</string>
+    <string name="restore_auto_button">تلقائي</string>
+    <string name="restore_reset_button">إعادة ضبط</string>
+    <string name="restore_apply_button">تطبيق</string>
+    <string name="restore_preview_updating">جارٍ تحديث المعاينة…</string>
+    <string name="restore_no_change_notice">لا يوجد أي تغيير لتطبيقه — حرّك أحد الأشرطة أو اضغط «تلقائي»</string>
+    <string name="restore_identical_notice">النتيجة مطابقة تقريباً للصورة الحالية، لذلك لم يُحفظ ملف جديد</string>
+    <string name="restore_applied_message">تم تطبيق التحسينات على الصفحة</string>
+    <string name="restore_apply_error">تعذّر حفظ الصورة المحسّنة</string>
+    <string name="restore_page_restored">محسّنة</string>
+    <string name="restore_undo_action">تراجع</string>
+    <string name="restore_undo_full_action">تراجع عن التحسين</string>
+    <string name="restore_restored_message">تم التراجع عن التحسين واستعادة الصورة السابقة</string>
+    <string name="confirm_undo_restore_title">تراجع عن التحسين؟</string>
+    <string name="confirm_undo_restore_message">سيتم إزالة تعديلات الاستعادة والتحسين واستعادة الصورة السابقة لهذه الصفحة.</string>
+    <string name="restore_no_document">لا توجد مستندات بعد لاستعادة وتحسينها</string>
+
+    <!-- Smart Erase -->
+    <string name="tool_smart_erase">مسح ذكي</string>
+    <string name="erase_screen_title">مسح ذكي</string>
+    <string name="erase_honest_note">بتملأ المكان بلون الورق اللي حواليه — مش بتخترع محتوى جديد ولا بتشيل أجسام معقدة</string>
+    <string name="erase_brush_size_label">حجم الفرشاة</string>
+    <string name="erase_undo_stroke">تراجع</string>
+    <string name="erase_clear_all">مسح</string>
+    <string name="erase_remove_button">إزالة</string>
+    <string name="erase_apply_button">تطبيق</string>
+    <string name="erase_edit_again">تعديل</string>
+    <string name="erase_empty_mask_error">لوّن البقعة أو الظل أولاً قبل الضغط على «إزالة»</string>
+    <string name="erase_processing_label">جارٍ ملء المنطقة بلون الورق المحيط…</string>
+    <string name="erase_no_change_error">تعذّر تحسين المنطقة المحددة أو لم يتم العثور على تغيير واضح</string>
+    <string name="erase_applied_message">تم تطبيق المسح وحفظ الصفحة الجديدة</string>
+    <string name="erase_apply_error">تعذّر حفظ نتيجة المسح</string>
+    <string name="erase_page_erased">معدّلة بالمسح</string>
+    <string name="erase_undo_action">تراجع عن المسح</string>
+    <string name="erase_restored_message">تم التراجع عن المسح واستعادة الصورة السابقة</string>
+    <string name="confirm_undo_erase_title">تراجع عن المسح؟</string>
+    <string name="confirm_undo_erase_message">سيتم التراجع عن المسح الذكي واستعادة الصورة السابقة لهذه الصفحة.</string>
+
+    <!-- Translate (optional, uses Gemini API key) -->
+    <string name="tool_translate">ترجمة</string>
+    <string name="tool_translate_desc">ترجم نص الصفحة أو المستند بين العربية والإنجليزية عبر مفتاح Gemini</string>
+    <string name="translate_needs_key_badge">محتاج مفتاح Gemini</string>
+    <string name="translate_needs_key_dialog_title">الترجمة تحتاج مفتاح Gemini</string>
+    <string name="translate_needs_key_dialog_message">ميزة الترجمة اختيارية وتستخدم مفتاح Gemini API الخاص بك المحفوظ في صفحة «أنا» (نفس مفتاح استخراج النص أونلاين). بدون المفتاح لن تتم أي ترجمة.</string>
+    <string name="translate_go_to_settings">الانتقال لإدخال المفتاح</string>
+    <string name="translate_screen_title">ترجمة</string>
+    <string name="translate_target_lang_label">اللغة المطلوبة</string>
+    <string name="translate_lang_arabic">العربية</string>
+    <string name="translate_lang_english">English</string>
+    <string name="translate_scope_label">نطاق الصفحات</string>
+    <string name="translate_start_button">ترجمة</string>
+    <string name="translate_ocr_progress_format">جارٍ قراءة النص من الصفحة %1$d من %2$d (على الجهاز)…</string>
+    <string name="translate_running_progress_format">جارٍ ترجمة الصفحة %1$d من %2$d…</string>
+    <string name="translate_cancelled_message">تم إلغاء الترجمة</string>
+    <string name="translate_empty_text">لا يوجد نص قابل للترجمة في الصفحات المحددة</string>
+    <string name="translate_no_document">لا توجد مستندات بعد لترجمتها</string>
+    <string name="translate_tab_translated">الترجمة</string>
+    <string name="translate_tab_original">النص الأصلي</string>
+    <string name="translate_copy">نسخ</string>
+    <string name="translate_copied_message">تم نسخ النص</string>
+    <string name="translate_save_txt">حفظ كملف نصي</string>
+    <string name="translate_txt_saved_downloads">تم حفظ ملف الترجمة في مجلد التنزيلات</string>
+    <string name="translate_txt_save_error">تعذّر حفظ ملف الترجمة</string>
+    <string name="translate_ocr_note_format">تم استخراج النص تلقائياً (على الجهاز) من الصفحات: %1$s</string>
+    <string name="translate_share_chooser">مشاركة الترجمة</string>
+    <string name="translate_error_invalid_key">مفتاح Gemini API غير صالح أو لا يملك الصلاحية. تحقق منه في صفحة «أنا».</string>
+    <string name="translate_error_quota">تم تجاوز حد الاستخدام المسموح به للمفتاح (Quota). حاول لاحقاً.</string>
+    <string name="translate_error_no_connection">لا يوجد اتصال بالإنترنت أو تعذّر الوصول إلى خدمة الترجمة.</string>
+    <string name="translate_error_server_format">حدث خطأ من خدمة الترجمة (رمز %1$d).</string>
+    <string name="translate_error_generic">تعذّرت الترجمة. يرجى المحاولة مرة أخرى.</string>
 </resources>
