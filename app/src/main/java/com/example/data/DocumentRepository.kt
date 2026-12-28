@@ -3,6 +3,7 @@ package com.example.data
 import android.content.Context
 import android.net.Uri
 import com.example.model.CropQuad
+import com.example.model.DocumentLock
 import com.example.model.OcrEngine
 import com.example.model.ScanFilter
 import com.example.model.ScannedDocument
@@ -63,6 +64,17 @@ class DocumentRepository(private val context: Context) {
           val createdAt = obj.optLong("createdAt", System.currentTimeMillis())
           val filter = ScanFilter.fromKey(obj.optString("filter"))
           val ocrEngine = OcrEngine.fromKey(obj.optString("ocrEngine"))
+          val lockSalt = if (obj.isNull("lockSalt")) null else obj.optString("lockSalt").takeIf { it.isNotBlank() }
+          val lockHash = if (obj.isNull("lockHash")) null else obj.optString("lockHash").takeIf { it.isNotBlank() }
+          val lockIterations = obj.optInt("lockIterations", DocumentLockHelper.ITERATIONS)
+          val docLock =
+            if (lockSalt != null && lockHash != null && lockIterations > 0) {
+              DocumentLock(
+                saltBase64 = lockSalt,
+                hashBase64 = lockHash,
+                iterations = lockIterations,
+              )
+            } else null
 
           val pagesArray = obj.optJSONArray("pages") ?: JSONArray()
           val pages = mutableListOf<ScannedPage>()
@@ -129,6 +141,7 @@ class DocumentRepository(private val context: Context) {
                 filter = filter,
                 ocrEngine = ocrEngine,
                 pages = pages,
+                lock = docLock,
               )
             )
           }
@@ -162,6 +175,11 @@ class DocumentRepository(private val context: Context) {
           docObj.put("pageCount", doc.pageCount)
           docObj.put("filter", doc.filter.name)
           docObj.put("ocrEngine", doc.ocrEngine.name)
+          doc.lock?.let { lock ->
+            docObj.put("lockSalt", lock.saltBase64)
+            docObj.put("lockHash", lock.hashBase64)
+            docObj.put("lockIterations", lock.iterations)
+          }
 
           val pagesArray = JSONArray()
           doc.pages.forEach { page ->

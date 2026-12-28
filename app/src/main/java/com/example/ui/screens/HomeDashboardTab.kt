@@ -70,6 +70,7 @@ fun HomeDashboardTab(
   onRenameDocumentClick: (ScannedDocument) -> Unit,
   onMoveDocumentClick: (ScannedDocument) -> Unit,
   onShareDocumentClick: (ScannedDocument) -> Unit,
+  onLockToggleDocumentClick: (ScannedDocument) -> Unit,
   onDeleteDocumentClick: (ScannedDocument) -> Unit,
 ) {
   val recent = state.recentDocuments
@@ -292,6 +293,7 @@ fun HomeDashboardTab(
             onRenameClick = { onRenameDocumentClick(doc) },
             onMoveClick = { onMoveDocumentClick(doc) },
             onShareClick = { onShareDocumentClick(doc) },
+            onLockToggleClick = { onLockToggleDocumentClick(doc) },
             onDeleteClick = { onDeleteDocumentClick(doc) },
           )
         }

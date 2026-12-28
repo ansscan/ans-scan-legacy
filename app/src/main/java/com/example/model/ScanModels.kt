@@ -110,6 +110,12 @@ data class ScannedPage(
   fun effectiveFilter(documentFilter: ScanFilter): ScanFilter = filterOverride ?: documentFilter
 }
 
+data class DocumentLock(
+  val saltBase64: String,
+  val hashBase64: String,
+  val iterations: Int = 120_000,
+)
+
 data class ScannedDocument(
   val id: String,
   val name: String,
@@ -118,9 +124,13 @@ data class ScannedDocument(
   val filter: ScanFilter = ScanFilter.ORIGINAL,
   val ocrEngine: OcrEngine = OcrEngine.ON_DEVICE,
   val pages: List<ScannedPage> = emptyList(),
+  val lock: DocumentLock? = null,
 ) {
   val pageCount: Int
     get() = pages.size
+
+  val isLocked: Boolean
+    get() = lock != null
 }
 
 data class StorageStats(

@@ -42,6 +42,8 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Save
@@ -131,6 +133,7 @@ fun DocumentViewerScreen(
   onSignatureClick: (Int) -> Unit,
   onUndoSignatureRequest: (Int) -> Unit,
   onExportLongImageClick: () -> Unit,
+  onLockToggleClick: () -> Unit,
   onShareClick: () -> Unit,
   onSavePdfClick: () -> Unit,
 ) {
@@ -183,6 +186,25 @@ fun DocumentViewerScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
           ) {
+            if (doc.isLocked) {
+              Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = Color.White.copy(alpha = 0.16f),
+                modifier = Modifier.testTag("viewer_lock_badge"),
+              ) {
+                Box(
+                  modifier = Modifier.padding(horizontal = 4.dp, vertical = 3.dp),
+                  contentAlignment = Alignment.Center,
+                ) {
+                  Icon(
+                    imageVector = Icons.Outlined.Lock,
+                    contentDescription = stringResource(R.string.locked_badge_cd),
+                    tint = Color(0xFF93C5FD),
+                    modifier = Modifier.size(14.dp),
+                  )
+                }
+              }
+            }
             Text(
               text = doc.name,
               style = MaterialTheme.typography.titleMedium,
@@ -284,6 +306,25 @@ fun DocumentViewerScreen(
                 onClick = {
                   showOverflowMenu = false
                   onSaveLibraryClick()
+                },
+              )
+              DropdownMenuItem(
+                text = {
+                  Text(
+                    stringResource(
+                      if (doc.isLocked) R.string.remove_lock_action else R.string.lock_document_action
+                    )
+                  )
+                },
+                leadingIcon = {
+                  Icon(
+                    imageVector = if (doc.isLocked) Icons.Outlined.LockOpen else Icons.Outlined.Lock,
+                    contentDescription = null,
+                  )
+                },
+                onClick = {
+                  showOverflowMenu = false
+                  onLockToggleClick()
                 },
               )
               if (currentPage != null) {

@@ -40,6 +40,7 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.rounded.Build
@@ -93,12 +94,17 @@ import com.example.model.SavedSignature
 import com.example.model.ScanLaunchMode
 import com.example.model.ScannedDocument
 import com.example.ui.AppScreen
+import com.example.ui.LockAttemptState
+import com.example.ui.LockPromptState
 import com.example.ui.SafSaveRequest
 import com.example.ui.ScannerViewModel
 import com.example.ui.components.ChooseFolderDialog
 import com.example.ui.components.ConfirmActionDialog
+import com.example.ui.components.ForgotPasswordDialog
 import com.example.ui.components.LongImageProgressDialog
 import com.example.ui.components.LongImageResultSheet
+import com.example.ui.components.PasswordVerifyDialog
+import com.example.ui.components.SetDocumentLockDialog
 import com.example.ui.components.ShareExportSheet
 import com.example.ui.components.TextInputDialog
 import com.example.ui.screens.CropScreen
@@ -492,6 +498,7 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
               BatchSelectionBar(
                 onShareClick = viewModel::batchShareSelectedPdfs,
                 onMoveClick = { activeDialog = ActiveDialog.BatchMoveSelected },
+                onLockClick = viewModel::requestBatchLockSelected,
                 onDeleteClick = { activeDialog = ActiveDialog.ConfirmBatchDelete },
               )
             } else {
@@ -540,13 +547,22 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
                   onViewAllClick = { viewModel.selectTab(MainTab.FILES) },
                   onDocumentClick = viewModel::openDocument,
                   onRenameDocumentClick = { doc ->
-                    dialogError = null
-                    activeDialog = ActiveDialog.RenameDocument(doc)
+                    if (viewModel.ensureUnlockedForAction(doc)) {
+                      dialogError = null
+                      activeDialog = ActiveDialog.RenameDocument(doc)
+                    }
                   },
-                  onMoveDocumentClick = { doc -> activeDialog = ActiveDialog.MoveDocument(doc) },
+                  onMoveDocumentClick = { doc ->
+                    if (viewModel.ensureUnlockedForAction(doc)) {
+                      activeDialog = ActiveDialog.MoveDocument(doc)
+                    }
+                  },
                   onShareDocumentClick = viewModel::openShareSheet,
+                  onLockToggleDocumentClick = viewModel::requestLockOrUnlockDocument,
                   onDeleteDocumentClick = { doc ->
-                    activeDialog = ActiveDialog.ConfirmDeleteDocument(doc)
+                    if (viewModel.ensureUnlockedForAction(doc)) {
+                      activeDialog = ActiveDialog.ConfirmDeleteDocument(doc)
+                    }
                   },
                 )
               }
@@ -573,13 +589,22 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
                   onDocumentClick = viewModel::openDocument,
                   onToggleSelection = viewModel::toggleDocumentSelection,
                   onRenameDocumentClick = { doc ->
-                    dialogError = null
-                    activeDialog = ActiveDialog.RenameDocument(doc)
+                    if (viewModel.ensureUnlockedForAction(doc)) {
+                      dialogError = null
+                      activeDialog = ActiveDialog.RenameDocument(doc)
+                    }
                   },
-                  onMoveDocumentClick = { doc -> activeDialog = ActiveDialog.MoveDocument(doc) },
+                  onMoveDocumentClick = { doc ->
+                    if (viewModel.ensureUnlockedForAction(doc)) {
+                      activeDialog = ActiveDialog.MoveDocument(doc)
+                    }
+                  },
                   onShareDocumentClick = viewModel::openShareSheet,
+                  onLockToggleDocumentClick = viewModel::requestLockOrUnlockDocument,
                   onDeleteDocumentClick = { doc ->
-                    activeDialog = ActiveDialog.ConfirmDeleteDocument(doc)
+                    if (viewModel.ensureUnlockedForAction(doc)) {
+                      activeDialog = ActiveDialog.ConfirmDeleteDocument(doc)
+                    }
                   },
                 )
               }
@@ -670,6 +695,7 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
             onSignatureClick = viewModel::openSignaturePadForPage,
             onUndoSignatureRequest = { idx -> activeDialog = ActiveDialog.ConfirmUndoSignature(idx) },
             onExportLongImageClick = viewModel::exportActiveDraftAsLongImage,
+            onLockToggleClick = { viewModel.requestLockOrUnlockDocument(draft.document) },
             onShareClick = { viewModel.saveActiveDraftAndOpenShareSheet(buildPdfFirst = false) },
             onSavePdfClick = { viewModel.saveActiveDraftAndOpenShareSheet(buildPdfFirst = true) },
           )
@@ -842,6 +868,75 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
       onShare = { viewModel.shareLongImageResult(longResult) },
       onSaveToDownloads = { viewModel.saveLongImageToDownloads(longResult) },
     )
+  }
+
+  // Document Password Lock dialogs
+  when (val prompt = state.lockPrompt) {
+    is LockPromptState.SetForDocument -> {
+      SetDocumentLockDialog(
+        title = stringResource(R.string.lock_dialog_title),
+        isBusy = state.lockBusy,
+        onDismiss = viewModel::dismissLockPrompt,
+        onConfirm = { password -> viewModel.applyPasswordLockToDocument(prompt.doc, password) },
+      )
+    }
+
+    is LockPromptState.SetForBatch -> {
+      SetDocumentLockDialog(
+        title = stringResource(R.string.lock_batch_dialog_title),
+        isBusy = state.lockBusy,
+        onDismiss = viewModel::dismissLockPrompt,
+        onConfirm = viewModel::applyPasswordLockToBatch,
+      )
+    }
+
+    is LockPromptState.UnlockToOpen -> {
+      val attempts = state.lockAttempts[prompt.doc.id] ?: LockAttemptState()
+      PasswordVerifyDialog(
+        title = stringResource(R.string.unlock_dialog_title),
+        subtitle = prompt.doc.name,
+        confirmLabel = stringResource(R.string.unlock_dialog_button),
+        isRemoveMode = false,
+        isBusy = state.lockBusy,
+        errorText = state.lockErrorText,
+        failedAttempts = attempts.failedAttempts,
+        lockoutUntilEpochMs = attempts.lockoutUntilEpochMs,
+        onClearError = viewModel::clearLockError,
+        onSubmit = { password ->
+          viewModel.verifyAndUnlockDocument(prompt.doc, prompt.initialPageIndex, password)
+        },
+        onForgotPasswordClick = { viewModel.openForgotPasswordDialog(prompt.doc) },
+        onDismiss = viewModel::dismissLockPrompt,
+      )
+    }
+
+    is LockPromptState.RemoveLock -> {
+      val attempts = state.lockAttempts[prompt.doc.id] ?: LockAttemptState()
+      PasswordVerifyDialog(
+        title = stringResource(R.string.remove_lock_dialog_title),
+        subtitle = stringResource(R.string.remove_lock_dialog_hint),
+        confirmLabel = stringResource(R.string.remove_lock_confirm_button),
+        isRemoveMode = true,
+        isBusy = state.lockBusy,
+        errorText = state.lockErrorText,
+        failedAttempts = attempts.failedAttempts,
+        lockoutUntilEpochMs = attempts.lockoutUntilEpochMs,
+        onClearError = viewModel::clearLockError,
+        onSubmit = { password -> viewModel.verifyAndRemoveLock(prompt.doc, password) },
+        onForgotPasswordClick = { viewModel.openForgotPasswordDialog(prompt.doc) },
+        onDismiss = viewModel::dismissLockPrompt,
+      )
+    }
+
+    is LockPromptState.ForgotPassword -> {
+      ForgotPasswordDialog(
+        documentName = prompt.doc.name,
+        onDeleteDocument = { viewModel.confirmForgotPasswordDelete(prompt.doc) },
+        onDismiss = viewModel::dismissLockPrompt,
+      )
+    }
+
+    null -> Unit
   }
 
   // Dialogs
@@ -1088,6 +1183,7 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
 private fun BatchSelectionBar(
   onShareClick: () -> Unit,
   onMoveClick: () -> Unit,
+  onLockClick: () -> Unit,
   onDeleteClick: () -> Unit,
 ) {
   Surface(
@@ -1098,7 +1194,7 @@ private fun BatchSelectionBar(
     Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding()) {
       HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
       Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp, horizontal = 12.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp, horizontal = 4.dp),
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically,
       ) {
@@ -1115,6 +1211,13 @@ private fun BatchSelectionBar(
           tint = MaterialTheme.colorScheme.onSurface,
           onClick = onMoveClick,
           tag = "batch_move_button",
+        )
+        BatchActionItem(
+          icon = Icons.Outlined.Lock,
+          label = stringResource(R.string.batch_lock_label),
+          tint = MaterialTheme.colorScheme.onSurface,
+          onClick = onLockClick,
+          tag = "batch_lock_button",
         )
         BatchActionItem(
           icon = Icons.Outlined.DeleteOutline,
@@ -1143,7 +1246,7 @@ private fun BatchActionItem(
     modifier = Modifier.testTag(tag),
   ) {
     Column(
-      modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+      modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
       horizontalAlignment = Alignment.CenterHorizontally,
       verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {

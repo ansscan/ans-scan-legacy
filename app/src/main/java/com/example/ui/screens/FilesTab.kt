@@ -32,6 +32,8 @@ import androidx.compose.material.icons.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.SearchOff
 import androidx.compose.material.icons.outlined.Share
@@ -93,6 +95,7 @@ fun FilesTab(
   onRenameDocumentClick: (ScannedDocument) -> Unit,
   onMoveDocumentClick: (ScannedDocument) -> Unit,
   onShareDocumentClick: (ScannedDocument) -> Unit,
+  onLockToggleDocumentClick: (ScannedDocument) -> Unit,
   onDeleteDocumentClick: (ScannedDocument) -> Unit,
 ) {
   val docs = state.visibleDocuments
@@ -176,6 +179,7 @@ fun FilesTab(
               onRenameClick = { onRenameDocumentClick(doc) },
               onMoveClick = { onMoveDocumentClick(doc) },
               onShareClick = { onShareDocumentClick(doc) },
+              onLockToggleClick = { onLockToggleDocumentClick(doc) },
               onDeleteClick = { onDeleteDocumentClick(doc) },
             )
           }
@@ -327,6 +331,7 @@ fun DocumentListCard(
   onRenameClick: () -> Unit,
   onMoveClick: () -> Unit,
   onShareClick: () -> Unit,
+  onLockToggleClick: () -> Unit,
   onDeleteClick: () -> Unit,
 ) {
   var showMenu by remember { mutableStateOf(false) }
@@ -365,13 +370,37 @@ fun DocumentListCard(
         )
       }
 
-      // First-page thumbnail
+      // First-page thumbnail (never render pages while document is locked)
       Surface(
         shape = RoundedCornerShape(12.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
         modifier = Modifier.width(64.dp).aspectRatio(0.75f),
       ) {
-        if (firstPage != null) {
+        if (document.isLocked) {
+          Column(
+            modifier =
+              Modifier.fillMaxSize()
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .testTag("doc_locked_placeholder_${document.id}"),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+          ) {
+            Icon(
+              imageVector = Icons.Outlined.Lock,
+              contentDescription = stringResource(R.string.locked_badge_cd),
+              tint = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.size(22.dp),
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+              text = stringResource(R.string.doc_locked_label),
+              style = MaterialTheme.typography.labelSmall,
+              fontWeight = FontWeight.SemiBold,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1,
+            )
+          }
+        } else if (firstPage != null) {
           AsyncPageThumbnail(
             file = pageFileProvider(document.id, firstPage.fileName),
             rotationDegrees = firstPage.rotationDegrees,
@@ -427,6 +456,25 @@ fun DocumentListCard(
               color = MaterialTheme.colorScheme.onPrimaryContainer,
               modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
             )
+          }
+          if (document.isLocked) {
+            Surface(
+              shape = RoundedCornerShape(8.dp),
+              color = MaterialTheme.colorScheme.surfaceVariant,
+              modifier = Modifier.testTag("doc_lock_badge_${document.id}"),
+            ) {
+              Box(
+                modifier = Modifier.padding(horizontal = 5.dp, vertical = 3.dp),
+                contentAlignment = Alignment.Center,
+              ) {
+                Icon(
+                  imageVector = Icons.Outlined.Lock,
+                  contentDescription = stringResource(R.string.locked_badge_cd),
+                  tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                  modifier = Modifier.size(13.dp),
+                )
+              }
+            }
           }
           if (hasIdCard) {
             Surface(
@@ -510,6 +558,25 @@ fun DocumentListCard(
               onClick = {
                 showMenu = false
                 onMoveClick()
+              },
+            )
+            DropdownMenuItem(
+              text = {
+                Text(
+                  stringResource(
+                    if (document.isLocked) R.string.remove_lock_action else R.string.lock_document_action
+                  )
+                )
+              },
+              leadingIcon = {
+                Icon(
+                  imageVector = if (document.isLocked) Icons.Outlined.LockOpen else Icons.Outlined.Lock,
+                  contentDescription = null,
+                )
+              },
+              onClick = {
+                showMenu = false
+                onLockToggleClick()
               },
             )
             HorizontalDivider()

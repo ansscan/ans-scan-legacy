@@ -340,6 +340,49 @@
     <string name="long_image_preview_cd">معاينة الصورة الطويلة</string>
     <string name="share_single_jpg_chooser">مشاركة الصورة الطويلة</string>
 
+    <!-- Document Password Lock -->
+    <string name="lock_document_action">قفل المستند</string>
+    <string name="remove_lock_action">إزالة القفل</string>
+    <string name="batch_lock_label">قفل</string>
+    <string name="doc_locked_label">مقفول</string>
+    <string name="doc_locked_blocked_action">المستند مقفول — افتحه الأول</string>
+    <string name="lock_dialog_title">قفل بكلمة سر</string>
+    <string name="lock_batch_dialog_title">قفل المستندات المحددة</string>
+    <string name="lock_password_label">كلمة السر</string>
+    <string name="lock_confirm_password_label">تأكيد كلمة السر</string>
+    <string name="lock_show_password">إظهار كلمة السر</string>
+    <string name="lock_hide_password">إخفاء كلمة السر</string>
+    <string name="lock_min_length_error">كلمة السر لازم تكون ٤ حروف على الأقل</string>
+    <string name="lock_mismatch_error">كلمتا السر غير متطابقتين</string>
+    <string name="lock_honest_note">ده قفل جوّه التطبيق، مش تشفير للملفات</string>
+    <string name="lock_confirm_button">قفل</string>
+    <string name="unlock_dialog_title">فتح المستند</string>
+    <string name="unlock_dialog_button">فتح</string>
+    <string name="unlock_wrong_password">كلمة السر غلط</string>
+    <string name="unlock_attempts_remaining">متبقي %1$d من %2$d محاولات</string>
+    <string name="unlock_lockout_message">تم إيقاف المحاولات مؤقتاً. حاول بعد %1$d ثانية</string>
+    <string name="remove_lock_dialog_title">إزالة القفل</string>
+    <string name="remove_lock_dialog_hint">أدخل كلمة السر الحالية لإزالة القفل عن هذا المستند</string>
+    <string name="remove_lock_confirm_button">إزالة القفل</string>
+    <string name="forgot_password_action">نسيت كلمة السر</string>
+    <string name="forgot_password_title">نسيت كلمة السر؟</string>
+    <string name="forgot_password_message">التطبيق لا يحفظ كلمة السر نفسها، لذلك لا يمكن استرجاعها أبداً. الطريقة الوحيدة في هذه الحالة هي حذف المستند بالكامل.</string>
+    <string name="forgot_password_delete_button">حذف المستند</string>
+    <string name="document_locked_success">تم قفل المستند</string>
+    <string name="document_unlocked_removed">تمت إزالة القفل عن المستند</string>
+    <string name="batch_all_already_locked">كل المستندات المحددة مقفولة بالفعل</string>
+    <string name="batch_locked_with_skipped">اتقفل %1$d وتم تجاوز %2$d مقفول بالفعل</string>
+    <string name="locked_badge_cd">مستند مقفول</string>
+
+    <plurals name="batch_locked_count">
+        <item quantity="zero">لم يتم قفل أي مستند</item>
+        <item quantity="one">اتقفل مستند واحد</item>
+        <item quantity="two">اتقفل مستندان</item>
+        <item quantity="few">اتقفل %1$d مستندات</item>
+        <item quantity="many">اتقفل %1$d مستند</item>
+        <item quantity="other">اتقفل %1$d مستند</item>
+    </plurals>
+
     <!-- Accessibility / Sharing -->
     <string name="share_pdf_chooser">مشاركة ملف PDF</string>
     <string name="share_jpg_chooser">مشاركة صور JPG</string>

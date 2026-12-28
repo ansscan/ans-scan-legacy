@@ -6,6 +6,7 @@ import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
+import com.example.data.DocumentLockHelper
 import com.example.data.DocumentRepository
 import com.example.data.GeminiOcrEngine
 import com.example.data.ImageProcessor
@@ -91,6 +92,19 @@ data class LongImageProgressState(
   val totalPages: Int = 0,
 )
 
+data class LockAttemptState(
+  val failedAttempts: Int = 0,
+  val lockoutUntilEpochMs: Long = 0L,
+)
+
+sealed interface LockPromptState {
+  data class SetForDocument(val doc: ScannedDocument) : LockPromptState
+  data class SetForBatch(val unlockedCount: Int) : LockPromptState
+  data class UnlockToOpen(val doc: ScannedDocument, val initialPageIndex: Int = 0) : LockPromptState
+  data class RemoveLock(val doc: ScannedDocument) : LockPromptState
+  data class ForgotPassword(val doc: ScannedDocument) : LockPromptState
+}
+
 data class ScannerAppState(
   val currentTab: MainTab = MainTab.HOME,
   val screen: AppScreen = AppScreen.MainTabs,
@@ -111,7 +125,15 @@ data class ScannerAppState(
   val savedSignatures: List<SavedSignature> = emptyList(),
   val longImageProgress: LongImageProgressState = LongImageProgressState(),
   val longImageResult: LongImageExportResult? = null,
+  val sessionUnlockedDocIds: Set<String> = emptySet(),
+  val lockPrompt: LockPromptState? = null,
+  val lockErrorText: String? = null,
+  val lockBusy: Boolean = false,
+  val lockAttempts: Map<String, LockAttemptState> = emptyMap(),
 ) {
+  fun isEffectivelyLocked(doc: ScannedDocument): Boolean =
+    doc.isLocked && doc.id !in sessionUnlockedDocIds
+
   val isSelectionMode: Boolean
     get() = selectedDocIds.isNotEmpty()
 
@@ -273,6 +295,11 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
   fun batchDeleteSelected() {
     val ids = _state.value.selectedDocIds
     if (ids.isEmpty()) return
+    val selectedDocs = _state.value.documents.filter { it.id in ids }
+    if (selectedDocs.any { _state.value.isEffectivelyLocked(it) }) {
+      emitLockedBlockedMessage()
+      return
+    }
     viewModelScope.launch {
       _state.update { it.copy(isBusy = true) }
       ids.forEach { repository.deleteDocumentFiles(it) }
@@ -284,6 +311,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
           isBusy = false,
           documents = updatedDocs,
           selectedDocIds = emptySet(),
+          sessionUnlockedDocIds = it.sessionUnlockedDocIds - ids,
           storageStats = stats,
         )
       }
@@ -294,6 +322,11 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
   fun batchMoveSelectedToFolder(folderName: String?) {
     val ids = _state.value.selectedDocIds
     if (ids.isEmpty()) return
+    val selectedDocs = _state.value.documents.filter { it.id in ids }
+    if (selectedDocs.any { _state.value.isEffectivelyLocked(it) }) {
+      emitLockedBlockedMessage()
+      return
+    }
     val updatedDocs =
       _state.value.documents.map { doc ->
         if (doc.id in ids) doc.copy(folder = folderName) else doc
@@ -307,6 +340,10 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     val ids = _state.value.selectedDocIds
     val docs = _state.value.documents.filter { it.id in ids }
     if (docs.isEmpty()) return
+    if (docs.any { _state.value.isEffectivelyLocked(it) }) {
+      emitLockedBlockedMessage()
+      return
+    }
     viewModelScope.launch {
       _state.update { it.copy(isBusy = true) }
       val pdfPaths =
@@ -411,6 +448,15 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
   // region Document library actions
 
   fun openDocument(doc: ScannedDocument, initialPageIndex: Int = 0) {
+    if (_state.value.isEffectivelyLocked(doc)) {
+      _state.update {
+        it.copy(
+          lockPrompt = LockPromptState.UnlockToOpen(doc, initialPageIndex),
+          lockErrorText = null,
+        )
+      }
+      return
+    }
     _state.update {
       it.copy(
         activeDraft = ActiveDraft(document = doc, isNewDocument = false, hasUnsavedChanges = false),
@@ -419,7 +465,20 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     }
   }
 
+  fun ensureUnlockedForAction(doc: ScannedDocument): Boolean {
+    if (_state.value.isEffectivelyLocked(doc)) {
+      emitLockedBlockedMessage()
+      return false
+    }
+    return true
+  }
+
   fun renameDocument(docId: String, rawNewName: String) {
+    val target = _state.value.documents.firstOrNull { it.id == docId }
+    if (target != null && _state.value.isEffectivelyLocked(target)) {
+      emitLockedBlockedMessage()
+      return
+    }
     val newName = rawNewName.trim()
     if (newName.isEmpty()) return
     val updatedDocs =
@@ -447,6 +506,11 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
   }
 
   fun moveDocumentToFolder(docId: String, folderName: String?) {
+    val target = _state.value.documents.firstOrNull { it.id == docId }
+    if (target != null && _state.value.isEffectivelyLocked(target)) {
+      emitLockedBlockedMessage()
+      return
+    }
     val updatedDocs =
       _state.value.documents.map { doc ->
         if (doc.id == docId) doc.copy(folder = folderName) else doc
@@ -463,6 +527,15 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
   }
 
   fun deleteDocument(docId: String) {
+    val target = _state.value.documents.firstOrNull { it.id == docId }
+    if (target != null && _state.value.isEffectivelyLocked(target)) {
+      emitLockedBlockedMessage()
+      return
+    }
+    deleteDocumentInternal(docId)
+  }
+
+  private fun deleteDocumentInternal(docId: String) {
     viewModelScope.launch {
       _state.update { it.copy(isBusy = true) }
       val updatedDocs = _state.value.documents.filterNot { it.id == docId }
@@ -474,6 +547,8 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
           isBusy = false,
           documents = updatedDocs,
           selectedDocIds = current.selectedDocIds - docId,
+          sessionUnlockedDocIds = current.sessionUnlockedDocIds - docId,
+          lockAttempts = current.lockAttempts - docId,
           storageStats = stats,
           shareSheetDocument =
             if (current.shareSheetDocument?.id == docId) null else current.shareSheetDocument,
@@ -490,6 +565,10 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
   // region Share sheet & Export actions
 
   fun openShareSheet(doc: ScannedDocument) {
+    if (_state.value.isEffectivelyLocked(doc)) {
+      emitLockedBlockedMessage()
+      return
+    }
     _state.update { it.copy(shareSheetDocument = doc) }
   }
 
@@ -508,6 +587,10 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
 
   fun saveActiveDraftAndOpenShareSheet(buildPdfFirst: Boolean = false) {
     val draft = _state.value.activeDraft ?: return
+    if (_state.value.isEffectivelyLocked(draft.document)) {
+      emitLockedBlockedMessage()
+      return
+    }
     if (draft.document.pages.isEmpty()) {
       emitSnackbar(appContext.getString(R.string.review_no_pages_title))
       return
@@ -530,6 +613,10 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
   }
 
   fun shareDocumentAsPdf(doc: ScannedDocument) {
+    if (_state.value.isEffectivelyLocked(doc)) {
+      emitLockedBlockedMessage()
+      return
+    }
     viewModelScope.launch {
       _state.update { it.copy(isBusy = true, shareSheetDocument = null) }
       val pdfFile = repository.exportDocumentPdf(doc)
@@ -544,6 +631,10 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
   }
 
   fun shareDocumentAsImages(doc: ScannedDocument) {
+    if (_state.value.isEffectivelyLocked(doc)) {
+      emitLockedBlockedMessage()
+      return
+    }
     viewModelScope.launch {
       _state.update { it.copy(isBusy = true, shareSheetDocument = null) }
       val files = repository.exportDocumentJpegs(doc)
@@ -558,6 +649,10 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
   }
 
   fun exportDocumentSeparatePdfsAndShare(doc: ScannedDocument) {
+    if (_state.value.isEffectivelyLocked(doc)) {
+      emitLockedBlockedMessage()
+      return
+    }
     viewModelScope.launch {
       _state.update { it.copy(isBusy = true, shareSheetDocument = null) }
       val files = repository.exportDocumentSeparatePdfs(doc)
@@ -578,6 +673,10 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
   }
 
   fun saveDocumentPdfToDownloads(doc: ScannedDocument) {
+    if (_state.value.isEffectivelyLocked(doc)) {
+      emitLockedBlockedMessage()
+      return
+    }
     viewModelScope.launch {
       _state.update { it.copy(isBusy = true, shareSheetDocument = null) }
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -876,6 +975,10 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
 
   fun openCropScreen(pageIndex: Int) {
     val draft = _state.value.activeDraft ?: return
+    if (_state.value.isEffectivelyLocked(draft.document)) {
+      emitLockedBlockedMessage()
+      return
+    }
     if (pageIndex in draft.document.pages.indices) {
       _state.update { it.copy(screen = AppScreen.CropPage(pageIndex)) }
     }
@@ -982,7 +1085,13 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     viewModelScope.launch {
       if (draft.document.pages.isEmpty()) {
         repository.discardStagedDraft(draft.document.id)
-        _state.update { it.copy(activeDraft = null, screen = AppScreen.MainTabs) }
+        _state.update {
+          it.copy(
+            activeDraft = null,
+            screen = AppScreen.MainTabs,
+            sessionUnlockedDocIds = emptySet(),
+          )
+        }
         return@launch
       }
       _state.update { it.copy(isBusy = true) }
@@ -994,6 +1103,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
           storageStats = stats,
           activeDraft = null,
           screen = AppScreen.MainTabs,
+          sessionUnlockedDocIds = emptySet(),
         )
       }
       emitSnackbar(appContext.getString(R.string.document_saved_message))
@@ -1010,6 +1120,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         it.copy(
           activeDraft = null,
           screen = AppScreen.MainTabs,
+          sessionUnlockedDocIds = emptySet(),
         )
       }
     }
@@ -1058,6 +1169,10 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
 
   fun openOcrScreen(pageIndex: Int) {
     val draft = _state.value.activeDraft ?: return
+    if (_state.value.isEffectivelyLocked(draft.document)) {
+      emitLockedBlockedMessage()
+      return
+    }
     if (draft.document.pages.isEmpty()) return
     val safeIndex = pageIndex.coerceIn(0, draft.document.pages.lastIndex)
     ocrJob?.cancel()
@@ -1336,6 +1451,10 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
 
   fun openSignaturePadForPage(pageIndex: Int) {
     val draft = _state.value.activeDraft ?: return
+    if (_state.value.isEffectivelyLocked(draft.document)) {
+      emitLockedBlockedMessage()
+      return
+    }
     if (pageIndex in draft.document.pages.indices) {
       _state.update { it.copy(screen = AppScreen.SignaturePad(pageIndex = pageIndex)) }
     }
@@ -1343,6 +1462,10 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
 
   fun openSignaturePadForLatestDocument() {
     val latest = _state.value.latestDocument ?: return
+    if (_state.value.isEffectivelyLocked(latest)) {
+      emitLockedBlockedMessage()
+      return
+    }
     _state.update {
       it.copy(
         activeDraft = ActiveDraft(document = latest, isNewDocument = false, hasUnsavedChanges = false),
@@ -1402,11 +1525,19 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
   fun selectSavedSignature(pageIndex: Int?, signature: SavedSignature) {
     val active = _state.value.activeDraft
     if (pageIndex != null && active != null && pageIndex in active.document.pages.indices) {
+      if (_state.value.isEffectivelyLocked(active.document)) {
+        emitLockedBlockedMessage()
+        return
+      }
       _state.update { it.copy(screen = AppScreen.SignaturePlacement(pageIndex, signature)) }
       return
     }
     val latest = _state.value.latestDocument
     if (latest != null && latest.pages.isNotEmpty()) {
+      if (_state.value.isEffectivelyLocked(latest)) {
+        emitLockedBlockedMessage()
+        return
+      }
       _state.update {
         it.copy(
           activeDraft = ActiveDraft(document = latest, isNewDocument = false, hasUnsavedChanges = false),
@@ -1538,6 +1669,10 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
 
   fun exportActiveDraftAsLongImage() {
     val draft = _state.value.activeDraft ?: return
+    if (_state.value.isEffectivelyLocked(draft.document)) {
+      emitLockedBlockedMessage()
+      return
+    }
     if (draft.document.pages.isEmpty()) {
       emitSnackbar(appContext.getString(R.string.long_image_error_no_pages))
       return
@@ -1549,6 +1684,10 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
   }
 
   fun exportDocumentLongImage(doc: ScannedDocument) {
+    if (_state.value.isEffectivelyLocked(doc)) {
+      emitLockedBlockedMessage()
+      return
+    }
     if (doc.pages.isEmpty()) {
       _state.update { it.copy(shareSheetDocument = null) }
       emitSnackbar(appContext.getString(R.string.long_image_error_no_pages))
@@ -1673,6 +1812,274 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         _safSaveEvents.emit(SafSaveRequest(result.filePath, result.displayName, "image/jpeg"))
       }
     }
+  }
+
+  // endregion
+
+  // region Document Password Lock (salted PBKDF2-HMAC-SHA256, in-app lock only)
+
+  fun requestLockOrUnlockDocument(doc: ScannedDocument) {
+    val latestDoc = _state.value.documents.firstOrNull { it.id == doc.id } ?: doc
+    _state.update {
+      it.copy(
+        lockErrorText = null,
+        lockPrompt =
+          if (latestDoc.isLocked) LockPromptState.RemoveLock(latestDoc)
+          else LockPromptState.SetForDocument(latestDoc),
+      )
+    }
+  }
+
+  fun requestBatchLockSelected() {
+    val ids = _state.value.selectedDocIds
+    val selectedDocs = _state.value.documents.filter { it.id in ids }
+    if (selectedDocs.isEmpty()) return
+    val unlockedDocs = selectedDocs.filterNot { it.isLocked }
+    if (unlockedDocs.isEmpty()) {
+      emitSnackbar(appContext.getString(R.string.batch_all_already_locked))
+      return
+    }
+    _state.update {
+      it.copy(
+        lockErrorText = null,
+        lockPrompt = LockPromptState.SetForBatch(unlockedCount = unlockedDocs.size),
+      )
+    }
+  }
+
+  fun clearLockError() {
+    _state.update { it.copy(lockErrorText = null) }
+  }
+
+  fun dismissLockPrompt() {
+    if (_state.value.lockBusy) return
+    _state.update { it.copy(lockPrompt = null, lockErrorText = null) }
+  }
+
+  fun openForgotPasswordDialog(doc: ScannedDocument) {
+    _state.update {
+      it.copy(
+        lockErrorText = null,
+        lockPrompt = LockPromptState.ForgotPassword(doc),
+      )
+    }
+  }
+
+  fun confirmForgotPasswordDelete(doc: ScannedDocument) {
+    _state.update { it.copy(lockPrompt = null, lockErrorText = null) }
+    deleteDocumentInternal(doc.id)
+  }
+
+  fun applyPasswordLockToDocument(doc: ScannedDocument, password: String) {
+    if (_state.value.lockBusy) return
+    val fromViewer = _state.value.activeDraft?.document?.id == doc.id
+    viewModelScope.launch {
+      _state.update { it.copy(lockBusy = true, lockErrorText = null) }
+      val newLock = withContext(Dispatchers.Default) { DocumentLockHelper.createLock(password) }
+      val currentState = _state.value
+      val existsInLibrary = currentState.documents.any { it.id == doc.id }
+      val updatedDocs =
+        if (existsInLibrary) {
+          currentState.documents.map { if (it.id == doc.id) it.copy(lock = newLock) else it }
+        } else {
+          currentState.documents
+        }
+      val updatedDraft =
+        currentState.activeDraft?.let { draft ->
+          if (draft.document.id == doc.id) {
+            draft.copy(document = draft.document.copy(lock = newLock), hasUnsavedChanges = if (draft.isNewDocument) true else draft.hasUnsavedChanges)
+          } else draft
+        }
+      val updatedShare =
+        currentState.shareSheetDocument?.let { s ->
+          if (s.id == doc.id) s.copy(lock = newLock) else s
+        }
+      val nextUnlocked =
+        if (fromViewer) currentState.sessionUnlockedDocIds + doc.id
+        else currentState.sessionUnlockedDocIds - doc.id
+
+      if (existsInLibrary) {
+        repository.saveLibrary(LibraryData(documents = updatedDocs, folders = currentState.folders))
+      }
+      _state.update {
+        it.copy(
+          documents = updatedDocs,
+          activeDraft = updatedDraft,
+          shareSheetDocument = updatedShare,
+          sessionUnlockedDocIds = nextUnlocked,
+          lockAttempts = it.lockAttempts - doc.id,
+          lockBusy = false,
+          lockPrompt = null,
+          lockErrorText = null,
+        )
+      }
+      emitSnackbar(appContext.getString(R.string.document_locked_success))
+    }
+  }
+
+  fun applyPasswordLockToBatch(password: String) {
+    if (_state.value.lockBusy) return
+    val ids = _state.value.selectedDocIds
+    val snapshotDocs = _state.value.documents
+    val targetDocs = snapshotDocs.filter { it.id in ids }
+    if (targetDocs.isEmpty()) {
+      _state.update { it.copy(lockPrompt = null) }
+      return
+    }
+    val unlockedTargets = targetDocs.filterNot { it.isLocked }
+    val skippedCount = targetDocs.size - unlockedTargets.size
+    if (unlockedTargets.isEmpty()) {
+      _state.update { it.copy(lockPrompt = null, selectedDocIds = emptySet()) }
+      emitSnackbar(appContext.getString(R.string.batch_all_already_locked))
+      return
+    }
+
+    viewModelScope.launch {
+      _state.update { it.copy(lockBusy = true, lockErrorText = null) }
+      val newLocksByDocId =
+        withContext(Dispatchers.Default) {
+          unlockedTargets.associate { it.id to DocumentLockHelper.createLock(password) }
+        }
+      val updatedDocs =
+        _state.value.documents.map { doc ->
+          val lock = newLocksByDocId[doc.id]
+          if (lock != null) doc.copy(lock = lock) else doc
+        }
+      repository.saveLibrary(LibraryData(documents = updatedDocs, folders = _state.value.folders))
+      _state.update { current ->
+        current.copy(
+          documents = updatedDocs,
+          selectedDocIds = emptySet(),
+          sessionUnlockedDocIds = current.sessionUnlockedDocIds - newLocksByDocId.keys,
+          lockAttempts = current.lockAttempts - newLocksByDocId.keys,
+          lockBusy = false,
+          lockPrompt = null,
+          lockErrorText = null,
+        )
+      }
+      val lockedCount = newLocksByDocId.size
+      val message =
+        if (skippedCount > 0) {
+          appContext.getString(R.string.batch_locked_with_skipped, lockedCount, skippedCount)
+        } else {
+          appContext.resources.getQuantityString(R.plurals.batch_locked_count, lockedCount, lockedCount)
+        }
+      emitSnackbar(message)
+    }
+  }
+
+  fun verifyAndUnlockDocument(doc: ScannedDocument, initialPageIndex: Int, password: String) {
+    if (_state.value.lockBusy) return
+    val lock = doc.lock ?: return
+    val now = System.currentTimeMillis()
+    val currentAttempt = _state.value.lockAttempts[doc.id] ?: LockAttemptState()
+    if (now < currentAttempt.lockoutUntilEpochMs) return
+
+    viewModelScope.launch {
+      _state.update { it.copy(lockBusy = true, lockErrorText = null) }
+      val matches = withContext(Dispatchers.Default) { DocumentLockHelper.verifyPassword(password, lock) }
+      if (matches) {
+        _state.update { current ->
+          val latestDoc = current.documents.firstOrNull { it.id == doc.id } ?: doc
+          current.copy(
+            lockBusy = false,
+            lockPrompt = null,
+            lockErrorText = null,
+            lockAttempts = current.lockAttempts - doc.id,
+            sessionUnlockedDocIds = current.sessionUnlockedDocIds + doc.id,
+            activeDraft = ActiveDraft(document = latestDoc, isNewDocument = false, hasUnsavedChanges = false),
+            screen = AppScreen.DocumentViewer(
+              initialPageIndex.coerceIn(0, (latestDoc.pages.size - 1).coerceAtLeast(0))
+            ),
+          )
+        }
+      } else {
+        val nextCount = currentAttempt.failedAttempts + 1
+        val nextAttempt =
+          if (nextCount >= DocumentLockHelper.MAX_FAILED_ATTEMPTS) {
+            LockAttemptState(
+              failedAttempts = 0,
+              lockoutUntilEpochMs = System.currentTimeMillis() + DocumentLockHelper.LOCKOUT_DURATION_MS,
+            )
+          } else {
+            LockAttemptState(failedAttempts = nextCount, lockoutUntilEpochMs = 0L)
+          }
+        _state.update { current ->
+          current.copy(
+            lockBusy = false,
+            lockAttempts = current.lockAttempts + (doc.id to nextAttempt),
+            lockErrorText = appContext.getString(R.string.unlock_wrong_password),
+          )
+        }
+      }
+    }
+  }
+
+  fun verifyAndRemoveLock(doc: ScannedDocument, password: String) {
+    if (_state.value.lockBusy) return
+    val lock = doc.lock ?: return
+    val now = System.currentTimeMillis()
+    val currentAttempt = _state.value.lockAttempts[doc.id] ?: LockAttemptState()
+    if (now < currentAttempt.lockoutUntilEpochMs) return
+
+    viewModelScope.launch {
+      _state.update { it.copy(lockBusy = true, lockErrorText = null) }
+      val matches = withContext(Dispatchers.Default) { DocumentLockHelper.verifyPassword(password, lock) }
+      if (matches) {
+        val currentState = _state.value
+        val existsInLibrary = currentState.documents.any { it.id == doc.id }
+        val updatedDocs =
+          currentState.documents.map { if (it.id == doc.id) it.copy(lock = null) else it }
+        val updatedDraft =
+          currentState.activeDraft?.let { draft ->
+            if (draft.document.id == doc.id) {
+              draft.copy(document = draft.document.copy(lock = null))
+            } else draft
+          }
+        val updatedShare =
+          currentState.shareSheetDocument?.let { s ->
+            if (s.id == doc.id) s.copy(lock = null) else s
+          }
+        if (existsInLibrary) {
+          repository.saveLibrary(LibraryData(documents = updatedDocs, folders = currentState.folders))
+        }
+        _state.update { current ->
+          current.copy(
+            documents = updatedDocs,
+            activeDraft = updatedDraft,
+            shareSheetDocument = updatedShare,
+            sessionUnlockedDocIds = current.sessionUnlockedDocIds - doc.id,
+            lockAttempts = current.lockAttempts - doc.id,
+            lockBusy = false,
+            lockPrompt = null,
+            lockErrorText = null,
+          )
+        }
+        emitSnackbar(appContext.getString(R.string.document_unlocked_removed))
+      } else {
+        val nextCount = currentAttempt.failedAttempts + 1
+        val nextAttempt =
+          if (nextCount >= DocumentLockHelper.MAX_FAILED_ATTEMPTS) {
+            LockAttemptState(
+              failedAttempts = 0,
+              lockoutUntilEpochMs = System.currentTimeMillis() + DocumentLockHelper.LOCKOUT_DURATION_MS,
+            )
+          } else {
+            LockAttemptState(failedAttempts = nextCount, lockoutUntilEpochMs = 0L)
+          }
+        _state.update { current ->
+          current.copy(
+            lockBusy = false,
+            lockAttempts = current.lockAttempts + (doc.id to nextAttempt),
+            lockErrorText = appContext.getString(R.string.unlock_wrong_password),
+          )
+        }
+      }
+    }
+  }
+
+  private fun emitLockedBlockedMessage() {
+    emitSnackbar(appContext.getString(R.string.doc_locked_blocked_action))
   }
 
   // endregion
