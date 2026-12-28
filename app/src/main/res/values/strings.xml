@@ -1,0 +1,145 @@
+<resources>
+    <string name="app_name">Ans scan</string>
+
+    <!-- Home -->
+    <string name="search_placeholder">ابحث عن مستند…</string>
+    <string name="clear_search">مسح البحث</string>
+    <string name="all_documents">كل المستندات</string>
+    <string name="new_folder">مجلد جديد</string>
+    <string name="scan_document">مسح مستند</string>
+    <string name="import_images">استيراد صور</string>
+    <string name="more_options">خيارات</string>
+    <string name="about_app">حول التطبيق</string>
+    <string name="storage_info">معلومات التخزين</string>
+    <string name="empty_library_title">لا توجد مستندات بعد</string>
+    <string name="empty_library_subtitle">اضغط على «مسح مستند» لالتقاط أو استيراد صفحاتك وحفظها بأمان على جهازك فقط.</string>
+    <string name="empty_folder_title">هذا المجلد فارغ</string>
+    <string name="empty_folder_subtitle">يمكنك نقل المستندات إلى هذا المجلد أو مسح مستند جديد.</string>
+    <string name="empty_search_title">لا توجد نتائج مطابقة</string>
+    <string name="empty_search_subtitle">جرّب كتابة كلمة مختلفة أو تحقق من اختيار المجلد.</string>
+    <string name="default_document_prefix">مستند</string>
+    <string name="uncategorized_folder">بدون مجلد</string>
+    <string name="document_card_thumbnail">صورة مصغرة لصفحة المستند</string>
+
+    <plurals name="pages_count">
+        <item quantity="zero">لا توجد صفحات</item>
+        <item quantity="one">صفحة واحدة</item>
+        <item quantity="two">صفحتان</item>
+        <item quantity="few">%1$d صفحات</item>
+        <item quantity="many">%1$d صفحة</item>
+        <item quantity="other">%1$d صفحة</item>
+    </plurals>
+
+    <plurals name="documents_count">
+        <item quantity="zero">لا توجد مستندات</item>
+        <item quantity="one">مستند واحد</item>
+        <item quantity="two">مستندان</item>
+        <item quantity="few">%1$d مستندات</item>
+        <item quantity="many">%1$d مستنداً</item>
+        <item quantity="other">%1$d مستند</item>
+    </plurals>
+
+    <!-- Review screen -->
+    <string name="review_title">مراجعة الصفحات</string>
+    <string name="navigate_back">رجوع</string>
+    <string name="add_pages">إضافة صفحات</string>
+    <string name="save_pdf">حفظ PDF</string>
+    <string name="save_jpg">حفظ صور JPG</string>
+    <string name="save_to_library">حفظ</string>
+    <string name="page_number_label">صفحة %1$d</string>
+    <string name="page_thumbnail_desc">صفحة رقم %1$d</string>
+    <string name="apply_filter_all">تطبيق الفلتر على كل الصفحات</string>
+    <string name="review_no_pages_title">لا توجد صفحات</string>
+    <string name="review_no_pages_subtitle">أضف صفحات باستخدام الماسح الضوئي لمتابعة الحفظ.</string>
+    <string name="document_limit_reached">تم بلوغ الحد الأقصى (٥٠ صفحة) لهذا المستند</string>
+    <string name="edit_document_name">تعديل الاسم</string>
+
+    <!-- Filters -->
+    <string name="filters_label">الفلتر</string>
+    <string name="filter_original">الأصلي</string>
+    <string name="filter_auto">تلقائي</string>
+    <string name="filter_grayscale">رمادي</string>
+    <string name="filter_bw">أبيض وأسود</string>
+    <string name="filter_page_scope">الصفحة الحالية</string>
+    <string name="filter_doc_scope">كل المستند</string>
+    <string name="filter_reset_to_doc">الرجوع لفلتر المستند</string>
+
+    <!-- Page viewer -->
+    <string name="page_viewer_title">عرض الصفحة %1$d من %2$d</string>
+    <string name="rotate_left">تدوير لليسار</string>
+    <string name="rotate_right">تدوير لليمين</string>
+    <string name="delete_page">حذف الصفحة</string>
+    <string name="move_page_left">نقل لليسار</string>
+    <string name="move_page_right">نقل لليمين</string>
+
+    <!-- Document & Folder actions -->
+    <string name="rename">إعادة تسمية</string>
+    <string name="move_to_folder">نقل إلى مجلد</string>
+    <string name="delete">حذف</string>
+    <string name="share">مشاركة</string>
+    <string name="cancel">إلغاء</string>
+    <string name="confirm">تأكيد</string>
+    <string name="create">إنشاء</string>
+    <string name="save">حفظ</string>
+    <string name="close">إغلاق</string>
+    <string name="discard">تجاهل</string>
+    <string name="folder_options">إدارة المجلد</string>
+    <string name="folder_name_hint">اسم المجلد</string>
+    <string name="document_name_hint">اسم المستند</string>
+    <string name="rename_document_title">إعادة تسمية المستند</string>
+    <string name="save_pdf_dialog_title">حفظ بصيغة PDF</string>
+    <string name="save_jpg_dialog_title">حفظ صور JPG</string>
+    <string name="save_document_dialog_title">حفظ المستند</string>
+    <string name="create_folder_title">إنشاء مجلد جديد</string>
+    <string name="rename_folder_title">إعادة تسمية المجلد</string>
+    <string name="choose_folder_title">نقل إلى مجلد</string>
+    <string name="folder_already_exists">يوجد مجلد بهذا الاسم بالفعل</string>
+    <string name="name_cannot_be_empty">الرجاء إدخال اسم صالح</string>
+
+    <!-- Confirmations -->
+    <string name="confirm_delete_document_title">حذف المستند؟</string>
+    <string name="confirm_delete_document_message">سيتم حذف «%1$s» وجميع صفحاته نهائياً من الجهاز. لا يمكن التراجع عن هذا الإجراء.</string>
+    <string name="confirm_delete_page_title">حذف هذه الصفحة؟</string>
+    <string name="confirm_delete_page_message">سيتم إزالة الصفحة رقم %1$d من المستند. لا يمكن التراجع عن هذا الإجراء.</string>
+    <string name="confirm_delete_folder_title">حذف المجلد؟</string>
+    <string name="confirm_delete_folder_message">سيتم حذف المجلد «%1$s» فقط. ستبقى جميع مستنداته محفوظة داخل «كل المستندات».</string>
+    <string name="confirm_discard_scan_title">تجاهل المسح غير المحفوظ؟</string>
+    <string name="confirm_discard_scan_message">لم تقم بحفظ هذا المستند بعد. هل تريد الخروج وتجاهل الصفحات الممسوحة؟</string>
+    <string name="confirm_clear_exports_title">حذف ملفات التصدير المؤقتة؟</string>
+    <string name="confirm_clear_exports_message">سيتم مسح نسخ PDF و JPG المُصدَّرة من ذاكرة التصدير المؤقتة. لن تتأثر المستندات الأصلية في المكتبة.</string>
+
+    <!-- Feedback / Snackbars -->
+    <string name="scan_cancelled">تم إلغاء المسح</string>
+    <string name="scan_no_pages">لم يتم إرجاع أي صفحات</string>
+    <string name="scan_error_format">تعذّر تشغيل الماسح الضوئي: %1$s</string>
+    <string name="scan_error_generic">تعذّر تشغيل الماسح الضوئي</string>
+    <string name="document_saved_message">تم حفظ المستند في المكتبة</string>
+    <string name="pdf_saved_message">تم حفظ ملف PDF بنجاح</string>
+    <string name="jpg_saved_message">تم حفظ %1$d صورة JPG بنجاح</string>
+    <string name="export_error_generic">تعذّر التصدير. يرجى المحاولة مرة أخرى.</string>
+    <string name="share_error_no_app">لا يوجد تطبيق متاح للمشاركة</string>
+    <string name="exports_cleared_message">تم تنظيف ملفات التصدير المؤقتة</string>
+    <string name="document_deleted_message">تم حذف المستند</string>
+    <string name="folder_deleted_message">تم حذف المجلد</string>
+    <string name="document_moved_message">تم نقل المستند</string>
+    <string name="working_indicator">جارٍ المعالجة…</string>
+
+    <!-- About & Storage dialogs -->
+    <string name="about_version">الإصدار %1$s</string>
+    <string name="about_description">ماسح مستندات بسيط وسريع يعمل بالكامل دون اتصال بالإنترنت. جميع صورك ومستنداتك تُحفظ محلياً على جهازك فقط: بدون حسابات، بدون إعلانات، بدون علامات مائية، بدون تحليلات، وبدون إذن إنترنت.</string>
+    <string name="about_font_credit">الخط المستخدم: Cairo من Google Fonts (رخصة SIL Open Font License 1.1 المضمنة داخل التطبيق).</string>
+    <string name="storage_documents_label">عدد المستندات</string>
+    <string name="storage_pages_label">إجمالي الصفحات</string>
+    <string name="storage_library_size_label">مساحة المكتبة</string>
+    <string name="storage_exports_size_label">ملفات التصدير المؤقتة</string>
+    <string name="storage_total_label">المساحة الإجمالية</string>
+    <string name="clear_exports_button">تنظيف ملفات التصدير</string>
+    <string name="bytes_unit">%1$s بايت</string>
+    <string name="kb_unit">%1$s ك.ب</string>
+    <string name="mb_unit">%1$s م.ب</string>
+    <string name="gb_unit">%1$s ج.ب</string>
+
+    <!-- Accessibility / Sharing -->
+    <string name="share_pdf_chooser">مشاركة ملف PDF</string>
+    <string name="share_jpg_chooser">مشاركة صور JPG</string>
+</resources>

@@ -1,0 +1,6 @@
+{
+  "name": "Ans scan",
+  "description": "Minimal Android document scanner using Google ML Kit Document Scanner.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
