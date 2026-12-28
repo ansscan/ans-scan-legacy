@@ -153,6 +153,11 @@ sealed interface PendingShare {
       get() = paths
   }
 
+  data class SingleJpeg(val filePath: String, val displayName: String) : PendingShare {
+    override val filePaths: List<String>
+      get() = listOf(filePath)
+  }
+
   data class TextFile(val filePath: String, val displayName: String) : PendingShare {
     override val filePaths: List<String>
       get() = listOf(filePath)
@@ -163,6 +168,15 @@ sealed interface PendingShare {
       get() = emptyList()
   }
 }
+
+data class LongImageExportResult(
+  val filePath: String,
+  val displayName: String,
+  val widthPx: Int,
+  val heightPx: Int,
+  val fileSizeBytes: Long,
+  val reducedWidthFromDefault: Boolean,
+)
 
 enum class SaveAction {
   LIBRARY_ONLY,

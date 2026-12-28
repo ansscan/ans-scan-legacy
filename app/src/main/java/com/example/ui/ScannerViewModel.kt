@@ -10,12 +10,15 @@ import com.example.data.DocumentRepository
 import com.example.data.GeminiOcrEngine
 import com.example.data.ImageProcessor
 import com.example.data.LibraryData
+import com.example.data.LongImageBuildOutcome
+import com.example.data.LongImageFailureKind
 import com.example.data.OcrFailureException
 import com.example.data.OcrPreferences
 import com.example.data.SignatureRepository
 import com.example.data.SignatureStroke
 import com.example.data.TesseractOcrEngine
 import com.example.model.CropQuad
+import com.example.model.LongImageExportResult
 import com.example.model.MAX_DOCUMENT_PAGES
 import com.example.model.MainTab
 import com.example.model.OcrEngine
@@ -30,6 +33,7 @@ import com.example.model.StorageStats
 import com.example.util.ArabicUtils
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -81,6 +85,12 @@ data class SafSaveRequest(
   val mimeType: String,
 )
 
+data class LongImageProgressState(
+  val isRunning: Boolean = false,
+  val currentPage: Int = 0,
+  val totalPages: Int = 0,
+)
+
 data class ScannerAppState(
   val currentTab: MainTab = MainTab.HOME,
   val screen: AppScreen = AppScreen.MainTabs,
@@ -99,6 +109,8 @@ data class ScannerAppState(
   val hasGeminiApiKey: Boolean = false,
   val ocrState: OcrUiState = OcrUiState(),
   val savedSignatures: List<SavedSignature> = emptyList(),
+  val longImageProgress: LongImageProgressState = LongImageProgressState(),
+  val longImageResult: LongImageExportResult? = null,
 ) {
   val isSelectionMode: Boolean
     get() = selectedDocIds.isNotEmpty()
@@ -144,6 +156,8 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
   private val ocrPreferences = OcrPreferences(appContext)
   private val tesseractEngine = TesseractOcrEngine(appContext)
   private var ocrJob: Job? = null
+  private var longImageJob: Job? = null
+  private val longImageCancelled = AtomicBoolean(false)
 
   private val _state = MutableStateFlow(ScannerAppState(hasGeminiApiKey = ocrPreferences.hasApiKey()))
   val state: StateFlow<ScannerAppState> = _state.asStateFlow()
@@ -179,6 +193,8 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
 
   override fun onCleared() {
     ocrJob?.cancel()
+    longImageCancelled.set(true)
+    longImageJob?.cancel()
     tesseractEngine.release()
     super.onCleared()
   }
@@ -591,13 +607,12 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     }
   }
 
-  fun onSafSaveResult(success: Boolean, isTextFile: Boolean = false) {
+  fun onSafSaveResult(success: Boolean, mimeType: String = "application/pdf") {
     val msgRes =
-      when {
-        isTextFile && success -> R.string.ocr_txt_saved_downloads
-        isTextFile && !success -> R.string.ocr_txt_save_error
-        success -> R.string.saved_to_downloads_success
-        else -> R.string.saved_to_downloads_error
+      when (mimeType) {
+        "text/plain" -> if (success) R.string.ocr_txt_saved_downloads else R.string.ocr_txt_save_error
+        "image/jpeg" -> if (success) R.string.long_image_saved_downloads else R.string.long_image_save_downloads_error
+        else -> if (success) R.string.saved_to_downloads_success else R.string.saved_to_downloads_error
       }
     emitSnackbar(appContext.getString(msgRes))
   }
@@ -1515,6 +1530,149 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
       )
     }
     emitSnackbar(appContext.getString(R.string.signature_restored_message))
+  }
+
+  // endregion
+
+  // region Long Image export (memory-safe vertical JPEG)
+
+  fun exportActiveDraftAsLongImage() {
+    val draft = _state.value.activeDraft ?: return
+    if (draft.document.pages.isEmpty()) {
+      emitSnackbar(appContext.getString(R.string.long_image_error_no_pages))
+      return
+    }
+    viewModelScope.launch {
+      val committed = persistActiveDraftInternal(draft)
+      exportDocumentLongImage(committed)
+    }
+  }
+
+  fun exportDocumentLongImage(doc: ScannedDocument) {
+    if (doc.pages.isEmpty()) {
+      _state.update { it.copy(shareSheetDocument = null) }
+      emitSnackbar(appContext.getString(R.string.long_image_error_no_pages))
+      return
+    }
+
+    longImageCancelled.set(false)
+    longImageJob?.cancel()
+    val longLabel = appContext.getString(R.string.long_image_file_label)
+
+    longImageJob =
+      viewModelScope.launch {
+        _state.update {
+          it.copy(
+            shareSheetDocument = null,
+            longImageResult = null,
+            longImageProgress =
+              LongImageProgressState(
+                isRunning = true,
+                currentPage = 1,
+                totalPages = doc.pages.size,
+              ),
+          )
+        }
+
+        val outcome =
+          repository.exportDocumentLongImage(
+            doc = doc,
+            longImageLabel = longLabel,
+            isCancelled = { longImageCancelled.get() },
+            onProgress = { current, total ->
+              _state.update {
+                it.copy(
+                  longImageProgress =
+                    LongImageProgressState(
+                      isRunning = true,
+                      currentPage = current,
+                      totalPages = total,
+                    ),
+                )
+              }
+            },
+          )
+
+        val stats = computeFullStorageStats(_state.value.documents)
+        when (outcome) {
+          is LongImageBuildOutcome.Success -> {
+            val out = outcome.output
+            _state.update {
+              it.copy(
+                storageStats = stats,
+                longImageProgress = LongImageProgressState(),
+                longImageResult =
+                  LongImageExportResult(
+                    filePath = out.file.absolutePath,
+                    displayName = out.file.name,
+                    widthPx = out.widthPx,
+                    heightPx = out.heightPx,
+                    fileSizeBytes = out.fileSizeBytes,
+                    reducedWidthFromDefault = out.reducedWidthFromDefault,
+                  ),
+              )
+            }
+          }
+          is LongImageBuildOutcome.Failure -> {
+            _state.update {
+              it.copy(
+                storageStats = stats,
+                longImageProgress = LongImageProgressState(),
+              )
+            }
+            val msg =
+              when (outcome.kind) {
+                LongImageFailureKind.NO_PAGES -> appContext.getString(R.string.long_image_error_no_pages)
+                LongImageFailureKind.MISSING_PAGE ->
+                  appContext.getString(R.string.long_image_error_missing_page, outcome.pageNumber)
+                LongImageFailureKind.TOO_LARGE -> appContext.getString(R.string.long_image_error_too_large)
+                LongImageFailureKind.CANCELLED -> appContext.getString(R.string.long_image_cancelled)
+                LongImageFailureKind.WRITE_ERROR -> appContext.getString(R.string.long_image_error_generic)
+              }
+            emitSnackbar(msg)
+          }
+        }
+      }
+  }
+
+  fun cancelLongImageExport() {
+    longImageCancelled.set(true)
+  }
+
+  fun dismissLongImageResult() {
+    _state.update { it.copy(longImageResult = null) }
+  }
+
+  fun shareLongImageResult(result: LongImageExportResult) {
+    viewModelScope.launch {
+      _directShareEvents.emit(PendingShare.SingleJpeg(result.filePath, result.displayName))
+    }
+  }
+
+  fun saveLongImageToDownloads(result: LongImageExportResult) {
+    val file = File(result.filePath)
+    if (!file.exists()) {
+      emitSnackbar(appContext.getString(R.string.long_image_save_downloads_error))
+      return
+    }
+    viewModelScope.launch {
+      _state.update { it.copy(isBusy = true) }
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val uri = repository.saveImageToDownloads(file, result.displayName)
+        _state.update { it.copy(isBusy = false) }
+        if (uri != null) {
+          emitSnackbar(
+            message = appContext.getString(R.string.long_image_saved_downloads),
+            sharePayload = PendingShare.SingleJpeg(result.filePath, result.displayName),
+          )
+        } else {
+          emitSnackbar(appContext.getString(R.string.long_image_save_downloads_error))
+        }
+      } else {
+        _state.update { it.copy(isBusy = false) }
+        _safSaveEvents.emit(SafSaveRequest(result.filePath, result.displayName, "image/jpeg"))
+      }
+    }
   }
 
   // endregion

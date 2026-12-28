@@ -625,6 +625,253 @@ object ImageProcessor {
     }
   }
 
+  /**
+   * Saves a JPEG image file into the public Downloads folder via MediaStore on Android 10+ (API 29+)
+   * with zero runtime or manifest permissions.
+   */
+  fun saveImageToPublicDownloads(
+    context: Context,
+    sourceJpeg: File,
+    displayName: String,
+  ): Uri? {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !sourceJpeg.exists()) return null
+    val resolver = context.contentResolver
+    val fileName = if (displayName.endsWith(".jpg", ignoreCase = true)) displayName else "$displayName.jpg"
+    val values =
+      ContentValues().apply {
+        put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+        put(MediaStore.Downloads.MIME_TYPE, "image/jpeg")
+        put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Ans scan")
+        put(MediaStore.Downloads.IS_PENDING, 1)
+      }
+    val itemUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return null
+    return try {
+      resolver.openOutputStream(itemUri)?.use { out ->
+        FileInputStream(sourceJpeg).use { input ->
+          input.copyTo(out)
+          out.flush()
+        }
+      } ?: run {
+        resolver.delete(itemUri, null, null)
+        return null
+      }
+      values.clear()
+      values.put(MediaStore.Downloads.IS_PENDING, 0)
+      resolver.update(itemUri, values, null, null)
+      itemUri
+    } catch (_: Exception) {
+      resolver.delete(itemUri, null, null)
+      null
+    }
+  }
+
+  /**
+   * Memory-safe vertical long image stitcher:
+   * - Reads bounds of all pages first with inJustDecodeBounds = true.
+   * - Steps output width down (1240 -> 1000 -> 800 -> 640) if total height > 30,000 px
+   *   or bitmap memory > ~80 MB (or if allocation throws OutOfMemoryError).
+   * - Decodes each page one at a time using inSampleSize targeted to the output width,
+   *   draws it onto the final Canvas with a 24 px white gap, and recycles it immediately.
+   * - Writes atomically to a .tmp file and deletes partial output on error or cancellation.
+   */
+  fun exportLongImage(
+    pageSpecs: List<ExportPageSpec>,
+    outputFile: File,
+    isCancelled: () -> Boolean,
+    onProgress: (currentPage: Int, totalPages: Int) -> Unit,
+  ): LongImageBuildOutcome {
+    if (pageSpecs.isEmpty()) {
+      return LongImageBuildOutcome.Failure(LongImageFailureKind.NO_PAGES)
+    }
+
+    val defaultWidth = 1240
+    val candidateWidths = intArrayOf(1240, 1000, 800, 640)
+    val gapPx = 24
+    val maxHeightPx = 30_000
+    val maxBitmapBytes = 80L * 1024L * 1024L
+
+    // Step 1: Read rotated bounds without allocating pixels
+    val rotatedDims = mutableListOf<Pair<Int, Int>>()
+    pageSpecs.forEachIndexed { index, spec ->
+      if (isCancelled()) return LongImageBuildOutcome.Failure(LongImageFailureKind.CANCELLED)
+      if (!spec.file.exists() || !spec.file.isFile) {
+        return LongImageBuildOutcome.Failure(LongImageFailureKind.MISSING_PAGE, index + 1)
+      }
+      val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+      BitmapFactory.decodeFile(spec.file.absolutePath, bounds)
+      if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+        return LongImageBuildOutcome.Failure(LongImageFailureKind.MISSING_PAGE, index + 1)
+      }
+      val normRot = normalizeRotation(spec.rotationDegrees)
+      val rw = if (normRot == 90 || normRot == 270) bounds.outHeight else bounds.outWidth
+      val rh = if (normRot == 90 || normRot == 270) bounds.outWidth else bounds.outHeight
+      rotatedDims.add(rw to rh)
+    }
+
+    fun computeLayout(targetW: Int): Pair<List<Int>, Int> {
+      val heights =
+        rotatedDims.map { (rw, rh) ->
+          ((targetW.toLong() * rh.toLong()) / rw.toLong().coerceAtLeast(1L)).toInt().coerceAtLeast(1)
+        }
+      val totalH = heights.sum() + gapPx * (heights.size - 1).coerceAtLeast(0)
+      return heights to totalH
+    }
+
+    // Step 2: Pick the largest width within height & memory budgets
+    val viableWidths =
+      candidateWidths.filter { w ->
+        val (_, totalH) = computeLayout(w)
+        val estimatedBytes = w.toLong() * totalH.toLong() * 4L
+        totalH in 1..maxHeightPx && estimatedBytes <= maxBitmapBytes
+      }
+
+    if (viableWidths.isEmpty()) {
+      return LongImageBuildOutcome.Failure(LongImageFailureKind.TOO_LARGE)
+    }
+
+    outputFile.parentFile?.mkdirs()
+    val tmpFile = File(outputFile.parentFile, "${outputFile.name}.tmp")
+    var outBitmap: Bitmap? = null
+    var chosenWidth = viableWidths.first()
+    var chosenHeights: List<Int> = emptyList()
+    var chosenTotalHeight = 0
+
+    for (w in viableWidths) {
+      if (isCancelled()) return LongImageBuildOutcome.Failure(LongImageFailureKind.CANCELLED)
+      val (heights, totalH) = computeLayout(w)
+      try {
+        outBitmap = Bitmap.createBitmap(w, totalH, Bitmap.Config.ARGB_8888)
+        chosenWidth = w
+        chosenHeights = heights
+        chosenTotalHeight = totalH
+        break
+      } catch (_: OutOfMemoryError) {
+        outBitmap = null
+      }
+    }
+
+    val canvasBitmap = outBitmap ?: return LongImageBuildOutcome.Failure(LongImageFailureKind.TOO_LARGE)
+
+    return try {
+      val canvas = Canvas(canvasBitmap)
+      canvas.drawColor(Color.WHITE)
+      val drawPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+      var currentY = 0f
+      for (index in pageSpecs.indices) {
+        if (isCancelled()) {
+          tmpFile.delete()
+          outputFile.delete()
+          return LongImageBuildOutcome.Failure(LongImageFailureKind.CANCELLED)
+        }
+        onProgress(index + 1, pageSpecs.size)
+
+        val spec = pageSpecs[index]
+        val targetH = chosenHeights[index]
+        val normRot = normalizeRotation(spec.rotationDegrees)
+        val raw =
+          decodeSampledForTargetWidth(spec.file, normRot, chosenWidth)
+            ?: run {
+              tmpFile.delete()
+              outputFile.delete()
+              return LongImageBuildOutcome.Failure(LongImageFailureKind.MISSING_PAGE, index + 1)
+            }
+
+        var processed: Bitmap? = null
+        try {
+          processed = transformBitmap(raw, normRot, spec.filter)
+          val destRect = RectF(0f, currentY, chosenWidth.toFloat(), currentY + targetH.toFloat())
+          canvas.drawBitmap(processed, null, destRect, drawPaint)
+        } finally {
+          if (processed != null && processed !== raw) {
+            processed.recycle()
+          }
+          raw.recycle()
+        }
+
+        currentY += targetH.toFloat()
+        if (index < pageSpecs.lastIndex) {
+          currentY += gapPx.toFloat()
+        }
+      }
+
+      if (isCancelled()) {
+        tmpFile.delete()
+        outputFile.delete()
+        return LongImageBuildOutcome.Failure(LongImageFailureKind.CANCELLED)
+      }
+
+      FileOutputStream(tmpFile).use { fos ->
+        canvasBitmap.compress(Bitmap.CompressFormat.JPEG, 90, fos)
+        fos.flush()
+      }
+
+      if (isCancelled() || !tmpFile.exists() || tmpFile.length() == 0L) {
+        tmpFile.delete()
+        outputFile.delete()
+        return LongImageBuildOutcome.Failure(
+          if (isCancelled()) LongImageFailureKind.CANCELLED else LongImageFailureKind.WRITE_ERROR
+        )
+      }
+
+      if (outputFile.exists()) outputFile.delete()
+      if (!tmpFile.renameTo(outputFile)) {
+        tmpFile.copyTo(outputFile, overwrite = true)
+        tmpFile.delete()
+      }
+
+      LongImageBuildOutcome.Success(
+        LongImageOutput(
+          file = outputFile,
+          widthPx = chosenWidth,
+          heightPx = chosenTotalHeight,
+          fileSizeBytes = outputFile.length(),
+          reducedWidthFromDefault = chosenWidth < defaultWidth,
+        )
+      )
+    } catch (_: OutOfMemoryError) {
+      tmpFile.delete()
+      outputFile.delete()
+      LongImageBuildOutcome.Failure(LongImageFailureKind.TOO_LARGE)
+    } catch (_: Exception) {
+      tmpFile.delete()
+      outputFile.delete()
+      LongImageBuildOutcome.Failure(
+        if (isCancelled()) LongImageFailureKind.CANCELLED else LongImageFailureKind.WRITE_ERROR
+      )
+    } finally {
+      canvasBitmap.recycle()
+    }
+  }
+
+  private fun decodeSampledForTargetWidth(
+    file: File,
+    normalizedRotation: Int,
+    targetWidth: Int,
+  ): Bitmap? {
+    return try {
+      val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+      BitmapFactory.decodeFile(file.absolutePath, bounds)
+      if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+      val rotatedWidth = if (normalizedRotation == 90 || normalizedRotation == 270) bounds.outHeight else bounds.outWidth
+      var sampleSize = 1
+      while (rotatedWidth / (sampleSize * 2) >= targetWidth) {
+        sampleSize *= 2
+      }
+      val opts =
+        BitmapFactory.Options().apply {
+          inSampleSize = sampleSize
+          inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+      BitmapFactory.decodeFile(file.absolutePath, opts)
+    } catch (_: OutOfMemoryError) {
+      null
+    } catch (_: Exception) {
+      null
+    }
+  }
+
   fun normalizeRotation(degrees: Int): Int {
     val mod = degrees % 360
     return if (mod < 0) mod + 360 else mod
@@ -754,3 +1001,24 @@ data class ExportPageSpec(
   val rotationDegrees: Int,
   val filter: ScanFilter,
 )
+
+enum class LongImageFailureKind {
+  NO_PAGES,
+  MISSING_PAGE,
+  TOO_LARGE,
+  CANCELLED,
+  WRITE_ERROR,
+}
+
+data class LongImageOutput(
+  val file: File,
+  val widthPx: Int,
+  val heightPx: Int,
+  val fileSizeBytes: Long,
+  val reducedWidthFromDefault: Boolean,
+)
+
+sealed interface LongImageBuildOutcome {
+  data class Success(val output: LongImageOutput) : LongImageBuildOutcome
+  data class Failure(val kind: LongImageFailureKind, val pageNumber: Int = 0) : LongImageBuildOutcome
+}

@@ -321,6 +321,25 @@
     <string name="signature_sign_latest_doc">توقيع آخر مستند</string>
     <string name="signature_no_doc_hint">يمكنك حفظ توقيعاتك هنا لاستخدامها لاحقاً من قائمة خيارات أي مستند.</string>
 
+    <!-- Long Image Export -->
+    <string name="long_image_action">صورة طويلة</string>
+    <string name="long_image_file_label">صورة طويلة</string>
+    <string name="long_image_progress_title">جارٍ إنشاء الصورة الطويلة</string>
+    <string name="long_image_progress_format">بجمع الصفحة %1$d من %2$d</string>
+    <string name="long_image_result_title">الصورة الطويلة جاهزة</string>
+    <string name="long_image_dimensions_format">%1$d × %2$d بكسل</string>
+    <string name="long_image_reduced_width_note">تم تقليل العرض تلقائياً إلى %1$d بكسل ليناسب الذاكرة المتاحة</string>
+    <string name="long_image_done">تم</string>
+    <string name="long_image_saved_downloads">تم حفظ الصورة الطويلة في مجلد التنزيلات</string>
+    <string name="long_image_save_downloads_error">تعذّر حفظ الصورة الطويلة في التنزيلات</string>
+    <string name="long_image_cancelled">تم إلغاء إنشاء الصورة الطويلة</string>
+    <string name="long_image_error_no_pages">لا توجد صفحات في هذا المستند لتجميعها</string>
+    <string name="long_image_error_missing_page">تعذّر قراءة ملف الصفحة رقم %1$d</string>
+    <string name="long_image_error_too_large">المستند طويل جداً ولا يمكن تجميعه في صورة واحدة ضمن حدود الذاكرة</string>
+    <string name="long_image_error_generic">تعذّر إنشاء الصورة الطويلة. يرجى المحاولة مرة أخرى.</string>
+    <string name="long_image_preview_cd">معاينة الصورة الطويلة</string>
+    <string name="share_single_jpg_chooser">مشاركة الصورة الطويلة</string>
+
     <!-- Accessibility / Sharing -->
     <string name="share_pdf_chooser">مشاركة ملف PDF</string>
     <string name="share_jpg_chooser">مشاركة صور JPG</string>

@@ -48,6 +48,7 @@ import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.TextSnippet
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.ViewAgenda
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.KeyboardArrowLeft
@@ -129,6 +130,7 @@ fun DocumentViewerScreen(
   onOcrClick: (Int) -> Unit,
   onSignatureClick: (Int) -> Unit,
   onUndoSignatureRequest: (Int) -> Unit,
+  onExportLongImageClick: () -> Unit,
   onShareClick: () -> Unit,
   onSavePdfClick: () -> Unit,
 ) {
@@ -266,6 +268,15 @@ fun DocumentViewerScreen(
                   },
                 )
               }
+              DropdownMenuItem(
+                text = { Text(stringResource(R.string.long_image_action)) },
+                leadingIcon = { Icon(Icons.Outlined.ViewAgenda, contentDescription = null) },
+                enabled = doc.pages.isNotEmpty(),
+                onClick = {
+                  showOverflowMenu = false
+                  onExportLongImageClick()
+                },
+              )
               DropdownMenuItem(
                 text = { Text(stringResource(R.string.save_to_library)) },
                 leadingIcon = { Icon(Icons.Outlined.Save, contentDescription = null) },

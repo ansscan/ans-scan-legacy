@@ -436,6 +436,44 @@ class DocumentRepository(private val context: Context) {
       txtFile to mediaUri
     }
 
+  suspend fun exportDocumentLongImage(
+    doc: ScannedDocument,
+    longImageLabel: String,
+    isCancelled: () -> Boolean,
+    onProgress: (currentPage: Int, totalPages: Int) -> Unit,
+  ): LongImageBuildOutcome =
+    withContext(Dispatchers.IO) {
+      if (doc.pages.isEmpty()) {
+        return@withContext LongImageBuildOutcome.Failure(LongImageFailureKind.NO_PAGES)
+      }
+      exportsDir.mkdirs()
+      val safeDocName = ArabicUtils.sanitizeFileName(doc.name, "document")
+      val datePart = ArabicUtils.formatArabicDate(System.currentTimeMillis())
+      val rawFileBase = ArabicUtils.sanitizeFileName("$safeDocName - $longImageLabel $datePart", "long_image")
+      val outputFile = uniqueExportFile(exportsDir, rawFileBase, "jpg")
+
+      val specs =
+        doc.pages.map { page ->
+          ExportPageSpec(
+            file = pageFile(doc.id, page.fileName),
+            rotationDegrees = page.rotationDegrees,
+            filter = page.effectiveFilter(doc.filter),
+          )
+        }
+
+      ImageProcessor.exportLongImage(
+        pageSpecs = specs,
+        outputFile = outputFile,
+        isCancelled = isCancelled,
+        onProgress = onProgress,
+      )
+    }
+
+  suspend fun saveImageToDownloads(sourceFile: File, displayName: String): Uri? =
+    withContext(Dispatchers.IO) {
+      ImageProcessor.saveImageToPublicDownloads(context, sourceFile, displayName)
+    }
+
   suspend fun exportDocumentJpegs(doc: ScannedDocument): List<File> =
     withContext(Dispatchers.IO) {
       exportsDir.mkdirs()

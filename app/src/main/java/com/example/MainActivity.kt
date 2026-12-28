@@ -97,6 +97,8 @@ import com.example.ui.SafSaveRequest
 import com.example.ui.ScannerViewModel
 import com.example.ui.components.ChooseFolderDialog
 import com.example.ui.components.ConfirmActionDialog
+import com.example.ui.components.LongImageProgressDialog
+import com.example.ui.components.LongImageResultSheet
 import com.example.ui.components.ShareExportSheet
 import com.example.ui.components.TextInputDialog
 import com.example.ui.screens.CropScreen
@@ -196,7 +198,7 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
   }
 
   // Android 7-9 SAF fallback (zero storage permission needed)
-  val handleSafResult: (Uri?, Boolean) -> Unit = { destUri, isTextFile ->
+  val handleSafResult: (Uri?, String) -> Unit = { destUri, mimeType ->
     val req = pendingSafRequest
     pendingSafRequest = null
     if (destUri != null && req != null) {
@@ -213,7 +215,7 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
         } catch (_: Exception) {
           false
         }
-      viewModel.onSafSaveResult(ok, isTextFile = isTextFile)
+      viewModel.onSafSaveResult(ok, mimeType = mimeType)
     }
   }
 
@@ -221,23 +223,30 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
     rememberLauncherForActivityResult(
       contract = ActivityResultContracts.CreateDocument("application/pdf")
     ) { destUri ->
-      handleSafResult(destUri, false)
+      handleSafResult(destUri, "application/pdf")
     }
 
   val safTxtLauncher =
     rememberLauncherForActivityResult(
       contract = ActivityResultContracts.CreateDocument("text/plain")
     ) { destUri ->
-      handleSafResult(destUri, true)
+      handleSafResult(destUri, "text/plain")
+    }
+
+  val safImageLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.CreateDocument("image/jpeg")
+    ) { destUri ->
+      handleSafResult(destUri, "image/jpeg")
     }
 
   LaunchedEffect(viewModel) {
     viewModel.safSaveEvents.collect { request ->
       pendingSafRequest = request
-      if (request.mimeType == "text/plain") {
-        safTxtLauncher.launch(request.suggestedFileName)
-      } else {
-        safPdfLauncher.launch(request.suggestedFileName)
+      when (request.mimeType) {
+        "text/plain" -> safTxtLauncher.launch(request.suggestedFileName)
+        "image/jpeg" -> safImageLauncher.launch(request.suggestedFileName)
+        else -> safPdfLauncher.launch(request.suggestedFileName)
       }
     }
   }
@@ -660,6 +669,7 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
             onOcrClick = viewModel::openOcrScreen,
             onSignatureClick = viewModel::openSignaturePadForPage,
             onUndoSignatureRequest = { idx -> activeDialog = ActiveDialog.ConfirmUndoSignature(idx) },
+            onExportLongImageClick = viewModel::exportActiveDraftAsLongImage,
             onShareClick = { viewModel.saveActiveDraftAndOpenShareSheet(buildPdfFirst = false) },
             onSavePdfClick = { viewModel.saveActiveDraftAndOpenShareSheet(buildPdfFirst = true) },
           )
@@ -811,6 +821,26 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
       onShareAsImages = { viewModel.shareDocumentAsImages(shareDoc) },
       onExportSeparatePdfs = { viewModel.exportDocumentSeparatePdfsAndShare(shareDoc) },
       onSaveToDownloads = { viewModel.saveDocumentPdfToDownloads(shareDoc) },
+      onExportLongImage = { viewModel.exportDocumentLongImage(shareDoc) },
+    )
+  }
+
+  // Long image export progress dialog
+  if (state.longImageProgress.isRunning) {
+    LongImageProgressDialog(
+      currentPage = state.longImageProgress.currentPage,
+      totalPages = state.longImageProgress.totalPages,
+      onCancel = viewModel::cancelLongImageExport,
+    )
+  }
+
+  // Long image export result sheet
+  state.longImageResult?.let { longResult ->
+    LongImageResultSheet(
+      result = longResult,
+      onDismiss = viewModel::dismissLongImageResult,
+      onShare = { viewModel.shareLongImageResult(longResult) },
+      onSaveToDownloads = { viewModel.saveLongImageToDownloads(longResult) },
     )
   }
 
@@ -1200,6 +1230,22 @@ private fun launchShareIntent(context: Context, payload: PendingShare): Boolean 
           }
         context.startActivity(
           Intent.createChooser(intent, context.getString(R.string.share_jpg_chooser))
+        )
+        true
+      }
+      is PendingShare.SingleJpeg -> {
+        val file = File(payload.filePath)
+        if (!file.exists()) return false
+        val uri = FileProvider.getUriForFile(context, authority, file)
+        val intent =
+          Intent(Intent.ACTION_SEND).apply {
+            type = "image/jpeg"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_TITLE, payload.displayName)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+          }
+        context.startActivity(
+          Intent.createChooser(intent, context.getString(R.string.share_single_jpg_chooser))
         )
         true
       }
