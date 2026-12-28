@@ -506,6 +506,46 @@ object ImageProcessor {
     }
   }
 
+  /**
+   * Saves a UTF-8 text file into the public Downloads folder via MediaStore on Android 10+ (API 29+)
+   * with zero runtime or manifest permissions.
+   */
+  fun saveTextToPublicDownloads(
+    context: Context,
+    sourceTxt: File,
+    displayName: String,
+  ): Uri? {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !sourceTxt.exists()) return null
+    val resolver = context.contentResolver
+    val fileName = if (displayName.endsWith(".txt", ignoreCase = true)) displayName else "$displayName.txt"
+    val values =
+      ContentValues().apply {
+        put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+        put(MediaStore.Downloads.MIME_TYPE, "text/plain")
+        put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Ans scan")
+        put(MediaStore.Downloads.IS_PENDING, 1)
+      }
+    val itemUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return null
+    return try {
+      resolver.openOutputStream(itemUri)?.use { out ->
+        FileInputStream(sourceTxt).use { input ->
+          input.copyTo(out)
+          out.flush()
+        }
+      } ?: run {
+        resolver.delete(itemUri, null, null)
+        return null
+      }
+      values.clear()
+      values.put(MediaStore.Downloads.IS_PENDING, 0)
+      resolver.update(itemUri, values, null, null)
+      itemUri
+    } catch (_: Exception) {
+      resolver.delete(itemUri, null, null)
+      null
+    }
+  }
+
   fun normalizeRotation(degrees: Int): Int {
     val mod = degrees % 360
     return if (mod < 0) mod + 360 else mod

@@ -78,6 +78,7 @@
     <string name="toggle_thumbnails">عرض الشريط المصغّر</string>
     <string name="viewer_action_add">إضافة</string>
     <string name="viewer_action_edit">تحرير</string>
+    <string name="viewer_action_ocr">استخراج النص</string>
     <string name="viewer_action_share">مشاركة</string>
     <string name="viewer_action_save_pdf">حفظ PDF</string>
     <string name="save_pdf">حفظ PDF</string>
@@ -212,9 +213,9 @@
 
     <!-- Me / About / Storage -->
     <string name="about_version">الإصدار %1$s</string>
-    <string name="about_description">ماسح مستندات بسيط وسريع يعمل بالكامل دون اتصال بالإنترنت. جميع صورك ومستنداتك تُحفظ محلياً على جهازك فقط: بدون حسابات، بدون إعلانات، بدون علامات مائية، بدون تحليلات، وبدون إذن إنترنت.</string>
+    <string name="about_description">ماسح مستندات بسيط وسريع يعمل بالكامل دون اتصال بالإنترنت. جميع صورك ومستنداتك تُحفظ محلياً على جهازك فقط: بدون حسابات، بدون إعلانات، بدون علامات مائية، وبدون تحليلات. إذن الإنترنت يُستخدم فقط عند اختيارك الصريح لخيار «استخراج النص أونلاين» بمفتاحك الخاص.</string>
     <string name="about_font_credit">الخط المستخدم: Cairo من Google Fonts (رخصة SIL Open Font License 1.1 المضمنة داخل التطبيق).</string>
-    <string name="me_offline_badge">يعمل 100% دون إنترنت</string>
+    <string name="me_offline_badge">يعمل دون إنترنت • خصوصية كاملة</string>
     <string name="me_privacy_title">الخصوصية والتطبيق</string>
     <string name="storage_documents_label">عدد المستندات</string>
     <string name="storage_pages_label">إجمالي الصفحات</string>
@@ -226,6 +227,57 @@
     <string name="kb_unit">%1$s ك.ب</string>
     <string name="mb_unit">%1$s م.ب</string>
     <string name="gb_unit">%1$s ج.ب</string>
+
+    <!-- OCR -->
+    <string name="ocr_title">استخراج النص</string>
+    <string name="ocr_engine_label">محرك الاستخراج</string>
+    <string name="ocr_engine_offline">على الجهاز (بدون إنترنت)</string>
+    <string name="ocr_engine_online">أونلاين</string>
+    <string name="ocr_range_label">نطاق الصفحات</string>
+    <string name="ocr_range_current">الصفحة الحالية</string>
+    <string name="ocr_range_all">كل الصفحات</string>
+    <string name="ocr_start_button">استخراج</string>
+    <string name="ocr_progress_format">الصفحة %1$d من %2$d</string>
+    <string name="ocr_preparing_engine">جارٍ تجهيز محرك الاستخراج…</string>
+    <string name="ocr_cancelled_message">تم إلغاء استخراج النص</string>
+    <string name="ocr_empty_result">مفيش نص واضح في الصفحة دي</string>
+    <string name="ocr_copy">نسخ</string>
+    <string name="ocr_copied_message">تم نسخ النص</string>
+    <string name="ocr_save_txt">حفظ كملف نصي</string>
+    <string name="ocr_txt_saved_message">تم حفظ الملف النصي</string>
+    <string name="ocr_txt_saved_downloads">تم حفظ الملف النصي في مجلد التنزيلات</string>
+    <string name="ocr_txt_save_error">تعذّر حفظ الملف النصي</string>
+    <string name="ocr_meta_format">المحرك: %1$s • المدة: %2$s ثانية</string>
+    <string name="ocr_online_key_missing">لا يوجد مفتاح API محفوظ. أضف مفتاحك المجاني من صفحة «أنا» ثم أعد المحاولة.</string>
+    <string name="ocr_go_to_key_settings">الانتقال إلى «أنا» لإضافة المفتاح</string>
+    <string name="ocr_error_tessdata_missing">ملفات اللغة العربية أو الإنجليزية غير موجودة أو تالفة داخل التطبيق.</string>
+    <string name="ocr_error_tesseract_init">تعذّر تشغيل محرك Tesseract على الجهاز.</string>
+    <string name="ocr_error_bitmap_load">تعذّر قراءة صورة الصفحة.</string>
+    <string name="ocr_error_invalid_key">مفتاح API غير صالح أو لا يملك الصلاحية. تحقق منه في صفحة «أنا».</string>
+    <string name="ocr_error_quota">تم تجاوز حد الاستخدام المسموح به للمفتاح. حاول لاحقاً أو استخدم الاستخراج على الجهاز.</string>
+    <string name="ocr_error_no_connection">لا يوجد اتصال بالإنترنت أو تعذّر الوصول للخدمة.</string>
+    <string name="ocr_error_server_format">حدث خطأ من الخدمة (رمز %1$d).</string>
+    <string name="ocr_error_generic">تعذّر استخراج النص. يرجى المحاولة مرة أخرى.</string>
+    <string name="ocr_page_heading">صفحة %1$d</string>
+    <string name="ocr_share_text_chooser">مشاركة النص المستخرج</string>
+    <string name="ocr_share_txt_chooser">مشاركة الملف النصي</string>
+
+    <!-- Online OCR settings in Me -->
+    <string name="online_ocr_card_title">استخراج النص أونلاين</string>
+    <string name="online_ocr_card_desc">يحتاج هذا الخيار إلى مفتاح مجاني من Google AI Studio. أما الاستخراج على الجهاز فلا يحتاج أي مفتاح ويعمل بالكامل بدون إنترنت.</string>
+    <string name="online_ocr_key_label">مفتاح Gemini API</string>
+    <string name="online_ocr_save_key">حفظ المفتاح</string>
+    <string name="online_ocr_delete_key">حذف المفتاح</string>
+    <string name="online_ocr_status_saved">مفتاح محفوظ</string>
+    <string name="online_ocr_status_missing">مفيش مفتاح</string>
+    <string name="online_ocr_key_saved_toast">تم حفظ المفتاح محلياً على الجهاز</string>
+    <string name="online_ocr_key_deleted_toast">تم حذف المفتاح</string>
+    <string name="online_ocr_get_key_link">الحصول على مفتاح مجاني من Google AI Studio</string>
+    <string name="online_ocr_show_key">إظهار المفتاح</string>
+    <string name="online_ocr_hide_key">إخفاء المفتاح</string>
+    <string name="confirm_delete_key_title">حذف المفتاح؟</string>
+    <string name="confirm_delete_key_message">سيتم حذف مفتاح Gemini API المحفوظ على هذا الجهاز.</string>
+    <string name="open_link_error">لا يوجد متصفح متاح لفتح الرابط</string>
 
     <!-- Accessibility / Sharing -->
     <string name="share_pdf_chooser">مشاركة ملف PDF</string>

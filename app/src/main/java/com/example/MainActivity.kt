@@ -1,9 +1,13 @@
 package com.example
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -88,7 +92,7 @@ import com.example.model.PendingShare
 import com.example.model.ScanLaunchMode
 import com.example.model.ScannedDocument
 import com.example.ui.AppScreen
-import com.example.ui.SafPdfSaveRequest
+import com.example.ui.SafSaveRequest
 import com.example.ui.ScannerViewModel
 import com.example.ui.components.ChooseFolderDialog
 import com.example.ui.components.ConfirmActionDialog
@@ -100,6 +104,7 @@ import com.example.ui.screens.FilesTab
 import com.example.ui.screens.HomeDashboardTab
 import com.example.ui.screens.IdCardScreen
 import com.example.ui.screens.MeTab
+import com.example.ui.screens.OcrScreen
 import com.example.ui.screens.ToolsTab
 import com.example.ui.theme.AnsScanTheme
 import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
@@ -122,6 +127,7 @@ private sealed interface ActiveDialog {
   data class ConfirmRestoreOriginal(val pageIndex: Int) : ActiveDialog
   data object ConfirmDiscardDraft : ActiveDialog
   data object ConfirmClearExports : ActiveDialog
+  data object ConfirmDeleteApiKey : ActiveDialog
 }
 
 class MainActivity : ComponentActivity() {
@@ -151,7 +157,7 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
   var dialogError by remember { mutableStateOf<String?>(null) }
   var pendingScanMode by remember { mutableStateOf(ScanLaunchMode.NEW_DOCUMENT) }
   var pendingIdCardPickSide by remember { mutableStateOf(IdCardSide.FRONT) }
-  var pendingSafRequest by remember { mutableStateOf<SafPdfSaveRequest?>(null) }
+  var pendingSafRequest by remember { mutableStateOf<SafSaveRequest?>(null) }
 
   val shareLabel = stringResource(R.string.share)
 
@@ -185,34 +191,49 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
   }
 
   // Android 7-9 SAF fallback (zero storage permission needed)
+  val handleSafResult: (Uri?, Boolean) -> Unit = { destUri, isTextFile ->
+    val req = pendingSafRequest
+    pendingSafRequest = null
+    if (destUri != null && req != null) {
+      val ok =
+        try {
+          val src = File(req.sourceFilePath)
+          context.contentResolver.openOutputStream(destUri)?.use { out ->
+            FileInputStream(src).use { input ->
+              input.copyTo(out)
+              out.flush()
+            }
+          }
+          true
+        } catch (_: Exception) {
+          false
+        }
+      viewModel.onSafSaveResult(ok, isTextFile = isTextFile)
+    }
+  }
+
   val safPdfLauncher =
     rememberLauncherForActivityResult(
       contract = ActivityResultContracts.CreateDocument("application/pdf")
     ) { destUri ->
-      val req = pendingSafRequest
-      pendingSafRequest = null
-      if (destUri != null && req != null) {
-        val ok =
-          try {
-            val src = File(req.sourceFilePath)
-            context.contentResolver.openOutputStream(destUri)?.use { out ->
-              FileInputStream(src).use { input ->
-                input.copyTo(out)
-                out.flush()
-              }
-            }
-            true
-          } catch (_: Exception) {
-            false
-          }
-        viewModel.onSafSaveResult(ok)
-      }
+      handleSafResult(destUri, false)
+    }
+
+  val safTxtLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.CreateDocument("text/plain")
+    ) { destUri ->
+      handleSafResult(destUri, true)
     }
 
   LaunchedEffect(viewModel) {
     viewModel.safSaveEvents.collect { request ->
       pendingSafRequest = request
-      safPdfLauncher.launch(request.suggestedFileName)
+      if (request.mimeType == "text/plain") {
+        safTxtLauncher.launch(request.suggestedFileName)
+      } else {
+        safPdfLauncher.launch(request.suggestedFileName)
+      }
     }
   }
 
@@ -565,6 +586,26 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
                 MeTab(
                   versionName = BuildConfig.VERSION_NAME,
                   stats = state.storageStats,
+                  hasApiKey = state.hasGeminiApiKey,
+                  onSaveApiKey = viewModel::saveGeminiApiKey,
+                  onDeleteApiKeyRequest = { activeDialog = ActiveDialog.ConfirmDeleteApiKey },
+                  onOpenAiStudioLink = {
+                    val launched =
+                      try {
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/apikey"))
+                        context.startActivity(intent)
+                        true
+                      } catch (_: Exception) {
+                        false
+                      }
+                    if (!launched) {
+                      Toast.makeText(
+                        context,
+                        context.getString(R.string.open_link_error),
+                        Toast.LENGTH_SHORT,
+                      ).show()
+                    }
+                  },
                   onClearExportsRequest = { activeDialog = ActiveDialog.ConfirmClearExports },
                 )
               }
@@ -609,6 +650,7 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
               activeDialog = ActiveDialog.ConfirmDeleteDocument(draft.document)
             },
             onSaveLibraryClick = viewModel::saveActiveDraftAndExit,
+            onOcrClick = viewModel::openOcrScreen,
             onShareClick = { viewModel.saveActiveDraftAndOpenShareSheet(buildPdfFirst = false) },
             onSavePdfClick = { viewModel.saveActiveDraftAndOpenShareSheet(buildPdfFirst = true) },
           )
@@ -629,6 +671,35 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
             onApplyCrop = { quad, rotation ->
               viewModel.applyPerspectiveCrop(screen.pageIndex, quad, rotation)
             },
+          )
+        }
+      }
+
+      is AppScreen.Ocr -> {
+        val draft = state.activeDraft
+        if (draft != null) {
+          OcrScreen(
+            documentName = draft.document.name,
+            pageIndex = screen.pageIndex,
+            totalDocumentPages = draft.document.pageCount,
+            ocrState = state.ocrState,
+            hasGeminiApiKey = state.hasGeminiApiKey,
+            snackbarHostState = snackbarHostState,
+            onBackClick = { viewModel.closeOcrScreen(screen.pageIndex) },
+            onEngineSelected = viewModel::setOcrEngine,
+            onRangeSelected = viewModel::setOcrRange,
+            onStartOcr = { viewModel.startOcr(screen.pageIndex) },
+            onCancelOcr = viewModel::cancelOcr,
+            onOpenKeySettings = viewModel::openKeySettingsFromOcr,
+            onCopyText = { text ->
+              val clipboard =
+                context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+              clipboard?.setPrimaryClip(ClipData.newPlainText(draft.document.name, text))
+              viewModel.notifyTextCopied()
+            },
+            onShareText = viewModel::shareOcrPlainText,
+            onSaveTextFile = viewModel::saveOcrTextFile,
+            onSaveTextToDownloads = viewModel::saveOcrTextToDownloads,
           )
         }
       }
@@ -883,6 +954,19 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
       )
     }
 
+    ActiveDialog.ConfirmDeleteApiKey -> {
+      ConfirmActionDialog(
+        title = stringResource(R.string.confirm_delete_key_title),
+        message = stringResource(R.string.confirm_delete_key_message),
+        confirmLabel = stringResource(R.string.delete),
+        onDismiss = { activeDialog = null },
+        onConfirm = {
+          activeDialog = null
+          viewModel.deleteGeminiApiKey()
+        },
+      )
+    }
+
     null -> Unit
   }
 }
@@ -1033,6 +1117,34 @@ private fun launchShareIntent(context: Context, payload: PendingShare): Boolean 
           }
         context.startActivity(
           Intent.createChooser(intent, context.getString(R.string.share_jpg_chooser))
+        )
+        true
+      }
+      is PendingShare.TextFile -> {
+        val file = File(payload.filePath)
+        if (!file.exists()) return false
+        val uri = FileProvider.getUriForFile(context, authority, file)
+        val intent =
+          Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_TITLE, payload.displayName)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+          }
+        context.startActivity(
+          Intent.createChooser(intent, context.getString(R.string.ocr_share_txt_chooser))
+        )
+        true
+      }
+      is PendingShare.PlainText -> {
+        val intent =
+          Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, payload.text)
+            putExtra(Intent.EXTRA_SUBJECT, payload.displayName)
+          }
+        context.startActivity(
+          Intent.createChooser(intent, context.getString(R.string.ocr_share_text_chooser))
         )
         true
       }

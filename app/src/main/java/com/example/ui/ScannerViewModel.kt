@@ -7,10 +7,19 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
 import com.example.data.DocumentRepository
+import com.example.data.GeminiOcrEngine
+import com.example.data.ImageProcessor
 import com.example.data.LibraryData
+import com.example.data.OcrFailureException
+import com.example.data.OcrPreferences
+import com.example.data.TesseractOcrEngine
 import com.example.model.CropQuad
 import com.example.model.MAX_DOCUMENT_PAGES
 import com.example.model.MainTab
+import com.example.model.OcrEngine
+import com.example.model.OcrPageResult
+import com.example.model.OcrRange
+import com.example.model.OcrRunResult
 import com.example.model.PendingShare
 import com.example.model.ScanFilter
 import com.example.model.ScannedDocument
@@ -18,6 +27,10 @@ import com.example.model.StorageStats
 import com.example.util.ArabicUtils
 import java.io.File
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -26,13 +39,25 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 sealed interface AppScreen {
   data object MainTabs : AppScreen
   data class DocumentViewer(val pageIndex: Int = 0) : AppScreen
   data class CropPage(val pageIndex: Int) : AppScreen
+  data class Ocr(val pageIndex: Int) : AppScreen
   data object IdCardComposer : AppScreen
 }
+
+data class OcrUiState(
+  val selectedEngine: OcrEngine = OcrEngine.ON_DEVICE,
+  val selectedRange: OcrRange = OcrRange.CURRENT_PAGE,
+  val isRunning: Boolean = false,
+  val currentPage: Int = 0,
+  val totalPages: Int = 0,
+  val result: OcrRunResult? = null,
+  val errorMessage: String? = null,
+)
 
 data class ActiveDraft(
   val document: ScannedDocument,
@@ -45,9 +70,10 @@ data class SnackbarEvent(
   val sharePayload: PendingShare? = null,
 )
 
-data class SafPdfSaveRequest(
+data class SafSaveRequest(
   val sourceFilePath: String,
   val suggestedFileName: String,
+  val mimeType: String,
 )
 
 data class ScannerAppState(
@@ -65,6 +91,8 @@ data class ScannerAppState(
   val idCardFrontUri: Uri? = null,
   val idCardBackUri: Uri? = null,
   val storageStats: StorageStats = StorageStats(),
+  val hasGeminiApiKey: Boolean = false,
+  val ocrState: OcrUiState = OcrUiState(),
 ) {
   val isSelectionMode: Boolean
     get() = selectedDocIds.isNotEmpty()
@@ -106,8 +134,11 @@ data class ScannerAppState(
 class ScannerViewModel(application: Application) : AndroidViewModel(application) {
   private val appContext = application.applicationContext
   private val repository = DocumentRepository(appContext)
+  private val ocrPreferences = OcrPreferences(appContext)
+  private val tesseractEngine = TesseractOcrEngine(appContext)
+  private var ocrJob: Job? = null
 
-  private val _state = MutableStateFlow(ScannerAppState())
+  private val _state = MutableStateFlow(ScannerAppState(hasGeminiApiKey = ocrPreferences.hasApiKey()))
   val state: StateFlow<ScannerAppState> = _state.asStateFlow()
 
   private val _snackbarEvents = MutableSharedFlow<SnackbarEvent>(extraBufferCapacity = 6)
@@ -116,8 +147,8 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
   private val _directShareEvents = MutableSharedFlow<PendingShare>(extraBufferCapacity = 4)
   val directShareEvents: SharedFlow<PendingShare> = _directShareEvents.asSharedFlow()
 
-  private val _safSaveEvents = MutableSharedFlow<SafPdfSaveRequest>(extraBufferCapacity = 2)
-  val safSaveEvents: SharedFlow<SafPdfSaveRequest> = _safSaveEvents.asSharedFlow()
+  private val _safSaveEvents = MutableSharedFlow<SafSaveRequest>(extraBufferCapacity = 2)
+  val safSaveEvents: SharedFlow<SafSaveRequest> = _safSaveEvents.asSharedFlow()
 
   init {
     viewModelScope.launch {
@@ -130,9 +161,16 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
           documents = library.documents,
           folders = library.folders,
           storageStats = stats,
+          hasGeminiApiKey = ocrPreferences.hasApiKey(),
         )
       }
     }
+  }
+
+  override fun onCleared() {
+    ocrJob?.cancel()
+    tesseractEngine.release()
+    super.onCleared()
   }
 
   fun pageFile(docId: String, fileName: String): File = repository.pageFile(docId, fileName)
@@ -528,7 +566,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         _state.update { it.copy(isBusy = false, storageStats = stats) }
         if (pdfFile != null) {
           val safeName = ArabicUtils.sanitizeFileName(doc.name, "document") + ".pdf"
-          _safSaveEvents.emit(SafPdfSaveRequest(pdfFile.absolutePath, safeName))
+          _safSaveEvents.emit(SafSaveRequest(pdfFile.absolutePath, safeName, "application/pdf"))
         } else {
           emitSnackbar(appContext.getString(R.string.saved_to_downloads_error))
         }
@@ -536,12 +574,15 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     }
   }
 
-  fun onSafSaveResult(success: Boolean) {
-    emitSnackbar(
-      appContext.getString(
-        if (success) R.string.saved_to_downloads_success else R.string.saved_to_downloads_error
-      )
-    )
+  fun onSafSaveResult(success: Boolean, isTextFile: Boolean = false) {
+    val msgRes =
+      when {
+        isTextFile && success -> R.string.ocr_txt_saved_downloads
+        isTextFile && !success -> R.string.ocr_txt_save_error
+        success -> R.string.saved_to_downloads_success
+        else -> R.string.saved_to_downloads_error
+      }
+    emitSnackbar(appContext.getString(msgRes))
   }
 
   // endregion
@@ -963,6 +1004,294 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
       )
     }
     return committed
+  }
+
+  // endregion
+
+  // region OCR & Online API Key settings
+
+  fun saveGeminiApiKey(rawKey: String) {
+    val trimmed = rawKey.trim()
+    if (trimmed.isEmpty()) return
+    ocrPreferences.saveApiKey(trimmed)
+    _state.update { it.copy(hasGeminiApiKey = ocrPreferences.hasApiKey()) }
+    emitSnackbar(appContext.getString(R.string.online_ocr_key_saved_toast))
+  }
+
+  fun deleteGeminiApiKey() {
+    ocrPreferences.clearApiKey()
+    _state.update { it.copy(hasGeminiApiKey = false) }
+    emitSnackbar(appContext.getString(R.string.online_ocr_key_deleted_toast))
+  }
+
+  fun openOcrScreen(pageIndex: Int) {
+    val draft = _state.value.activeDraft ?: return
+    if (draft.document.pages.isEmpty()) return
+    val safeIndex = pageIndex.coerceIn(0, draft.document.pages.lastIndex)
+    ocrJob?.cancel()
+    _state.update {
+      it.copy(
+        screen = AppScreen.Ocr(safeIndex),
+        hasGeminiApiKey = ocrPreferences.hasApiKey(),
+        ocrState = OcrUiState(selectedEngine = draft.document.ocrEngine),
+      )
+    }
+  }
+
+  fun closeOcrScreen(pageIndex: Int) {
+    cancelOcrInternal(showToast = false)
+    _state.update {
+      it.copy(
+        screen = AppScreen.DocumentViewer(pageIndex),
+        ocrState = it.ocrState.copy(isRunning = false),
+      )
+    }
+  }
+
+  fun openKeySettingsFromOcr() {
+    cancelOcrInternal(showToast = false)
+    _state.update {
+      it.copy(
+        currentTab = MainTab.ME,
+        screen = AppScreen.MainTabs,
+        ocrState = it.ocrState.copy(isRunning = false),
+      )
+    }
+    refreshStorageStats()
+  }
+
+  fun setOcrEngine(engine: OcrEngine) {
+    _state.update { current ->
+      val draft = current.activeDraft
+      val updatedDraft =
+        draft?.copy(
+          document = draft.document.copy(ocrEngine = engine),
+          hasUnsavedChanges = if (draft.isNewDocument) draft.hasUnsavedChanges else draft.hasUnsavedChanges,
+        )
+      val updatedDocs =
+        if (draft != null && !draft.isNewDocument) {
+          current.documents.map { if (it.id == draft.document.id) it.copy(ocrEngine = engine) else it }
+        } else {
+          current.documents
+        }
+      current.copy(
+        documents = updatedDocs,
+        activeDraft = updatedDraft,
+        ocrState = current.ocrState.copy(selectedEngine = engine, errorMessage = null),
+      )
+    }
+    if (_state.value.activeDraft?.isNewDocument == false) {
+      persistLibrary()
+    }
+  }
+
+  fun setOcrRange(range: OcrRange) {
+    _state.update {
+      it.copy(ocrState = it.ocrState.copy(selectedRange = range, errorMessage = null))
+    }
+  }
+
+  fun startOcr(currentPageIndex: Int) {
+    val draft = _state.value.activeDraft ?: return
+    val doc = draft.document
+    if (doc.pages.isEmpty()) return
+
+    val ocrCfg = _state.value.ocrState
+    val engine = ocrCfg.selectedEngine
+    val apiKey = if (engine == OcrEngine.ONLINE) ocrPreferences.getApiKey().orEmpty() else ""
+    if (engine == OcrEngine.ONLINE && apiKey.isEmpty()) {
+      _state.update {
+        it.copy(
+          hasGeminiApiKey = false,
+          ocrState =
+            it.ocrState.copy(
+              errorMessage = appContext.getString(R.string.ocr_online_key_missing),
+            ),
+        )
+      }
+      return
+    }
+
+    val targetIndices =
+      if (ocrCfg.selectedRange == OcrRange.CURRENT_PAGE) {
+        listOf(currentPageIndex.coerceIn(0, doc.pages.lastIndex))
+      } else {
+        doc.pages.indices.toList()
+      }
+
+    ocrJob?.cancel()
+    ocrJob =
+      viewModelScope.launch {
+        _state.update {
+          it.copy(
+            ocrState =
+              it.ocrState.copy(
+                isRunning = true,
+                currentPage = if (engine == OcrEngine.ON_DEVICE) 0 else 1,
+                totalPages = targetIndices.size,
+                result = null,
+                errorMessage = null,
+              ),
+          )
+        }
+
+        val startTime = System.currentTimeMillis()
+        val pageResults = mutableListOf<OcrPageResult>()
+
+        try {
+          withContext(Dispatchers.IO) {
+            if (engine == OcrEngine.ON_DEVICE) {
+              tesseractEngine.prepare()
+            }
+
+            targetIndices.forEachIndexed { pos, idx ->
+              ensureActive()
+              val page = doc.pages[idx]
+              val file = repository.pageFile(doc.id, page.fileName)
+              _state.update {
+                it.copy(
+                  ocrState = it.ocrState.copy(currentPage = pos + 1, totalPages = targetIndices.size),
+                )
+              }
+              val bitmap =
+                ImageProcessor.loadProcessedBitmap(
+                  file = file,
+                  rotationDegrees = page.rotationDegrees,
+                  filter = page.effectiveFilter(doc.filter),
+                  maxDimension = 2200,
+                  useCache = false,
+                ) ?: throw OcrFailureException(appContext.getString(R.string.ocr_error_bitmap_load))
+
+              val extracted =
+                try {
+                  when (engine) {
+                    OcrEngine.ON_DEVICE -> tesseractEngine.extractText(bitmap)
+                    OcrEngine.ONLINE -> GeminiOcrEngine.extractText(appContext, apiKey, bitmap)
+                  }
+                } finally {
+                  bitmap.recycle()
+                }
+              ensureActive()
+              pageResults.add(OcrPageResult(pageNumber = idx + 1, text = extracted))
+            }
+          }
+
+          val elapsed = (System.currentTimeMillis() - startTime).coerceAtLeast(1L)
+          _state.update {
+            it.copy(
+              ocrState =
+                it.ocrState.copy(
+                  isRunning = false,
+                  result =
+                    OcrRunResult(
+                      engine = engine,
+                      pages = pageResults,
+                      elapsedMillis = elapsed,
+                    ),
+                ),
+            )
+          }
+        } catch (_: CancellationException) {
+          _state.update {
+            it.copy(ocrState = it.ocrState.copy(isRunning = false))
+          }
+        } catch (e: OcrFailureException) {
+          _state.update {
+            it.copy(
+              ocrState = it.ocrState.copy(isRunning = false, errorMessage = e.userMessage),
+            )
+          }
+        } catch (_: Throwable) {
+          _state.update {
+            it.copy(
+              ocrState =
+                it.ocrState.copy(
+                  isRunning = false,
+                  errorMessage = appContext.getString(R.string.ocr_error_generic),
+                ),
+            )
+          }
+        }
+      }
+  }
+
+  fun cancelOcr() {
+    cancelOcrInternal(showToast = true)
+  }
+
+  private fun cancelOcrInternal(showToast: Boolean) {
+    val wasRunning = ocrJob?.isActive == true || _state.value.ocrState.isRunning
+    tesseractEngine.cancel()
+    ocrJob?.cancel()
+    ocrJob = null
+    if (wasRunning) {
+      _state.update { it.copy(ocrState = it.ocrState.copy(isRunning = false)) }
+      if (showToast) {
+        emitSnackbar(appContext.getString(R.string.ocr_cancelled_message))
+      }
+    }
+  }
+
+  fun shareOcrPlainText(text: String) {
+    if (text.isBlank()) return
+    val docName = _state.value.activeDraft?.document?.name ?: appContext.getString(R.string.app_name)
+    viewModelScope.launch {
+      _directShareEvents.emit(PendingShare.PlainText(text = text, displayName = docName))
+    }
+  }
+
+  fun saveOcrTextFile(text: String) {
+    if (text.isBlank()) return
+    val docName = _state.value.activeDraft?.document?.name ?: appContext.getString(R.string.app_name)
+    viewModelScope.launch {
+      _state.update { it.copy(isBusy = true) }
+      val txtFile = repository.saveOcrTextFile(docName, text)
+      val stats = repository.computeStorageStats(_state.value.documents)
+      _state.update { it.copy(isBusy = false, storageStats = stats) }
+      if (txtFile != null) {
+        emitSnackbar(
+          message = appContext.getString(R.string.ocr_txt_saved_message),
+          sharePayload = PendingShare.TextFile(txtFile.absolutePath, docName),
+        )
+      } else {
+        emitSnackbar(appContext.getString(R.string.ocr_txt_save_error))
+      }
+    }
+  }
+
+  fun saveOcrTextToDownloads(text: String) {
+    if (text.isBlank()) return
+    val docName = _state.value.activeDraft?.document?.name ?: appContext.getString(R.string.app_name)
+    viewModelScope.launch {
+      _state.update { it.copy(isBusy = true) }
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val result = repository.saveTextToDownloads(docName, text)
+        val stats = repository.computeStorageStats(_state.value.documents)
+        _state.update { it.copy(isBusy = false, storageStats = stats) }
+        if (result != null && result.second != null) {
+          emitSnackbar(
+            message = appContext.getString(R.string.ocr_txt_saved_downloads),
+            sharePayload = PendingShare.TextFile(result.first.absolutePath, docName),
+          )
+        } else {
+          emitSnackbar(appContext.getString(R.string.ocr_txt_save_error))
+        }
+      } else {
+        val txtFile = repository.saveOcrTextFile(docName, text)
+        val stats = repository.computeStorageStats(_state.value.documents)
+        _state.update { it.copy(isBusy = false, storageStats = stats) }
+        if (txtFile != null) {
+          val safeName = ArabicUtils.sanitizeFileName(docName, "document") + "_text.txt"
+          _safSaveEvents.emit(SafSaveRequest(txtFile.absolutePath, safeName, "text/plain"))
+        } else {
+          emitSnackbar(appContext.getString(R.string.ocr_txt_save_error))
+        }
+      }
+    }
+  }
+
+  fun notifyTextCopied() {
+    emitSnackbar(appContext.getString(R.string.ocr_copied_message))
   }
 
   // endregion

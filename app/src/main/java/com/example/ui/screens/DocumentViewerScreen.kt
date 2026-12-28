@@ -44,6 +44,7 @@ import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.TextSnippet
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.DocumentScanner
@@ -123,6 +124,7 @@ fun DocumentViewerScreen(
   onDeletePageRequest: (Int) -> Unit,
   onDeleteDocumentRequest: () -> Unit,
   onSaveLibraryClick: () -> Unit,
+  onOcrClick: (Int) -> Unit,
   onShareClick: () -> Unit,
   onSavePdfClick: () -> Unit,
 ) {
@@ -230,6 +232,15 @@ fun DocumentViewerScreen(
                 onClick = {
                   showOverflowMenu = false
                   onImportImagesClick()
+                },
+              )
+              DropdownMenuItem(
+                text = { Text(stringResource(R.string.viewer_action_ocr)) },
+                leadingIcon = { Icon(Icons.Outlined.TextSnippet, contentDescription = null) },
+                enabled = currentPage != null,
+                onClick = {
+                  showOverflowMenu = false
+                  onOcrClick(safeIndex)
                 },
               )
               DropdownMenuItem(
@@ -482,43 +493,56 @@ fun DocumentViewerScreen(
 
           HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
 
-          // Bottom 4-item toolbar: «إضافة», «تحرير», «مشاركة», «حفظ PDF»
+          // Bottom 5-item toolbar: «إضافة», «تحرير», «استخراج النص», «مشاركة», «حفظ PDF»
           Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,
           ) {
             BottomToolbarItem(
-              icon = { Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(24.dp)) },
+              icon = { Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(23.dp)) },
               label = stringResource(R.string.viewer_action_add),
               enabled = canAddMore,
               active = false,
               onClick = { showAddSheet = true },
               tag = "viewer_bar_add",
+              modifier = Modifier.weight(1f),
             )
             BottomToolbarItem(
-              icon = { Icon(Icons.Outlined.Tune, contentDescription = null, modifier = Modifier.size(23.dp)) },
+              icon = { Icon(Icons.Outlined.Tune, contentDescription = null, modifier = Modifier.size(22.dp)) },
               label = stringResource(R.string.viewer_action_edit),
               enabled = currentPage != null,
               active = showEditPanel,
               onClick = { showEditPanel = !showEditPanel },
               tag = "viewer_bar_edit",
+              modifier = Modifier.weight(1f),
             )
             BottomToolbarItem(
-              icon = { Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(22.dp)) },
+              icon = { Icon(Icons.Outlined.TextSnippet, contentDescription = null, modifier = Modifier.size(22.dp)) },
+              label = stringResource(R.string.viewer_action_ocr),
+              enabled = currentPage != null,
+              active = false,
+              onClick = { onOcrClick(safeIndex) },
+              tag = "viewer_bar_ocr",
+              modifier = Modifier.weight(1.15f),
+            )
+            BottomToolbarItem(
+              icon = { Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(21.dp)) },
               label = stringResource(R.string.viewer_action_share),
               enabled = doc.pages.isNotEmpty(),
               active = false,
               onClick = onShareClick,
               tag = "viewer_bar_share",
+              modifier = Modifier.weight(1f),
             )
             BottomToolbarItem(
-              icon = { Icon(Icons.Outlined.PictureAsPdf, contentDescription = null, modifier = Modifier.size(23.dp)) },
+              icon = { Icon(Icons.Outlined.PictureAsPdf, contentDescription = null, modifier = Modifier.size(22.dp)) },
               label = stringResource(R.string.viewer_action_save_pdf),
               enabled = doc.pages.isNotEmpty(),
               active = false,
               onClick = onSavePdfClick,
               tag = "viewer_bar_save_pdf",
+              modifier = Modifier.weight(1f),
             )
           }
         }
@@ -706,6 +730,7 @@ private fun BottomToolbarItem(
   active: Boolean,
   onClick: () -> Unit,
   tag: String,
+  modifier: Modifier = Modifier,
 ) {
   val color =
     when {
@@ -718,21 +743,23 @@ private fun BottomToolbarItem(
     enabled = enabled,
     color = if (active) Color(0xFF24344F) else Color.Transparent,
     shape = RoundedCornerShape(12.dp),
-    modifier = Modifier.testTag(tag),
+    modifier = modifier.testTag(tag),
   ) {
     Column(
-      modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+      modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
       horizontalAlignment = Alignment.CenterHorizontally,
       verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
       CompositionLocalProvider(LocalContentColor provides color) {
-        Box(modifier = Modifier.size(26.dp), contentAlignment = Alignment.Center) { icon() }
+        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) { icon() }
       }
       Text(
         text = label,
         style = MaterialTheme.typography.labelSmall,
         color = color,
         maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        textAlign = TextAlign.Center,
       )
     }
   }

@@ -12,6 +12,45 @@ enum class MainTab(@param:StringRes val labelRes: Int) {
   ME(R.string.nav_me),
 }
 
+enum class OcrEngine(@param:StringRes val labelRes: Int) {
+  ON_DEVICE(R.string.ocr_engine_offline),
+  ONLINE(R.string.ocr_engine_online);
+
+  companion object {
+    fun fromKey(key: String?): OcrEngine =
+      entries.firstOrNull { it.name.equals(key, ignoreCase = true) } ?: ON_DEVICE
+  }
+}
+
+enum class OcrRange(@param:StringRes val labelRes: Int) {
+  CURRENT_PAGE(R.string.ocr_range_current),
+  ALL_PAGES(R.string.ocr_range_all),
+}
+
+data class OcrPageResult(
+  val pageNumber: Int,
+  val text: String,
+)
+
+data class OcrRunResult(
+  val engine: OcrEngine,
+  val pages: List<OcrPageResult>,
+  val elapsedMillis: Long,
+) {
+  val isEmpty: Boolean
+    get() = pages.all { it.text.isBlank() }
+
+  fun toPlainText(pageHeadingFormatter: (Int) -> String): String {
+    if (pages.isEmpty()) return ""
+    if (pages.size == 1) return pages.first().text.trim()
+    return pages.joinToString(separator = "\n\n") { page ->
+      val body = page.text.trim()
+      if (body.isEmpty()) "${pageHeadingFormatter(page.pageNumber)}\n—"
+      else "${pageHeadingFormatter(page.pageNumber)}\n$body"
+    }
+  }
+}
+
 enum class ScanFilter(@param:StringRes val labelRes: Int) {
   ORIGINAL(R.string.filter_original),
   AUTO(R.string.filter_auto),
@@ -46,6 +85,7 @@ data class ScannedDocument(
   val folder: String?,
   val createdAt: Long,
   val filter: ScanFilter = ScanFilter.ORIGINAL,
+  val ocrEngine: OcrEngine = OcrEngine.ON_DEVICE,
   val pages: List<ScannedPage> = emptyList(),
 ) {
   val pageCount: Int
@@ -78,6 +118,16 @@ sealed interface PendingShare {
   data class Jpegs(val paths: List<String>, val displayName: String) : PendingShare {
     override val filePaths: List<String>
       get() = paths
+  }
+
+  data class TextFile(val filePath: String, val displayName: String) : PendingShare {
+    override val filePaths: List<String>
+      get() = listOf(filePath)
+  }
+
+  data class PlainText(val text: String, val displayName: String) : PendingShare {
+    override val filePaths: List<String>
+      get() = emptyList()
   }
 }
 

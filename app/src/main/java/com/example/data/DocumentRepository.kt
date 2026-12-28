@@ -3,6 +3,7 @@ package com.example.data
 import android.content.Context
 import android.net.Uri
 import com.example.model.CropQuad
+import com.example.model.OcrEngine
 import com.example.model.ScanFilter
 import com.example.model.ScannedDocument
 import com.example.model.ScannedPage
@@ -61,6 +62,7 @@ class DocumentRepository(private val context: Context) {
           val folder = obj.optString("folder").trim().takeIf { it.isNotEmpty() }
           val createdAt = obj.optLong("createdAt", System.currentTimeMillis())
           val filter = ScanFilter.fromKey(obj.optString("filter"))
+          val ocrEngine = OcrEngine.fromKey(obj.optString("ocrEngine"))
 
           val pagesArray = obj.optJSONArray("pages") ?: JSONArray()
           val pages = mutableListOf<ScannedPage>()
@@ -106,6 +108,7 @@ class DocumentRepository(private val context: Context) {
                 folder = folder?.takeIf { f -> folders.contains(f) },
                 createdAt = createdAt,
                 filter = filter,
+                ocrEngine = ocrEngine,
                 pages = pages,
               )
             )
@@ -139,6 +142,7 @@ class DocumentRepository(private val context: Context) {
           docObj.put("createdAt", doc.createdAt)
           docObj.put("pageCount", doc.pageCount)
           docObj.put("filter", doc.filter.name)
+          docObj.put("ocrEngine", doc.ocrEngine.name)
 
           val pagesArray = JSONArray()
           doc.pages.forEach { page ->
@@ -352,6 +356,27 @@ class DocumentRepository(private val context: Context) {
       val displayName = ArabicUtils.sanitizeFileName(doc.name, "document_${doc.id.take(6)}")
       val mediaUri = ImageProcessor.savePdfToPublicDownloads(context, pdfFile, displayName)
       pdfFile to mediaUri
+    }
+
+  suspend fun saveOcrTextFile(docName: String, content: String): File? =
+    withContext(Dispatchers.IO) {
+      try {
+        exportsDir.mkdirs()
+        val baseName = ArabicUtils.sanitizeFileName(docName, "document") + "_text"
+        val txtFile = uniqueExportFile(exportsDir, baseName, "txt")
+        txtFile.writeText(content, Charsets.UTF_8)
+        if (txtFile.exists() && txtFile.length() > 0L) txtFile else null
+      } catch (_: Exception) {
+        null
+      }
+    }
+
+  suspend fun saveTextToDownloads(docName: String, content: String): Pair<File, Uri?>? =
+    withContext(Dispatchers.IO) {
+      val txtFile = saveOcrTextFile(docName, content) ?: return@withContext null
+      val displayName = ArabicUtils.sanitizeFileName(docName, "document") + "_text"
+      val mediaUri = ImageProcessor.saveTextToPublicDownloads(context, txtFile, displayName)
+      txtFile to mediaUri
     }
 
   suspend fun exportDocumentJpegs(doc: ScannedDocument): List<File> =

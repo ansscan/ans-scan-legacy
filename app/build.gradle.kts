@@ -1,4 +1,7 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URI
 
 plugins {
   alias(libs.plugins.android.application)
@@ -80,6 +83,75 @@ secrets {
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
 
+// Download Tesseract trained data (ara + eng) into assets/tessdata at BUILD time.
+// Skips any file that already exists and is non-empty. Never downloads at runtime.
+val downloadTessdata by
+  tasks.registering {
+    val tessDir = file("src/main/assets/tessdata")
+    val baseUrl = "https://github.com/tesseract-ocr/tessdata_fast/raw/main/"
+    val files = listOf("ara.traineddata", "eng.traineddata")
+    outputs.files(files.map { file("src/main/assets/tessdata/$it") })
+
+    doLast {
+      tessDir.mkdirs()
+      files.forEach { fileName ->
+        val targetFile = tessDir.resolve(fileName)
+        if (targetFile.exists() && targetFile.length() > 100_000L) {
+          logger.lifecycle("tessdata already present, skipping: $fileName")
+          return@forEach
+        }
+        val tmpFile = tessDir.resolve("$fileName.tmp")
+        var currentUrl = "$baseUrl$fileName"
+        var redirects = 0
+        var downloaded = false
+        while (redirects < 6 && !downloaded) {
+          val conn = (URI(currentUrl).toURL().openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = true
+            connectTimeout = 30_000
+            readTimeout = 60_000
+            setRequestProperty("User-Agent", "AnsScan-Gradle-Build")
+          }
+          try {
+            val code = conn.responseCode
+            if (code in listOf(301, 302, 303, 307, 308)) {
+              val location = conn.getHeaderField("Location")
+                ?: error("Redirect without Location while downloading $fileName")
+              currentUrl = URI(currentUrl).resolve(location).toString()
+              redirects++
+            } else if (code in 200..299) {
+              conn.inputStream.use { input ->
+                FileOutputStream(tmpFile).use { output ->
+                  input.copyTo(output)
+                  output.flush()
+                }
+              }
+              if (tmpFile.length() < 100_000L) {
+                tmpFile.delete()
+                error("Downloaded $fileName appears incomplete/corrupt")
+              }
+              if (targetFile.exists()) targetFile.delete()
+              tmpFile.renameTo(targetFile)
+              logger.lifecycle("Downloaded $fileName (${targetFile.length()} bytes)")
+              downloaded = true
+            } else {
+              error("Failed to download $fileName: HTTP $code")
+            }
+          } finally {
+            conn.disconnect()
+          }
+        }
+        if (!downloaded) {
+          tmpFile.delete()
+          error("Too many redirects while downloading $fileName")
+        }
+      }
+    }
+  }
+
+tasks.matching { it.name == "preBuild" }.configureEach {
+  dependsOn(downloadTessdata)
+}
+
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.
 dependencies {
@@ -126,6 +198,7 @@ dependencies {
   // implementation(libs.okhttp)
   // implementation(libs.play.services.location)
   implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0")
+  implementation("cz.adaptech.tesseract4android:tesseract4android:4.7.0")
   // implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)

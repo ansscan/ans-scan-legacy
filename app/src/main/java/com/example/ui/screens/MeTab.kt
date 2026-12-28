@@ -17,24 +17,40 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.CloudQueue
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DocumentScanner
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.model.StorageStats
@@ -44,9 +60,15 @@ import com.example.util.ArabicUtils
 fun MeTab(
   versionName: String,
   stats: StorageStats,
+  hasApiKey: Boolean,
+  onSaveApiKey: (String) -> Unit,
+  onDeleteApiKeyRequest: () -> Unit,
+  onOpenAiStudioLink: () -> Unit,
   onClearExportsRequest: () -> Unit,
 ) {
   val context = LocalContext.current
+  var apiKeyInput by remember { mutableStateOf("") }
+  var showKeyText by remember { mutableStateOf(false) }
 
   Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     LazyColumn(
@@ -109,6 +131,163 @@ fun MeTab(
                   fontWeight = FontWeight.SemiBold,
                 )
               }
+            }
+          }
+        }
+      }
+
+      // Online OCR (Gemini API key) settings card
+      item {
+        Surface(
+          shape = RoundedCornerShape(20.dp),
+          color = MaterialTheme.colorScheme.surface,
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.42f)),
+          tonalElevation = 1.dp,
+          modifier = Modifier.fillMaxWidth().testTag("me_online_ocr_card"),
+        ) {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f),
+              ) {
+                Icon(
+                  imageVector = Icons.Outlined.CloudQueue,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                  text = stringResource(R.string.online_ocr_card_title),
+                  style = MaterialTheme.typography.titleMedium,
+                  fontWeight = FontWeight.Bold,
+                )
+              }
+              Surface(
+                shape = RoundedCornerShape(999.dp),
+                color =
+                  if (hasApiKey) MaterialTheme.colorScheme.primaryContainer
+                  else MaterialTheme.colorScheme.surfaceVariant,
+              ) {
+                Row(
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                  if (hasApiKey) {
+                    Icon(
+                      imageVector = Icons.Rounded.CheckCircle,
+                      contentDescription = null,
+                      tint = MaterialTheme.colorScheme.primary,
+                      modifier = Modifier.size(14.dp),
+                    )
+                  }
+                  Text(
+                    text =
+                      stringResource(
+                        if (hasApiKey) R.string.online_ocr_status_saved
+                        else R.string.online_ocr_status_missing
+                      ),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color =
+                      if (hasApiKey) MaterialTheme.colorScheme.onPrimaryContainer
+                      else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("me_api_key_status"),
+                  )
+                }
+              }
+            }
+
+            Text(
+              text = stringResource(R.string.online_ocr_card_desc),
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            OutlinedTextField(
+              value = apiKeyInput,
+              onValueChange = { apiKeyInput = it },
+              label = { Text(stringResource(R.string.online_ocr_key_label)) },
+              singleLine = true,
+              visualTransformation =
+                if (showKeyText) VisualTransformation.None else PasswordVisualTransformation(),
+              trailingIcon = {
+                IconButton(
+                  onClick = { showKeyText = !showKeyText },
+                  modifier = Modifier.testTag("me_api_key_visibility_toggle"),
+                ) {
+                  Icon(
+                    imageVector =
+                      if (showKeyText) Icons.Outlined.VisibilityOff
+                      else Icons.Outlined.Visibility,
+                    contentDescription =
+                      stringResource(
+                        if (showKeyText) R.string.online_ocr_hide_key
+                        else R.string.online_ocr_show_key
+                      ),
+                  )
+                }
+              },
+              shape = RoundedCornerShape(14.dp),
+              modifier = Modifier.fillMaxWidth().testTag("me_api_key_input"),
+            )
+
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              Button(
+                onClick = {
+                  val trimmed = apiKeyInput.trim()
+                  if (trimmed.isNotEmpty()) {
+                    onSaveApiKey(trimmed)
+                    apiKeyInput = ""
+                    showKeyText = false
+                  }
+                },
+                enabled = apiKeyInput.isNotBlank(),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.weight(1f).height(48.dp).testTag("me_save_api_key_button"),
+              ) {
+                Text(stringResource(R.string.online_ocr_save_key), maxLines = 1)
+              }
+              OutlinedButton(
+                onClick = onDeleteApiKeyRequest,
+                enabled = hasApiKey,
+                colors =
+                  ButtonDefaults.outlinedButtonColors(
+                    contentColor = MaterialTheme.colorScheme.error,
+                  ),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.weight(1f).height(48.dp).testTag("me_delete_api_key_button"),
+              ) {
+                Text(stringResource(R.string.online_ocr_delete_key), maxLines = 1)
+              }
+            }
+
+            TextButton(
+              onClick = onOpenAiStudioLink,
+              contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+              modifier = Modifier.testTag("me_ai_studio_link_button"),
+            ) {
+              Icon(
+                imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+              )
+              Spacer(modifier = Modifier.width(6.dp))
+              Text(
+                text = stringResource(R.string.online_ocr_get_key_link),
+                style = MaterialTheme.typography.labelLarge,
+              )
             }
           }
         }
