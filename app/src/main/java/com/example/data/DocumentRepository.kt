@@ -2,12 +2,15 @@ package com.example.data
 
 import android.content.Context
 import android.net.Uri
+import com.example.model.CaseBundleResult
 import com.example.model.CropQuad
 import com.example.model.DocumentLock
 import com.example.model.EraseStroke
 import com.example.model.OcrEngine
 import com.example.model.OfficeExportFormat
+import com.example.model.RedactionBox
 import com.example.model.RestoreEnhanceParams
+import com.example.model.SavedTextStamp
 import com.example.model.ScanFilter
 import com.example.model.ScannedDocument
 import com.example.model.ScannedPage
@@ -234,6 +237,17 @@ class DocumentRepository(private val context: Context) {
       val preAutoRotateDegrees =
         if (!pageObj.has("preAutoRotateDegrees") || pageObj.isNull("preAutoRotateDegrees")) null
         else ImageProcessor.normalizeRotation(pageObj.optInt("preAutoRotateDegrees", 0))
+      val preTextStampFileName =
+        if (pageObj.isNull("preTextStampFileName")) null
+        else pageObj.optString("preTextStampFileName").takeIf { it.isNotBlank() }
+      val preTextStampRotation =
+        ImageProcessor.normalizeRotation(pageObj.optInt("preTextStampRotationDegrees", 0))
+      val preTextStampFilterKey =
+        if (pageObj.isNull("preTextStampFilterOverride")) null
+        else pageObj.optString("preTextStampFilterOverride")
+      val preTextStampFilter =
+        preTextStampFilterKey?.takeIf { it.isNotBlank() }?.let { ScanFilter.fromKey(it) }
+      val isTextStamped = pageObj.optBoolean("isTextStamped", false)
 
       if (File(docFolder, fileName).exists()) {
         val validBackup = originalFileName?.takeIf { File(docFolder, it).exists() }
@@ -243,6 +257,7 @@ class DocumentRepository(private val context: Context) {
         val validPreEraseBackup = preEraseFileName?.takeIf { File(docFolder, it).exists() }
         val validPreOverlayBackup = preOverlayFileName?.takeIf { File(docFolder, it).exists() }
         val validPreFlattenBackup = preFlattenFileName?.takeIf { File(docFolder, it).exists() }
+        val validPreTextStampBackup = preTextStampFileName?.takeIf { File(docFolder, it).exists() }
         pages.add(
           ScannedPage(
             id = pageId,
@@ -284,6 +299,10 @@ class DocumentRepository(private val context: Context) {
             isFlattened = isFlattened,
             hasGlareWarning = hasGlareWarning,
             preAutoRotateDegrees = preAutoRotateDegrees,
+            preTextStampFileName = validPreTextStampBackup,
+            preTextStampRotationDegrees = if (validPreTextStampBackup != null) preTextStampRotation else 0,
+            preTextStampFilterOverride = if (validPreTextStampBackup != null) preTextStampFilter else null,
+            isTextStamped = isTextStamped,
           )
         )
       }
@@ -363,6 +382,10 @@ class DocumentRepository(private val context: Context) {
       pageObj.put("isFlattened", page.isFlattened)
       pageObj.put("hasGlareWarning", page.hasGlareWarning)
       pageObj.put("preAutoRotateDegrees", page.preAutoRotateDegrees ?: JSONObject.NULL)
+      pageObj.put("preTextStampFileName", page.preTextStampFileName ?: JSONObject.NULL)
+      pageObj.put("preTextStampRotationDegrees", ImageProcessor.normalizeRotation(page.preTextStampRotationDegrees))
+      pageObj.put("preTextStampFilterOverride", page.preTextStampFilterOverride?.name ?: JSONObject.NULL)
+      pageObj.put("isTextStamped", page.isTextStamped)
       pagesArray.put(pageObj)
     }
     docObj.put("pages", pagesArray)
@@ -562,6 +585,7 @@ class DocumentRepository(private val context: Context) {
         page.preEraseFileName?.let { keptFileNames.add(it) }
         page.preOverlayFileName?.let { keptFileNames.add(it) }
         page.preFlattenFileName?.let { keptFileNames.add(it) }
+        page.preTextStampFileName?.let { keptFileNames.add(it) }
 
         listOfNotNull(
           page.fileName,
@@ -572,6 +596,7 @@ class DocumentRepository(private val context: Context) {
           page.preEraseFileName,
           page.preOverlayFileName,
           page.preFlattenFileName,
+          page.preTextStampFileName,
         ).forEach { fName ->
           val dest = File(finalDir, fName)
           val srcStaged = File(stagedDir, fName)
@@ -852,6 +877,239 @@ class DocumentRepository(private val context: Context) {
         isCancelled = isCancelled,
         onProgress = onProgress,
       )
+    }
+
+  suspend fun saveRedactedPageToNewDoc(
+    newDocId: String,
+    sourceDocId: String,
+    sourceFileName: String,
+    sourceRotationDegrees: Int,
+    effectiveFilter: ScanFilter,
+    boxes: List<RedactionBox>,
+  ): ScannedPage? =
+    withContext(Dispatchers.IO) {
+      val srcFile = pageFile(sourceDocId, sourceFileName)
+      val targetDir = File(documentsDir, newDocId).apply { mkdirs() }
+      val pageId = UUID.randomUUID().toString()
+      val outName = "page_${pageId}.jpg"
+      val outFile = File(targetDir, outName)
+      val ok =
+        RedactionProcessor.burnRedactionBoxesToFile(
+          sourceFile = srcFile,
+          rotationDegrees = sourceRotationDegrees,
+          filter = effectiveFilter,
+          boxes = boxes,
+          outputFile = outFile,
+        )
+      if (ok) ScannedPage(id = pageId, fileName = outName) else null
+    }
+
+  suspend fun exportRedactedSinglePdf(
+    displayBaseName: String,
+    sourceDocId: String,
+    sourceFileName: String,
+    sourceRotationDegrees: Int,
+    effectiveFilter: ScanFilter,
+    boxes: List<RedactionBox>,
+  ): File? =
+    withContext(Dispatchers.IO) {
+      exportsDir.mkdirs()
+      val tempRedacted = File(exportsDir, "tmp_redacted_${UUID.randomUUID()}.jpg")
+      val ok =
+        RedactionProcessor.burnRedactionBoxesToFile(
+          sourceFile = pageFile(sourceDocId, sourceFileName),
+          rotationDegrees = sourceRotationDegrees,
+          filter = effectiveFilter,
+          boxes = boxes,
+          outputFile = tempRedacted,
+        )
+      if (!ok) {
+        tempRedacted.delete()
+        return@withContext null
+      }
+      val safeName = ArabicUtils.sanitizeFileName(displayBaseName, "redacted")
+      val pdfFile = uniqueExportFile(exportsDir, safeName, "pdf")
+      val pdfOk =
+        ImageProcessor.exportPdf(
+          pageSpecs = listOf(ExportPageSpec(tempRedacted, 0, ScanFilter.ORIGINAL)),
+          outputFile = pdfFile,
+          context = context,
+        )
+      tempRedacted.delete()
+      if (pdfOk && pdfFile.exists() && pdfFile.length() > 0L) pdfFile else null
+    }
+
+  suspend fun exportCaseBundlePdf(
+    bundleTitle: String,
+    dateLine: String,
+    documents: List<ScannedDocument>,
+    isCancelled: () -> Boolean,
+    onProgress: (docIdx: Int, totalDocs: Int) -> Unit,
+  ): CaseBundleResult? =
+    withContext(Dispatchers.IO) {
+      exportsDir.mkdirs()
+      val safeName = ArabicUtils.sanitizeFileName("$bundleTitle - $dateLine", "case_bundle")
+      val pdfFile = uniqueExportFile(exportsDir, safeName, "pdf")
+      CaseBundleGenerator.buildCaseBundlePdf(
+        context = context,
+        bundleTitle = bundleTitle,
+        dateLine = dateLine,
+        documents = documents,
+        pageFileProvider = ::pageFile,
+        outputFile = pdfFile,
+        isCancelled = isCancelled,
+        onProgress = onProgress,
+      )
+    }
+
+  suspend fun saveReceiptPageFile(
+    targetDir: File,
+    receiverName: String,
+    receiverTitle: String,
+    dateText: String,
+    docDescription: String,
+    pageCountText: String,
+    signatureBitmap: android.graphics.Bitmap?,
+    label: String,
+  ): ScannedPage? =
+    withContext(Dispatchers.IO) {
+      targetDir.mkdirs()
+      val pageId = UUID.randomUUID().toString()
+      val fileName = "page_${pageId}.jpg"
+      val outFile = File(targetDir, fileName)
+      val ok =
+        ReceiptPageRenderer.renderToFile(
+          context = context,
+          receiverName = receiverName,
+          receiverTitle = receiverTitle,
+          dateText = dateText,
+          docDescription = docDescription,
+          pageCountText = pageCountText,
+          signatureBitmap = signatureBitmap,
+          outputFile = outFile,
+        )
+      if (ok) ScannedPage(id = pageId, fileName = fileName, label = label) else null
+    }
+
+  suspend fun saveReceiptCopyDocument(
+    newDocId: String,
+    sourceDoc: ScannedDocument?,
+    receiptFirst: Boolean,
+    receiverName: String,
+    receiverTitle: String,
+    dateText: String,
+    docDescription: String,
+    pageCountText: String,
+    signatureBitmap: android.graphics.Bitmap?,
+    receiptLabel: String,
+  ): List<ScannedPage>? =
+    withContext(Dispatchers.IO) {
+      val targetDir = File(documentsDir, newDocId).apply { mkdirs() }
+      val receiptPage =
+        saveReceiptPageFile(
+          targetDir = targetDir,
+          receiverName = receiverName,
+          receiverTitle = receiverTitle,
+          dateText = dateText,
+          docDescription = docDescription,
+          pageCountText = pageCountText,
+          signatureBitmap = signatureBitmap,
+          label = receiptLabel,
+        ) ?: return@withContext null
+
+      val copiedSourcePages = mutableListOf<ScannedPage>()
+      sourceDoc?.pages?.forEach { sp ->
+        val src = pageFile(sourceDoc.id, sp.fileName)
+        if (!src.exists()) return@forEach
+        val newPageId = UUID.randomUUID().toString()
+        val newName = "page_${newPageId}.jpg"
+        val dest = File(targetDir, newName)
+        src.copyTo(dest, overwrite = true)
+        copiedSourcePages.add(
+          ScannedPage(
+            id = newPageId,
+            fileName = newName,
+            rotationDegrees = sp.rotationDegrees,
+            filterOverride = sp.effectiveFilter(sourceDoc.filter),
+            label = sp.label,
+            extractedText = sp.extractedText,
+          )
+        )
+      }
+
+      if (receiptFirst) listOf(receiptPage) + copiedSourcePages else copiedSourcePages + receiptPage
+    }
+
+  suspend fun exportReceiptImageToDownloads(
+    displayBaseName: String,
+    receiverName: String,
+    receiverTitle: String,
+    dateText: String,
+    docDescription: String,
+    pageCountText: String,
+    signatureBitmap: android.graphics.Bitmap?,
+  ): Pair<File, Uri?>? =
+    withContext(Dispatchers.IO) {
+      exportsDir.mkdirs()
+      val safeName = ArabicUtils.sanitizeFileName(displayBaseName, "receipt")
+      val outFile = uniqueExportFile(exportsDir, safeName, "jpg")
+      val ok =
+        ReceiptPageRenderer.renderToFile(
+          context = context,
+          receiverName = receiverName,
+          receiverTitle = receiverTitle,
+          dateText = dateText,
+          docDescription = docDescription,
+          pageCountText = pageCountText,
+          signatureBitmap = signatureBitmap,
+          outputFile = outFile,
+        )
+      if (!ok) {
+        outFile.delete()
+        return@withContext null
+      }
+      val uri =
+        ImageProcessor.saveFileToPublicDownloads(
+          context = context,
+          sourceFile = outFile,
+          displayName = safeName,
+          extension = "jpg",
+          mimeType = "image/jpeg",
+        )
+      outFile to uri
+    }
+
+  suspend fun saveTextStampedPage(
+    docId: String,
+    sourceFileName: String,
+    sourceRotationDegrees: Int,
+    effectiveFilter: ScanFilter,
+    stamp: SavedTextStamp,
+    centerXFraction: Float,
+    centerYFraction: Float,
+    widthFraction: Float,
+    stampRotationDegrees: Float,
+  ): String? =
+    withContext(Dispatchers.IO) {
+      val srcFile = pageFile(docId, sourceFileName)
+      if (!srcFile.exists()) return@withContext null
+      val targetDir = File(stagingDir, docId).apply { mkdirs() }
+      val outName = "textstamp_${UUID.randomUUID()}.jpg"
+      val outFile = File(targetDir, outName)
+      val ok =
+        TextStampRenderer.burnStampOntoPage(
+          context = context,
+          sourcePageFile = srcFile,
+          rotationDegrees = sourceRotationDegrees,
+          filter = effectiveFilter,
+          stamp = stamp,
+          centerXFraction = centerXFraction,
+          centerYFraction = centerYFraction,
+          widthFraction = widthFraction,
+          stampRotationDegrees = stampRotationDegrees,
+          outputFile = outFile,
+        )
+      if (ok) outName else null
     }
 
   suspend fun composeIdCardToStagedPage(

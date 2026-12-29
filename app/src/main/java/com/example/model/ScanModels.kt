@@ -154,6 +154,10 @@ data class ScannedPage(
   val isFlattened: Boolean = false,
   val hasGlareWarning: Boolean = false,
   val preAutoRotateDegrees: Int? = null,
+  val preTextStampFileName: String? = null,
+  val preTextStampRotationDegrees: Int = 0,
+  val preTextStampFilterOverride: ScanFilter? = null,
+  val isTextStamped: Boolean = false,
 ) {
   val hasPreviousExtractedText: Boolean
     get() = previousExtractedText != null
@@ -181,6 +185,9 @@ data class ScannedPage(
 
   val hasAutoRotateUndo: Boolean
     get() = preAutoRotateDegrees != null
+
+  val hasPreTextStampBackup: Boolean
+    get() = !preTextStampFileName.isNullOrBlank()
 
   fun effectiveFilter(documentFilter: ScanFilter): ScanFilter = filterOverride ?: documentFilter
 }
@@ -451,3 +458,74 @@ data class TranslateRunResult(
     }
   }
 }
+
+// -----------------------------------------------------------------------------
+// Official-paper inspector tools (Redaction, Case Bundle, Receipt, Text Stamps)
+// -----------------------------------------------------------------------------
+
+data class RedactionBox(
+  val id: String,
+  val left: Float,
+  val top: Float,
+  val right: Float,
+  val bottom: Float,
+) {
+  fun normalized(): RedactionBox {
+    val l = left.coerceIn(0f, 1f)
+    val r = right.coerceIn(0f, 1f)
+    val t = top.coerceIn(0f, 1f)
+    val b = bottom.coerceIn(0f, 1f)
+    return copy(
+      left = minOf(l, r),
+      right = maxOf(l, r),
+      top = minOf(t, b),
+      bottom = maxOf(t, b),
+    )
+  }
+
+  val width: Float get() = (right - left).coerceAtLeast(0f)
+  val height: Float get() = (bottom - top).coerceAtLeast(0f)
+}
+
+data class CaseBundleResult(
+  val filePath: String,
+  val displayName: String,
+  val itemCount: Int,
+  val indexPageCount: Int,
+  val totalPages: Int,
+  val fileSizeBytes: Long,
+)
+
+enum class ReceiptPlacement(@param:StringRes val labelRes: Int) {
+  FIRST_PAGE(R.string.receipt_place_first),
+  LAST_PAGE(R.string.receipt_place_last),
+}
+
+data class ReceiptRecord(
+  val id: String,
+  val receiverName: String,
+  val receiverTitle: String,
+  val dateText: String,
+  val docDescription: String,
+  val pageCountText: String,
+  val signatureFileName: String? = null,
+  val createdAt: Long = System.currentTimeMillis(),
+)
+
+enum class TextStampColor(
+  @param:StringRes val labelRes: Int,
+  val argb: Int,
+) {
+  RED(R.string.stamp_color_red, 0xFFB91C1C.toInt()),
+  BLUE(R.string.stamp_color_blue, 0xFF1D4ED8.toInt()),
+  BLACK(R.string.stamp_color_black, 0xFF111827.toInt()),
+  GREEN(R.string.stamp_color_green, 0xFF047857.toInt()),
+}
+
+data class SavedTextStamp(
+  val id: String,
+  val name: String,
+  val text: String,
+  val color: TextStampColor = TextStampColor.RED,
+  val createdAt: Long = System.currentTimeMillis(),
+)

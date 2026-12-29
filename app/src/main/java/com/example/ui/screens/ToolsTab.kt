@@ -15,20 +15,24 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Approval
 import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.FindInPage
+import androidx.compose.material.icons.outlined.LibraryBooks
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.QrCodeScanner
+import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.outlined.Tv
-import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material.icons.outlined.UploadFile
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -63,6 +67,10 @@ fun ToolsTab(
   onDateStampClick: () -> Unit,
   onPdfToolsClick: () -> Unit,
   onNewFolderClick: () -> Unit,
+  onRedactionClick: () -> Unit,
+  onCaseBundleClick: () -> Unit,
+  onReceiptClick: () -> Unit,
+  onStampLibraryClick: () -> Unit,
 ) {
   Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     LazyColumn(
@@ -244,6 +252,50 @@ fun ToolsTab(
           bgColor = Color(0x242DD4BF),
           onClick = onNewFolderClick,
           tag = "tools_folder_card",
+        )
+      }
+      item {
+        ToolRowCard(
+          icon = Icons.Outlined.VisibilityOff,
+          title = stringResource(R.string.tool_redaction),
+          description = stringResource(R.string.tool_redaction_desc),
+          tint = Color(0xFF94A3B8),
+          bgColor = Color(0x2494A3B8),
+          onClick = onRedactionClick,
+          tag = "tools_redaction_card",
+        )
+      }
+      item {
+        ToolRowCard(
+          icon = Icons.Outlined.LibraryBooks,
+          title = stringResource(R.string.tool_case_bundle),
+          description = stringResource(R.string.tool_case_bundle_desc),
+          tint = Color(0xFF19C396),
+          bgColor = Color(0x2419C396),
+          onClick = onCaseBundleClick,
+          tag = "tools_case_bundle_card",
+        )
+      }
+      item {
+        ToolRowCard(
+          icon = Icons.Outlined.ReceiptLong,
+          title = stringResource(R.string.tool_receipt),
+          description = stringResource(R.string.tool_receipt_desc),
+          tint = Color(0xFFFB923C),
+          bgColor = Color(0x24FB923C),
+          onClick = onReceiptClick,
+          tag = "tools_receipt_card",
+        )
+      }
+      item {
+        ToolRowCard(
+          icon = Icons.Outlined.Approval,
+          title = stringResource(R.string.tool_stamp_library),
+          description = stringResource(R.string.tool_stamp_library_desc),
+          tint = Color(0xFFF472B6),
+          bgColor = Color(0x24F472B6),
+          onClick = onStampLibraryClick,
+          tag = "tools_stamp_library_card",
         )
       }
     }

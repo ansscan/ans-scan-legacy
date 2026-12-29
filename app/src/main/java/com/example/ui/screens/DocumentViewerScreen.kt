@@ -36,6 +36,7 @@ import androidx.compose.material.icons.automirrored.rounded.RotateLeft
 import androidx.compose.material.icons.automirrored.rounded.RotateRight
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
+import androidx.compose.material.icons.outlined.Approval
 import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.AutoFixOff
 import androidx.compose.material.icons.outlined.Badge
@@ -52,6 +53,7 @@ import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.RateReview
+import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Share
@@ -61,6 +63,7 @@ import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material.icons.outlined.ViewAgenda
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material.icons.rounded.Add
@@ -169,6 +172,10 @@ fun DocumentViewerScreen(
   onExportToWordClick: () -> Unit,
   onExportToExcelClick: () -> Unit,
   onLockToggleClick: () -> Unit,
+  onRedactionClick: (Int) -> Unit,
+  onReceiptClick: () -> Unit,
+  onStampLibraryClick: (Int) -> Unit,
+  onUndoTextStampClick: (Int) -> Unit,
   onShareClick: () -> Unit,
   onSavePdfClick: () -> Unit,
 ) {
@@ -464,6 +471,47 @@ fun DocumentViewerScreen(
                     showOverflowMenu = false
                     onUndoDateStampRequest(safeIndex)
                   },
+                )
+              }
+              DropdownMenuItem(
+                text = { Text(stringResource(R.string.tool_redaction)) },
+                leadingIcon = { Icon(Icons.Outlined.VisibilityOff, contentDescription = null) },
+                enabled = currentPage != null,
+                onClick = {
+                  showOverflowMenu = false
+                  onRedactionClick(safeIndex)
+                },
+                modifier = Modifier.testTag("viewer_menu_redaction"),
+              )
+              DropdownMenuItem(
+                text = { Text(stringResource(R.string.tool_receipt)) },
+                leadingIcon = { Icon(Icons.Outlined.ReceiptLong, contentDescription = null) },
+                enabled = doc.pages.isNotEmpty(),
+                onClick = {
+                  showOverflowMenu = false
+                  onReceiptClick()
+                },
+                modifier = Modifier.testTag("viewer_menu_receipt"),
+              )
+              DropdownMenuItem(
+                text = { Text(stringResource(R.string.tool_stamp_library)) },
+                leadingIcon = { Icon(Icons.Outlined.Approval, contentDescription = null) },
+                enabled = currentPage != null,
+                onClick = {
+                  showOverflowMenu = false
+                  onStampLibraryClick(safeIndex)
+                },
+                modifier = Modifier.testTag("viewer_menu_stamp_library"),
+              )
+              if (currentPage != null && currentPage.isTextStamped && currentPage.hasPreTextStampBackup) {
+                DropdownMenuItem(
+                  text = { Text(stringResource(R.string.stamp_lib_undo_action)) },
+                  leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = null) },
+                  onClick = {
+                    showOverflowMenu = false
+                    onUndoTextStampClick(safeIndex)
+                  },
+                  modifier = Modifier.testTag("viewer_menu_undo_text_stamp"),
                 )
               }
               DropdownMenuItem(
@@ -1154,6 +1202,56 @@ fun DocumentViewerScreen(
                   color = viewerAccent,
                 )
               }
+            }
+          }
+        }
+      }
+
+      // Small text-stamped status line with undo button
+      if (currentPage != null && currentPage.isTextStamped && currentPage.hasPreTextStampBackup) {
+        Surface(
+          color = viewerPanel,
+          modifier = Modifier.fillMaxWidth().testTag("viewer_text_stamp_indicator"),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Outlined.Approval,
+                contentDescription = null,
+                tint = viewerAccent,
+                modifier = Modifier.size(15.dp),
+              )
+              Text(
+                text = stringResource(R.string.stamp_lib_page_badge),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = viewerText,
+              )
+            }
+            TextButton(
+              onClick = { onUndoTextStampClick(safeIndex) },
+              contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+              modifier = Modifier.height(48.dp).testTag("viewer_undo_text_stamp_button"),
+            ) {
+              Icon(
+                imageVector = Icons.AutoMirrored.Rounded.Undo,
+                contentDescription = null,
+                tint = viewerAccent,
+                modifier = Modifier.size(15.dp),
+              )
+              Spacer(modifier = Modifier.width(4.dp))
+              Text(
+                text = stringResource(R.string.stamp_lib_undo_action),
+                style = MaterialTheme.typography.labelSmall,
+                color = viewerAccent,
+              )
             }
           }
         }

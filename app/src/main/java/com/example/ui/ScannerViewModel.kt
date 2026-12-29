@@ -39,13 +39,16 @@ import com.example.data.PdfImportErrorKind
 import com.example.data.PdfImportOutcome
 import com.example.data.PdfInspectOutcome
 import com.example.data.PdfPageImporter
+import com.example.data.ReceiptRepository
 import com.example.data.ScanBehaviorPreferences
 import com.example.data.SignatureRepository
 import com.example.data.SignatureStroke
 import com.example.data.TesseractOcrEngine
+import com.example.data.TextStampRepository
 import com.example.data.TranslateFailureException
 import com.example.model.AfterScanAction
 import com.example.model.BarcodeScanRecord
+import com.example.model.CaseBundleResult
 import com.example.model.CropQuad
 import com.example.model.EraseStroke
 import com.example.model.LongImageExportResult
@@ -58,13 +61,18 @@ import com.example.model.OcrRunResult
 import com.example.model.OfficeExportFormat
 import com.example.model.OfficeExportResult
 import com.example.model.PendingShare
+import com.example.model.ReceiptPlacement
+import com.example.model.ReceiptRecord
+import com.example.model.RedactionBox
 import com.example.model.RestoreEnhanceParams
 import com.example.model.SavedSignature
+import com.example.model.SavedTextStamp
 import com.example.model.ScanFilter
 import com.example.model.ScannedDocument
 import com.example.model.StampCorner
 import com.example.model.StampSize
 import com.example.model.StorageStats
+import com.example.model.TextStampColor
 import com.example.model.TranslatePageResult
 import com.example.model.TranslateRunResult
 import com.example.model.TranslateTargetLanguage
@@ -105,6 +113,11 @@ sealed interface AppScreen {
   data class BookSplit(val spreadDocId: String, val spreadFileName: String) : AppScreen
   data object Backup : AppScreen
   data object Trash : AppScreen
+  data class Redaction(val pageIndex: Int = 0) : AppScreen
+  data class CaseBundle(val preselectedDocIds: List<String> = emptyList()) : AppScreen
+  data class ReceiptOfOriginal(val docId: String? = null) : AppScreen
+  data class StampLibrary(val pageIndex: Int? = null) : AppScreen
+  data class TextStampPlacement(val pageIndex: Int, val stamp: SavedTextStamp) : AppScreen
 }
 
 data class BackupUiState(
@@ -210,6 +223,12 @@ data class PdfImportProgressState(
   val totalPages: Int = 0,
 )
 
+data class CaseBundleProgressState(
+  val isRunning: Boolean = false,
+  val currentDoc: Int = 0,
+  val totalDocs: Int = 0,
+)
+
 data class LockAttemptState(
   val failedAttempts: Int = 0,
   val lockoutUntilEpochMs: Long = 0L,
@@ -272,6 +291,10 @@ data class ScannerAppState(
   val orientationFixProgress: OrientationFixProgressState = OrientationFixProgressState(),
   val pdfImportPreview: PdfImportPreviewState? = null,
   val pdfImportProgress: PdfImportProgressState = PdfImportProgressState(),
+  val savedReceipts: List<ReceiptRecord> = emptyList(),
+  val savedTextStamps: List<SavedTextStamp> = emptyList(),
+  val caseBundleProgress: CaseBundleProgressState = CaseBundleProgressState(),
+  val caseBundleResult: CaseBundleResult? = null,
 ) {
   fun isEffectivelyLocked(doc: ScannedDocument): Boolean =
     doc.isLocked && doc.id !in sessionUnlockedDocIds
@@ -317,6 +340,8 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
   private val appContext = application.applicationContext
   private val repository = DocumentRepository(appContext)
   private val signatureRepository = SignatureRepository(appContext)
+  private val receiptRepository = ReceiptRepository(appContext)
+  private val textStampRepository = TextStampRepository(appContext)
   private val barcodeHistoryRepository = BarcodeHistoryRepository(appContext)
   private val ocrPreferences = OcrPreferences(appContext)
   private val dictionaryPreferences = InspectionDictionaryPreferences(appContext)
@@ -334,10 +359,12 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
   private var backupJob: Job? = null
   private var orientationFixJob: Job? = null
   private var pdfImportJob: Job? = null
+  private var caseBundleJob: Job? = null
   private val longImageCancelled = AtomicBoolean(false)
   private val backupCancelled = AtomicBoolean(false)
   private val orientationFixCancelled = AtomicBoolean(false)
   private val pdfImportCancelled = AtomicBoolean(false)
+  private val caseBundleCancelled = AtomicBoolean(false)
 
   private val _state =
     MutableStateFlow(
@@ -376,6 +403,8 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
       val library = repository.loadLibrary()
       val sigs = signatureRepository.loadSignatures()
       val sigBytes = signatureRepository.computeSignaturesBytes()
+      val receipts = receiptRepository.loadReceipts()
+      val textStamps = textStampRepository.loadStamps()
       val history = barcodeHistoryRepository.loadHistory()
       val stats =
         repository.computeStorageStats(
@@ -391,6 +420,8 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
           folders = library.folders,
           trashedDocuments = keptTrash,
           savedSignatures = sigs,
+          savedReceipts = receipts,
+          savedTextStamps = textStamps,
           barcodeHistory = history,
           storageStats = stats,
           hasGeminiApiKey = ocrPreferences.hasApiKey(),
@@ -419,6 +450,8 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     orientationFixJob?.cancel()
     pdfImportCancelled.set(true)
     pdfImportJob?.cancel()
+    caseBundleCancelled.set(true)
+    caseBundleJob?.cancel()
     tesseractEngine.release()
     super.onCleared()
   }
@@ -5212,6 +5245,609 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
   fun cancelPdfImport() {
     pdfImportCancelled.set(true)
     pdfImportJob?.cancel()
+  }
+
+  // endregion
+
+  // region Official-paper inspector tools (Redaction, Case Bundle, Receipt, Text Stamps)
+
+  fun receiptSignatureFile(fileName: String): File = receiptRepository.signatureFile(fileName)
+
+  // ---- 1) Redaction («تظليل البيانات») ----
+
+  fun openRedactionForPage(pageIndex: Int) {
+    val draft = _state.value.activeDraft ?: return
+    if (draft.document.pages.isEmpty()) return
+    val safe = pageIndex.coerceIn(0, draft.document.pages.lastIndex)
+    _state.update { it.copy(screen = AppScreen.Redaction(safe)) }
+  }
+
+  fun openRedactionForLatestDocument() {
+    val doc = _state.value.documents.firstOrNull { !_state.value.isEffectivelyLocked(it) && it.pages.isNotEmpty() }
+    if (doc == null) {
+      emitSnackbar(appContext.getString(R.string.redaction_no_document))
+      return
+    }
+    _state.update {
+      it.copy(
+        activeDraft = ActiveDraft(document = doc, isNewDocument = false, hasUnsavedChanges = false),
+        screen = AppScreen.Redaction(0),
+      )
+    }
+  }
+
+  fun saveRedactedCopy(pageIndex: Int, boxes: List<RedactionBox>) {
+    val draft = _state.value.activeDraft ?: return
+    val page = draft.document.pages.getOrNull(pageIndex) ?: return
+    if (boxes.isEmpty()) {
+      emitSnackbar(appContext.getString(R.string.redaction_no_boxes_error))
+      return
+    }
+    viewModelScope.launch {
+      _state.update { it.copy(isBusy = true) }
+      val newDocId = UUID.randomUUID().toString()
+      val redactedPage =
+        repository.saveRedactedPageToNewDoc(
+          newDocId = newDocId,
+          sourceDocId = draft.document.id,
+          sourceFileName = page.fileName,
+          sourceRotationDegrees = page.rotationDegrees,
+          effectiveFilter = page.effectiveFilter(draft.document.filter),
+          boxes = boxes,
+        )
+      if (redactedPage == null) {
+        _state.update { it.copy(isBusy = false) }
+        emitSnackbar(appContext.getString(R.string.redaction_save_error))
+        return@launch
+      }
+      val newDocName =
+        "${draft.document.name} - ${appContext.getString(R.string.redaction_copy_suffix)}"
+      val newDoc =
+        ScannedDocument(
+          id = newDocId,
+          name = newDocName,
+          folder = draft.document.folder,
+          createdAt = System.currentTimeMillis(),
+          filter = ScanFilter.ORIGINAL,
+          pages = listOf(redactedPage),
+        )
+      val updatedDocs = listOf(newDoc) + _state.value.documents
+      _state.update {
+        it.copy(
+          isBusy = false,
+          documents = updatedDocs,
+          activeDraft = ActiveDraft(document = newDoc, isNewDocument = false, hasUnsavedChanges = false),
+          screen = AppScreen.DocumentViewer(0),
+        )
+      }
+      persistLibrary()
+      emitSnackbar(appContext.getString(R.string.redaction_saved_copy_success))
+    }
+  }
+
+  fun exportRedactedPdf(pageIndex: Int, boxes: List<RedactionBox>) {
+    val draft = _state.value.activeDraft ?: return
+    val page = draft.document.pages.getOrNull(pageIndex) ?: return
+    if (boxes.isEmpty()) {
+      emitSnackbar(appContext.getString(R.string.redaction_no_boxes_error))
+      return
+    }
+    viewModelScope.launch {
+      _state.update { it.copy(isBusy = true) }
+      val baseName = "${draft.document.name} - ${appContext.getString(R.string.redaction_copy_suffix)}"
+      val pdfFile =
+        repository.exportRedactedSinglePdf(
+          displayBaseName = baseName,
+          sourceDocId = draft.document.id,
+          sourceFileName = page.fileName,
+          sourceRotationDegrees = page.rotationDegrees,
+          effectiveFilter = page.effectiveFilter(draft.document.filter),
+          boxes = boxes,
+        )
+      _state.update { it.copy(isBusy = false) }
+      if (pdfFile == null) {
+        emitSnackbar(appContext.getString(R.string.redaction_save_error))
+      } else {
+        val share = PendingShare.Pdf(pdfFile.absolutePath, baseName)
+        emitSnackbar(appContext.getString(R.string.redaction_pdf_saved_success), share)
+      }
+    }
+  }
+
+  // ---- 2) Case Bundle («ملف القضية») ----
+
+  fun openCaseBundle(preselectedIds: List<String> = emptyList()) {
+    val unlocked = _state.value.documents.filter { !_state.value.isEffectivelyLocked(it) && it.pages.isNotEmpty() }
+    if (unlocked.isEmpty()) {
+      emitSnackbar(appContext.getString(R.string.case_bundle_no_unlocked_docs))
+      return
+    }
+    val validPre = preselectedIds.filter { id -> unlocked.any { it.id == id } }
+    _state.update {
+      it.copy(
+        selectedDocIds = emptySet(),
+        screen = AppScreen.CaseBundle(preselectedDocIds = validPre),
+      )
+    }
+  }
+
+  fun buildCaseBundle(bundleTitle: String, dateLine: String, orderedDocs: List<ScannedDocument>) {
+    if (orderedDocs.isEmpty()) {
+      emitSnackbar(appContext.getString(R.string.case_bundle_empty_selection))
+      return
+    }
+    caseBundleCancelled.set(false)
+    caseBundleJob?.cancel()
+    caseBundleJob =
+      viewModelScope.launch {
+        _state.update {
+          it.copy(caseBundleProgress = CaseBundleProgressState(isRunning = true, currentDoc = 1, totalDocs = orderedDocs.size))
+        }
+        val title = bundleTitle.trim().ifEmpty { appContext.getString(R.string.case_bundle_default_name) }
+        val date = dateLine.trim().ifEmpty { ArabicUtils.formatArabicDate(System.currentTimeMillis()) }
+        val result =
+          repository.exportCaseBundlePdf(
+            bundleTitle = title,
+            dateLine = date,
+            documents = orderedDocs,
+            isCancelled = { caseBundleCancelled.get() },
+            onProgress = { cur, total ->
+              _state.update { st ->
+                st.copy(caseBundleProgress = CaseBundleProgressState(isRunning = true, currentDoc = cur, totalDocs = total))
+              }
+            },
+          )
+        _state.update {
+          it.copy(
+            caseBundleProgress = CaseBundleProgressState(),
+            caseBundleResult = result,
+          )
+        }
+        if (result == null && !caseBundleCancelled.get()) {
+          emitSnackbar(appContext.getString(R.string.case_bundle_export_error))
+        }
+      }
+  }
+
+  fun cancelCaseBundle() {
+    caseBundleCancelled.set(true)
+    caseBundleJob?.cancel()
+    _state.update { it.copy(caseBundleProgress = CaseBundleProgressState()) }
+  }
+
+  fun dismissCaseBundleResult() {
+    _state.update { it.copy(caseBundleResult = null) }
+  }
+
+  fun shareCaseBundleResult(result: CaseBundleResult) {
+    viewModelScope.launch {
+      _directShareEvents.emit(PendingShare.Pdf(result.filePath, result.displayName))
+    }
+  }
+
+  fun saveCaseBundleToDownloads(result: CaseBundleResult) {
+    viewModelScope.launch {
+      val src = File(result.filePath)
+      val savedUri =
+        withContext(Dispatchers.IO) {
+          ImageProcessor.savePdfToPublicDownloads(appContext, src, result.displayName)
+        }
+      if (savedUri != null) {
+        emitSnackbar(appContext.getString(R.string.case_bundle_saved_downloads))
+      } else {
+        _safSaveEvents.tryEmit(SafSaveRequest(result.filePath, "${result.displayName}.pdf", "application/pdf"))
+      }
+    }
+  }
+
+  // ---- 3) Receipt of Original («استلمت الأصل») ----
+
+  fun openReceiptForActiveDraft() {
+    val docId = _state.value.activeDraft?.document?.id
+    _state.update { it.copy(screen = AppScreen.ReceiptOfOriginal(docId = docId)) }
+  }
+
+  fun openReceiptStandalone() {
+    val draftId = _state.value.activeDraft?.document?.id
+    _state.update { it.copy(screen = AppScreen.ReceiptOfOriginal(docId = draftId)) }
+  }
+
+  fun saveReceiptAsNewDocument(
+    sourceDocId: String?,
+    placement: ReceiptPlacement,
+    receiverName: String,
+    receiverTitle: String,
+    dateText: String,
+    docDescription: String,
+    pageCountText: String,
+    signatureBitmap: android.graphics.Bitmap?,
+  ) {
+    if (receiverName.isBlank()) {
+      emitSnackbar(appContext.getString(R.string.receipt_validation_name))
+      return
+    }
+    if (docDescription.isBlank()) {
+      emitSnackbar(appContext.getString(R.string.receipt_validation_desc))
+      return
+    }
+    viewModelScope.launch {
+      _state.update { it.copy(isBusy = true) }
+      // Save reusable receipt copy in app-private storage
+      receiptRepository.saveReceipt(
+        receiverName = receiverName,
+        receiverTitle = receiverTitle,
+        dateText = dateText,
+        docDescription = docDescription,
+        pageCountText = pageCountText,
+        signatureBitmap = signatureBitmap,
+      )
+      val updatedReceipts = receiptRepository.loadReceipts()
+
+      val sourceDoc =
+        sourceDocId?.let { id ->
+          _state.value.activeDraft?.document?.takeIf { it.id == id }
+            ?: _state.value.documents.firstOrNull { it.id == id }
+        }
+      val newDocId = UUID.randomUUID().toString()
+      val pages =
+        repository.saveReceiptCopyDocument(
+          newDocId = newDocId,
+          sourceDoc = sourceDoc,
+          receiptFirst = placement == ReceiptPlacement.FIRST_PAGE,
+          receiverName = receiverName,
+          receiverTitle = receiverTitle,
+          dateText = dateText,
+          docDescription = docDescription,
+          pageCountText = pageCountText,
+          signatureBitmap = signatureBitmap,
+          receiptLabel = appContext.getString(R.string.receipt_page_label),
+        )
+      if (pages.isNullOrEmpty()) {
+        _state.update { it.copy(isBusy = false, savedReceipts = updatedReceipts) }
+        emitSnackbar(appContext.getString(R.string.receipt_error))
+        return@launch
+      }
+      val docName =
+        if (sourceDoc != null) "${sourceDoc.name} - ${appContext.getString(R.string.receipt_copy_suffix)}"
+        else "${appContext.getString(R.string.tool_receipt)} - $dateText"
+      val newDoc =
+        ScannedDocument(
+          id = newDocId,
+          name = docName,
+          folder = sourceDoc?.folder,
+          createdAt = System.currentTimeMillis(),
+          filter = ScanFilter.ORIGINAL,
+          pages = pages,
+        )
+      val updatedDocs = listOf(newDoc) + _state.value.documents
+      _state.update {
+        it.copy(
+          isBusy = false,
+          documents = updatedDocs,
+          savedReceipts = updatedReceipts,
+          activeDraft = ActiveDraft(document = newDoc, isNewDocument = false, hasUnsavedChanges = false),
+          screen = AppScreen.DocumentViewer(if (placement == ReceiptPlacement.FIRST_PAGE) 0 else pages.lastIndex),
+        )
+      }
+      persistLibrary()
+      emitSnackbar(appContext.getString(R.string.receipt_saved_copy_success))
+    }
+  }
+
+  fun exportReceiptPdf(
+    sourceDocId: String?,
+    placement: ReceiptPlacement,
+    receiverName: String,
+    receiverTitle: String,
+    dateText: String,
+    docDescription: String,
+    pageCountText: String,
+    signatureBitmap: android.graphics.Bitmap?,
+  ) {
+    if (receiverName.isBlank()) {
+      emitSnackbar(appContext.getString(R.string.receipt_validation_name))
+      return
+    }
+    if (docDescription.isBlank()) {
+      emitSnackbar(appContext.getString(R.string.receipt_validation_desc))
+      return
+    }
+    viewModelScope.launch {
+      _state.update { it.copy(isBusy = true) }
+      receiptRepository.saveReceipt(
+        receiverName = receiverName,
+        receiverTitle = receiverTitle,
+        dateText = dateText,
+        docDescription = docDescription,
+        pageCountText = pageCountText,
+        signatureBitmap = signatureBitmap,
+      )
+      val updatedReceipts = receiptRepository.loadReceipts()
+      val sourceDoc =
+        sourceDocId?.let { id ->
+          _state.value.activeDraft?.document?.takeIf { it.id == id }
+            ?: _state.value.documents.firstOrNull { it.id == id }
+        }
+      val newDocId = UUID.randomUUID().toString()
+      val pages =
+        repository.saveReceiptCopyDocument(
+          newDocId = newDocId,
+          sourceDoc = sourceDoc,
+          receiptFirst = placement == ReceiptPlacement.FIRST_PAGE,
+          receiverName = receiverName,
+          receiverTitle = receiverTitle,
+          dateText = dateText,
+          docDescription = docDescription,
+          pageCountText = pageCountText,
+          signatureBitmap = signatureBitmap,
+          receiptLabel = appContext.getString(R.string.receipt_page_label),
+        )
+      if (pages.isNullOrEmpty()) {
+        _state.update { it.copy(isBusy = false, savedReceipts = updatedReceipts) }
+        emitSnackbar(appContext.getString(R.string.receipt_error))
+        return@launch
+      }
+      val docName =
+        if (sourceDoc != null) "${sourceDoc.name} - ${appContext.getString(R.string.receipt_copy_suffix)}"
+        else "${appContext.getString(R.string.tool_receipt)} - $dateText"
+      val newDoc =
+        ScannedDocument(
+          id = newDocId,
+          name = docName,
+          folder = sourceDoc?.folder,
+          createdAt = System.currentTimeMillis(),
+          filter = ScanFilter.ORIGINAL,
+          pages = pages,
+        )
+      val pdfFile = repository.exportDocumentPdf(newDoc)
+      val updatedDocs = listOf(newDoc) + _state.value.documents
+      _state.update {
+        it.copy(
+          isBusy = false,
+          documents = updatedDocs,
+          savedReceipts = updatedReceipts,
+        )
+      }
+      persistLibrary()
+      if (pdfFile != null) {
+        emitSnackbar(
+          appContext.getString(R.string.receipt_pdf_success),
+          PendingShare.Pdf(pdfFile.absolutePath, docName),
+        )
+      } else {
+        emitSnackbar(appContext.getString(R.string.receipt_error))
+      }
+    }
+  }
+
+  fun exportReceiptImage(
+    receiverName: String,
+    receiverTitle: String,
+    dateText: String,
+    docDescription: String,
+    pageCountText: String,
+    signatureBitmap: android.graphics.Bitmap?,
+  ) {
+    if (receiverName.isBlank()) {
+      emitSnackbar(appContext.getString(R.string.receipt_validation_name))
+      return
+    }
+    if (docDescription.isBlank()) {
+      emitSnackbar(appContext.getString(R.string.receipt_validation_desc))
+      return
+    }
+    viewModelScope.launch {
+      _state.update { it.copy(isBusy = true) }
+      receiptRepository.saveReceipt(
+        receiverName = receiverName,
+        receiverTitle = receiverTitle,
+        dateText = dateText,
+        docDescription = docDescription,
+        pageCountText = pageCountText,
+        signatureBitmap = signatureBitmap,
+      )
+      val updatedReceipts = receiptRepository.loadReceipts()
+      val baseName = "${appContext.getString(R.string.tool_receipt)} - $dateText"
+      val res =
+        repository.exportReceiptImageToDownloads(
+          displayBaseName = baseName,
+          receiverName = receiverName,
+          receiverTitle = receiverTitle,
+          dateText = dateText,
+          docDescription = docDescription,
+          pageCountText = pageCountText,
+          signatureBitmap = signatureBitmap,
+        )
+      _state.update { it.copy(isBusy = false, savedReceipts = updatedReceipts) }
+      if (res == null) {
+        emitSnackbar(appContext.getString(R.string.receipt_error))
+      } else {
+        val (file, mediaUri) = res
+        if (mediaUri != null) {
+          emitSnackbar(
+            appContext.getString(R.string.receipt_image_success),
+            PendingShare.SingleJpeg(file.absolutePath, baseName),
+          )
+        } else {
+          _safSaveEvents.tryEmit(SafSaveRequest(file.absolutePath, "${file.name}", "image/jpeg"))
+        }
+      }
+    }
+  }
+
+  fun deleteSavedReceipt(receiptId: String) {
+    viewModelScope.launch {
+      val updated = receiptRepository.deleteReceipt(receiptId)
+      _state.update { it.copy(savedReceipts = updated) }
+      emitSnackbar(appContext.getString(R.string.receipt_deleted_message))
+    }
+  }
+
+  // ---- 4) Text Stamp Library («مكتبة الأختام») ----
+
+  fun openStampLibraryForPage(pageIndex: Int) {
+    _state.update { it.copy(screen = AppScreen.StampLibrary(pageIndex = pageIndex)) }
+  }
+
+  fun openStampLibraryFromHome() {
+    val draft = _state.value.activeDraft
+    if (draft != null && draft.document.pages.isNotEmpty()) {
+      _state.update { it.copy(screen = AppScreen.StampLibrary(pageIndex = 0)) }
+      return
+    }
+    val latestDoc = _state.value.documents.firstOrNull { !_state.value.isEffectivelyLocked(it) && it.pages.isNotEmpty() }
+    if (latestDoc != null) {
+      _state.update {
+        it.copy(
+          activeDraft = ActiveDraft(document = latestDoc, isNewDocument = false, hasUnsavedChanges = false),
+          screen = AppScreen.StampLibrary(pageIndex = 0),
+        )
+      }
+    } else {
+      _state.update { it.copy(screen = AppScreen.StampLibrary(pageIndex = null)) }
+    }
+  }
+
+  fun createTextStamp(name: String, text: String, color: TextStampColor) {
+    if (name.isBlank() || text.isBlank()) {
+      emitSnackbar(appContext.getString(R.string.stamp_lib_validation_error))
+      return
+    }
+    viewModelScope.launch {
+      val updated = textStampRepository.createStamp(name, text, color)
+      _state.update { it.copy(savedTextStamps = updated) }
+      emitSnackbar(appContext.getString(R.string.stamp_lib_saved_message))
+    }
+  }
+
+  fun deleteTextStamp(stampId: String) {
+    viewModelScope.launch {
+      val updated = textStampRepository.deleteStamp(stampId)
+      _state.update { it.copy(savedTextStamps = updated) }
+      emitSnackbar(appContext.getString(R.string.stamp_lib_deleted_message))
+    }
+  }
+
+  fun openTextStampPlacement(pageIndex: Int, stamp: SavedTextStamp) {
+    val draft = _state.value.activeDraft ?: return
+    val safeIdx = pageIndex.coerceIn(0, (draft.document.pages.size - 1).coerceAtLeast(0))
+    _state.update { it.copy(screen = AppScreen.TextStampPlacement(pageIndex = safeIdx, stamp = stamp)) }
+  }
+
+  fun applyTextStampToPage(
+    pageIndex: Int,
+    stamp: SavedTextStamp,
+    centerXFraction: Float,
+    centerYFraction: Float,
+    widthFraction: Float,
+    rotationDegrees: Float,
+  ) {
+    val draft = _state.value.activeDraft ?: return
+    val page = draft.document.pages.getOrNull(pageIndex) ?: return
+    viewModelScope.launch {
+      _state.update { it.copy(isBusy = true) }
+      val newFileName =
+        repository.saveTextStampedPage(
+          docId = draft.document.id,
+          sourceFileName = page.fileName,
+          sourceRotationDegrees = page.rotationDegrees,
+          effectiveFilter = page.effectiveFilter(draft.document.filter),
+          stamp = stamp,
+          centerXFraction = centerXFraction,
+          centerYFraction = centerYFraction,
+          widthFraction = widthFraction,
+          stampRotationDegrees = rotationDegrees,
+        )
+      if (newFileName == null) {
+        _state.update { it.copy(isBusy = false) }
+        emitSnackbar(appContext.getString(R.string.stamp_lib_apply_error))
+        return@launch
+      }
+      _state.update { current ->
+        val curDraft = current.activeDraft ?: return@update current.copy(isBusy = false)
+        if (pageIndex !in curDraft.document.pages.indices) return@update current.copy(isBusy = false)
+        val mutable = curDraft.document.pages.toMutableList()
+        val target = mutable[pageIndex]
+        mutable[pageIndex] =
+          target.copy(
+            fileName = newFileName,
+            rotationDegrees = 0,
+            filterOverride = ScanFilter.ORIGINAL,
+            preTextStampFileName = if (target.hasPreTextStampBackup) target.preTextStampFileName else target.fileName,
+            preTextStampRotationDegrees = if (target.hasPreTextStampBackup) target.preTextStampRotationDegrees else target.rotationDegrees,
+            preTextStampFilterOverride = if (target.hasPreTextStampBackup) target.preTextStampFilterOverride else target.filterOverride,
+            isTextStamped = true,
+          )
+        current.copy(
+          isBusy = false,
+          activeDraft = curDraft.copy(
+            document = curDraft.document.copy(pages = mutable),
+            hasUnsavedChanges = true,
+          ),
+          screen = AppScreen.DocumentViewer(pageIndex),
+        )
+      }
+      emitSnackbar(appContext.getString(R.string.stamp_lib_applied_message))
+    }
+  }
+
+  fun undoTextStampOnPage(pageIndex: Int) {
+    _state.update { current ->
+      val curDraft = current.activeDraft ?: return@update current
+      val page = curDraft.document.pages.getOrNull(pageIndex) ?: return@update current
+      val backupName = page.preTextStampFileName ?: return@update current
+      val mutable = curDraft.document.pages.toMutableList()
+      mutable[pageIndex] =
+        page.copy(
+          fileName = backupName,
+          rotationDegrees = page.preTextStampRotationDegrees,
+          filterOverride = page.preTextStampFilterOverride,
+          preTextStampFileName = null,
+          preTextStampRotationDegrees = 0,
+          preTextStampFilterOverride = null,
+          isTextStamped = false,
+        )
+      current.copy(
+        activeDraft = curDraft.copy(
+          document = curDraft.document.copy(pages = mutable),
+          hasUnsavedChanges = true,
+        ),
+      )
+    }
+    emitSnackbar(appContext.getString(R.string.stamp_lib_restored_message))
+  }
+
+  fun closeRedaction(pageIndex: Int) {
+    if (_state.value.activeDraft != null) {
+      _state.update { it.copy(screen = AppScreen.DocumentViewer(pageIndex)) }
+    } else {
+      _state.update { it.copy(screen = AppScreen.MainTabs) }
+    }
+  }
+
+  fun closeCaseBundle() {
+    _state.update { it.copy(screen = AppScreen.MainTabs) }
+  }
+
+  fun closeReceiptOfOriginal(sourceDocId: String?) {
+    val draft = _state.value.activeDraft
+    if (draft != null && sourceDocId != null && draft.document.id == sourceDocId) {
+      _state.update { it.copy(screen = AppScreen.DocumentViewer(0)) }
+    } else {
+      _state.update { it.copy(screen = AppScreen.MainTabs) }
+    }
+  }
+
+  fun closeStampLibrary(pageIndex: Int?) {
+    if (pageIndex != null && _state.value.activeDraft != null) {
+      _state.update { it.copy(screen = AppScreen.DocumentViewer(pageIndex)) }
+    } else {
+      _state.update { it.copy(screen = AppScreen.MainTabs) }
+    }
+  }
+
+  fun cancelTextStampPlacement(pageIndex: Int) {
+    _state.update { it.copy(screen = AppScreen.StampLibrary(pageIndex = pageIndex)) }
   }
 
   // endregion

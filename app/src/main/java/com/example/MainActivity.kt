@@ -46,6 +46,7 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.LibraryBooks
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Share
@@ -128,6 +129,7 @@ import com.example.ui.components.ShareExportSheet
 import com.example.ui.components.TextInputDialog
 import com.example.ui.screens.BackupScreen
 import com.example.ui.screens.BookSplitScreen
+import com.example.ui.screens.CaseBundleScreen
 import com.example.ui.screens.CropScreen
 import com.example.ui.screens.DateStampScreen
 import com.example.ui.screens.DocumentViewerScreen
@@ -139,10 +141,14 @@ import com.example.ui.screens.MeTab
 import com.example.ui.screens.OcrReviewScreen
 import com.example.ui.screens.OcrScreen
 import com.example.ui.screens.QrResultScreen
+import com.example.ui.screens.ReceiptOfOriginalScreen
+import com.example.ui.screens.RedactionScreen
 import com.example.ui.screens.RestoreEnhanceScreen
 import com.example.ui.screens.SignaturePadScreen
 import com.example.ui.screens.SignaturePlacementScreen
 import com.example.ui.screens.SmartEraseScreen
+import com.example.ui.screens.StampLibraryScreen
+import com.example.ui.screens.TextStampPlacementScreen
 import com.example.ui.screens.ToolsTab
 import com.example.ui.screens.TranslateScreen
 import com.example.ui.screens.TrashScreen
@@ -652,6 +658,7 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
             if (inSelection) {
               BatchSelectionBar(
                 onShareClick = viewModel::batchShareSelectedPdfs,
+                onCaseBundleClick = { viewModel.openCaseBundle(state.selectedDocIds.toList()) },
                 onMoveClick = { activeDialog = ActiveDialog.BatchMoveSelected },
                 onLockClick = viewModel::requestBatchLockSelected,
                 onDeleteClick = { activeDialog = ActiveDialog.ConfirmBatchDelete },
@@ -685,6 +692,10 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
                     dialogError = null
                     activeDialog = ActiveDialog.CreateFolder
                   },
+                  onRedactionClick = viewModel::openRedactionForLatestDocument,
+                  onCaseBundleClick = { viewModel.openCaseBundle() },
+                  onReceiptClick = viewModel::openReceiptStandalone,
+                  onStampLibraryClick = viewModel::openStampLibraryFromHome,
                   onViewAllClick = { viewModel.selectTab(MainTab.FILES) },
                   onDocumentClick = viewModel::openDocument,
                   onRenameDocumentClick = { doc ->
@@ -783,6 +794,10 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
                     dialogError = null
                     activeDialog = ActiveDialog.CreateFolder
                   },
+                  onRedactionClick = viewModel::openRedactionForLatestDocument,
+                  onCaseBundleClick = { viewModel.openCaseBundle() },
+                  onReceiptClick = viewModel::openReceiptStandalone,
+                  onStampLibraryClick = viewModel::openStampLibraryFromHome,
                 )
               }
 
@@ -902,6 +917,10 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
             onExportToWordClick = { viewModel.exportActiveDraftToOffice(OfficeExportFormat.WORD) },
             onExportToExcelClick = { viewModel.exportActiveDraftToOffice(OfficeExportFormat.EXCEL) },
             onLockToggleClick = { viewModel.requestLockOrUnlockDocument(draft.document) },
+            onRedactionClick = viewModel::openRedactionForPage,
+            onReceiptClick = viewModel::openReceiptForActiveDraft,
+            onStampLibraryClick = viewModel::openStampLibraryForPage,
+            onUndoTextStampClick = viewModel::undoTextStampOnPage,
             onShareClick = { viewModel.saveActiveDraftAndOpenShareSheet(buildPdfFirst = false) },
             onSavePdfClick = { viewModel.saveActiveDraftAndOpenShareSheet(buildPdfFirst = true) },
           )
@@ -1219,6 +1238,115 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
           },
         )
       }
+
+      is AppScreen.Redaction -> {
+        val draft = state.activeDraft
+        val targetPage = draft?.document?.pages?.getOrNull(screen.pageIndex)
+        if (draft != null && targetPage != null) {
+          RedactionScreen(
+            pageFile = viewModel.pageFile(draft.document.id, targetPage.fileName),
+            pageRotationDegrees = targetPage.rotationDegrees,
+            effectiveFilter = targetPage.effectiveFilter(draft.document.filter),
+            onBack = { viewModel.closeRedaction(screen.pageIndex) },
+            onSaveCopy = { boxes -> viewModel.saveRedactedCopy(screen.pageIndex, boxes) },
+            onExportPdf = { boxes -> viewModel.exportRedactedPdf(screen.pageIndex, boxes) },
+          )
+        }
+      }
+
+      is AppScreen.CaseBundle -> {
+        val unlockedDocs =
+          remember(state.documents, state.sessionUnlockedDocIds) {
+            state.documents.filter { !state.isEffectivelyLocked(it) && it.pages.isNotEmpty() }
+          }
+        CaseBundleScreen(
+          unlockedDocuments = unlockedDocs,
+          preselectedIds = screen.preselectedDocIds,
+          onBack = viewModel::closeCaseBundle,
+          onExportBundle = viewModel::buildCaseBundle,
+        )
+      }
+
+      is AppScreen.ReceiptOfOriginal -> {
+        val sourceDoc =
+          remember(screen.docId, state.activeDraft, state.documents) {
+            screen.docId?.let { id ->
+              state.activeDraft?.document?.takeIf { it.id == id }
+                ?: state.documents.firstOrNull { it.id == id }
+            }
+          }
+        ReceiptOfOriginalScreen(
+          sourceDoc = sourceDoc,
+          savedReceipts = state.savedReceipts,
+          onBack = { viewModel.closeReceiptOfOriginal(screen.docId) },
+          onSaveNewDoc = { placement, name, title, date, desc, pageCount, sigBitmap ->
+            viewModel.saveReceiptAsNewDocument(
+              sourceDocId = screen.docId,
+              placement = placement,
+              receiverName = name,
+              receiverTitle = title,
+              dateText = date,
+              docDescription = desc,
+              pageCountText = pageCount,
+              signatureBitmap = sigBitmap,
+            )
+          },
+          onExportPdf = { placement, name, title, date, desc, pageCount, sigBitmap ->
+            viewModel.exportReceiptPdf(
+              sourceDocId = screen.docId,
+              placement = placement,
+              receiverName = name,
+              receiverTitle = title,
+              dateText = date,
+              docDescription = desc,
+              pageCountText = pageCount,
+              signatureBitmap = sigBitmap,
+            )
+          },
+          onExportImage = viewModel::exportReceiptImage,
+          onDeleteReceipt = viewModel::deleteSavedReceipt,
+        )
+      }
+
+      is AppScreen.StampLibrary -> {
+        val hasTarget = screen.pageIndex != null && state.activeDraft?.document?.pages?.isNotEmpty() == true
+        StampLibraryScreen(
+          stamps = state.savedTextStamps,
+          hasTargetPage = hasTarget,
+          onBack = { viewModel.closeStampLibrary(screen.pageIndex) },
+          onCreateStamp = viewModel::createTextStamp,
+          onDeleteStamp = viewModel::deleteTextStamp,
+          onUseStamp = { stamp ->
+            if (hasTarget) {
+              viewModel.openTextStampPlacement(screen.pageIndex ?: 0, stamp)
+            }
+          },
+        )
+      }
+
+      is AppScreen.TextStampPlacement -> {
+        val draft = state.activeDraft
+        val targetPage = draft?.document?.pages?.getOrNull(screen.pageIndex)
+        if (draft != null && targetPage != null) {
+          TextStampPlacementScreen(
+            pageFile = viewModel.pageFile(draft.document.id, targetPage.fileName),
+            pageRotationDegrees = targetPage.rotationDegrees,
+            effectiveFilter = targetPage.effectiveFilter(draft.document.filter),
+            stamp = screen.stamp,
+            onCancel = { viewModel.cancelTextStampPlacement(screen.pageIndex) },
+            onApply = { cx, cy, widthFrac, rotation ->
+              viewModel.applyTextStampToPage(
+                pageIndex = screen.pageIndex,
+                stamp = screen.stamp,
+                centerXFraction = cx,
+                centerYFraction = cy,
+                widthFraction = widthFrac,
+                rotationDegrees = rotation,
+              )
+            },
+          )
+        }
+      }
     }
 
     // Subtle blocking overlay during PDF/JPG export, ID card composition, or disk copy
@@ -1465,6 +1593,96 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
       onDismiss = viewModel::dismissOfficeExportResult,
       onShare = { viewModel.shareOfficeExportResult(officeResult) },
       onSaveToDownloads = { viewModel.saveOfficeExportToDownloads(officeResult) },
+    )
+  }
+
+  // Case bundle progress dialog
+  if (state.caseBundleProgress.isRunning) {
+    AlertDialog(
+      onDismissRequest = {},
+      title = { Text(stringResource(R.string.case_bundle_progress_title)) },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Text(
+            stringResource(
+              R.string.case_bundle_progress_format,
+              state.caseBundleProgress.currentDoc,
+              state.caseBundleProgress.totalDocs,
+            )
+          )
+          LinearProgressIndicator(
+            progress = {
+              state.caseBundleProgress.currentDoc.toFloat() /
+                state.caseBundleProgress.totalDocs.coerceAtLeast(1).toFloat()
+            },
+            modifier = Modifier.fillMaxWidth(),
+          )
+        }
+      },
+      confirmButton = {},
+      dismissButton = {
+        TextButton(
+          onClick = viewModel::cancelCaseBundle,
+          modifier = Modifier.testTag("case_bundle_cancel_button"),
+        ) {
+          Text(stringResource(R.string.cancel))
+        }
+      },
+      modifier = Modifier.testTag("case_bundle_progress_dialog"),
+    )
+  }
+
+  // Case bundle result dialog
+  state.caseBundleResult?.let { bundleResult ->
+    AlertDialog(
+      onDismissRequest = viewModel::dismissCaseBundleResult,
+      title = { Text(stringResource(R.string.case_bundle_result_title)) },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Text(
+            text = bundleResult.displayName,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+          )
+          Text(
+            text =
+              stringResource(
+                R.string.case_bundle_result_summary,
+                bundleResult.itemCount,
+                bundleResult.indexPageCount,
+                bundleResult.totalPages,
+              ),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Button(
+              onClick = { viewModel.shareCaseBundleResult(bundleResult) },
+              modifier = Modifier.weight(1f).testTag("case_bundle_share_button"),
+            ) {
+              Text(stringResource(R.string.share), maxLines = 1)
+            }
+            TextButton(
+              onClick = { viewModel.saveCaseBundleToDownloads(bundleResult) },
+              modifier = Modifier.weight(1f).testTag("case_bundle_download_button"),
+            ) {
+              Text(stringResource(R.string.save_to_downloads), maxLines = 1)
+            }
+          }
+        }
+      },
+      confirmButton = {
+        TextButton(
+          onClick = viewModel::dismissCaseBundleResult,
+          modifier = Modifier.testTag("case_bundle_result_close_button"),
+        ) {
+          Text(stringResource(R.string.close))
+        }
+      },
+      modifier = Modifier.testTag("case_bundle_result_dialog"),
     )
   }
 
@@ -2082,6 +2300,7 @@ private fun barcodeFormatLabel(context: Context, format: Int): String =
 @Composable
 private fun BatchSelectionBar(
   onShareClick: () -> Unit,
+  onCaseBundleClick: () -> Unit,
   onMoveClick: () -> Unit,
   onLockClick: () -> Unit,
   onDeleteClick: () -> Unit,
@@ -2094,7 +2313,7 @@ private fun BatchSelectionBar(
     Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding()) {
       HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
       Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp, horizontal = 4.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp, horizontal = 2.dp),
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically,
       ) {
@@ -2104,6 +2323,13 @@ private fun BatchSelectionBar(
           tint = MaterialTheme.colorScheme.primary,
           onClick = onShareClick,
           tag = "batch_share_button",
+        )
+        BatchActionItem(
+          icon = Icons.Outlined.LibraryBooks,
+          label = stringResource(R.string.case_bundle_batch_action),
+          tint = MaterialTheme.colorScheme.primary,
+          onClick = onCaseBundleClick,
+          tag = "batch_case_bundle_button",
         )
         BatchActionItem(
           icon = Icons.Outlined.DriveFileMove,
@@ -2146,12 +2372,12 @@ private fun BatchActionItem(
     modifier = Modifier.testTag(tag),
   ) {
     Column(
-      modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+      modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
       horizontalAlignment = Alignment.CenterHorizontally,
       verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
       Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(22.dp))
-      Text(label, style = MaterialTheme.typography.labelSmall, color = tint, maxLines = 1)
+      Text(label, style = MaterialTheme.typography.labelSmall, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
   }
 }
