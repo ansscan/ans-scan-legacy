@@ -12,6 +12,8 @@ import com.example.data.DocumentRepository
 import com.example.data.GeminiOcrEngine
 import com.example.data.GeminiTranslateEngine
 import com.example.data.ImageProcessor
+import com.example.data.InspectionDictionaryPreferences
+import com.example.data.InspectionDictionaryProcessor
 import com.example.data.LibraryData
 import com.example.data.LongImageBuildOutcome
 import com.example.data.LongImageFailureKind
@@ -70,7 +72,9 @@ sealed interface AppScreen {
   data class RestoreEnhance(val pageIndex: Int) : AppScreen
   data class SmartErase(val pageIndex: Int) : AppScreen
   data class Ocr(val pageIndex: Int) : AppScreen
+  data class OcrReview(val pageIndex: Int) : AppScreen
   data class Translate(val pageIndex: Int) : AppScreen
+  data object InspectionDictionary : AppScreen
   data class SignaturePad(val pageIndex: Int? = null) : AppScreen
   data class SignaturePlacement(val pageIndex: Int, val signature: SavedSignature) : AppScreen
   data class DateStamp(val pageIndex: Int) : AppScreen
@@ -78,6 +82,18 @@ sealed interface AppScreen {
   data object IdCardComposer : AppScreen
   data class BookSplit(val spreadDocId: String, val spreadFileName: String) : AppScreen
 }
+
+data class FtsOcrProgressState(
+  val isRunning: Boolean = false,
+  val currentPage: Int = 0,
+  val totalPages: Int = 0,
+)
+
+data class OcrReviewUiState(
+  val isRunningOcr: Boolean = false,
+  val errorMessage: String? = null,
+  val textSyncVersion: Int = 0,
+)
 
 data class OcrUiState(
   val selectedEngine: OcrEngine = OcrEngine.ON_DEVICE,
@@ -153,6 +169,8 @@ data class ScannerAppState(
   val folders: List<String> = emptyList(),
   val selectedFolder: String? = null,
   val searchQuery: String = "",
+  val isTextSearchMode: Boolean = false,
+  val ftsOcrProgress: FtsOcrProgressState = FtsOcrProgressState(),
   val selectedDocIds: Set<String> = emptySet(),
   val activeDraft: ActiveDraft? = null,
   val shareSheetDocument: ScannedDocument? = null,
@@ -161,6 +179,9 @@ data class ScannerAppState(
   val storageStats: StorageStats = StorageStats(),
   val hasGeminiApiKey: Boolean = false,
   val ocrState: OcrUiState = OcrUiState(),
+  val reviewState: OcrReviewUiState = OcrReviewUiState(),
+  val dictEnabled: Boolean = true,
+  val dictTerms: List<String> = emptyList(),
   val translateState: TranslateUiState = TranslateUiState(),
   val savedSignatures: List<SavedSignature> = emptyList(),
   val longImageProgress: LongImageProgressState = LongImageProgressState(),
@@ -221,14 +242,24 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
   private val signatureRepository = SignatureRepository(appContext)
   private val barcodeHistoryRepository = BarcodeHistoryRepository(appContext)
   private val ocrPreferences = OcrPreferences(appContext)
+  private val dictionaryPreferences = InspectionDictionaryPreferences(appContext)
   private val tesseractEngine = TesseractOcrEngine(appContext)
   private var ocrJob: Job? = null
+  private var reviewOcrJob: Job? = null
+  private var ftsOcrJob: Job? = null
   private var translateJob: Job? = null
   private var longImageJob: Job? = null
   private var officeExportJob: Job? = null
   private val longImageCancelled = AtomicBoolean(false)
 
-  private val _state = MutableStateFlow(ScannerAppState(hasGeminiApiKey = ocrPreferences.hasApiKey()))
+  private val _state =
+    MutableStateFlow(
+      ScannerAppState(
+        hasGeminiApiKey = ocrPreferences.hasApiKey(),
+        dictEnabled = dictionaryPreferences.isEnabled(),
+        dictTerms = dictionaryPreferences.getTerms(),
+      )
+    )
   val state: StateFlow<ScannerAppState> = _state.asStateFlow()
 
   private val _snackbarEvents = MutableSharedFlow<SnackbarEvent>(extraBufferCapacity = 6)
@@ -264,6 +295,8 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
 
   override fun onCleared() {
     ocrJob?.cancel()
+    reviewOcrJob?.cancel()
+    ftsOcrJob?.cancel()
     translateJob?.cancel()
     officeExportJob?.cancel()
     longImageCancelled.set(true)
@@ -295,6 +328,21 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
 
   fun onSearchQueryChange(query: String) {
     _state.update { it.copy(searchQuery = query) }
+  }
+
+  fun setTextSearchMode(enabled: Boolean) {
+    _state.update { it.copy(isTextSearchMode = enabled) }
+  }
+
+  fun openFullTextSearchFromTools() {
+    _state.update {
+      it.copy(
+        currentTab = MainTab.FILES,
+        screen = AppScreen.MainTabs,
+        isTextSearchMode = true,
+        selectedDocIds = emptySet(),
+      )
+    }
   }
 
   fun selectFolder(folder: String?) {
@@ -1508,31 +1556,52 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                   useCache = false,
                 ) ?: throw OcrFailureException(appContext.getString(R.string.ocr_error_bitmap_load))
 
-              val extracted =
+              val pageResult =
                 try {
                   when (engine) {
-                    OcrEngine.ON_DEVICE -> tesseractEngine.extractText(bitmap)
-                    OcrEngine.ONLINE -> GeminiOcrEngine.extractText(appContext, apiKey, bitmap)
+                    OcrEngine.ON_DEVICE -> {
+                      val processed = runOnDeviceOcrWithDictionary(bitmap)
+                      OcrPageResult(
+                        pageNumber = idx + 1,
+                        text = processed.text,
+                        lowConfidenceWords = processed.lowConfidenceWords,
+                        meanConfidence = processed.meanConfidence,
+                        correctedCount = processed.correctedCount,
+                      )
+                    }
+                    OcrEngine.ONLINE -> {
+                      val onlineText = GeminiOcrEngine.extractText(appContext, apiKey, bitmap).trim()
+                      OcrPageResult(pageNumber = idx + 1, text = onlineText)
+                    }
                   }
                 } finally {
                   bitmap.recycle()
                 }
               ensureActive()
-              pageResults.add(OcrPageResult(pageNumber = idx + 1, text = extracted))
+              pageResults.add(pageResult)
             }
           }
 
           val elapsed = (System.currentTimeMillis() - startTime).coerceAtLeast(1L)
-          val textByPageNumber = pageResults.associate { it.pageNumber to it.text.trim() }
+          val totalCorrected = pageResults.sumOf { it.correctedCount }
+          val resultByPageNumber = pageResults.associateBy { it.pageNumber }
           _state.update { current ->
             val currentDraft = current.activeDraft
             val updatedDraft =
               if (currentDraft != null && currentDraft.document.id == doc.id) {
                 val updatedPages =
                   currentDraft.document.pages.mapIndexed { idx, p ->
-                    val freshText = textByPageNumber[idx + 1]
-                    if (freshText != null) p.copy(extractedText = freshText.takeIf { it.isNotBlank() })
-                    else p
+                    val fresh = resultByPageNumber[idx + 1]
+                    if (fresh != null) {
+                      p.copy(
+                        extractedText = fresh.text.trim().takeIf { it.isNotBlank() },
+                        ocrSource = engine,
+                        lowConfidenceWords =
+                          if (engine == OcrEngine.ON_DEVICE) fresh.lowConfidenceWords else emptyList(),
+                        ocrMeanConfidence =
+                          if (engine == OcrEngine.ON_DEVICE) fresh.meanConfidence else null,
+                      )
+                    } else p
                   }
                 currentDraft.copy(document = currentDraft.document.copy(pages = updatedPages))
               } else currentDraft
@@ -1551,6 +1620,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                       engine = engine,
                       pages = pageResults,
                       elapsedMillis = elapsed,
+                      totalCorrectedCount = totalCorrected,
                     ),
                 ),
             )
@@ -2085,6 +2155,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         }
 
         val freshTextsByIndex = mutableMapOf<Int, String>()
+        val freshMetaByIndex = mutableMapOf<Int, ProcessedOnDeviceOcr>()
         val ocrProcessedPages = mutableListOf<Int>()
         val pageTexts = mutableListOf<OfficePageText>()
 
@@ -2136,14 +2207,15 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                     maxDimension = 2200,
                     useCache = false,
                   ) ?: throw OcrFailureException(appContext.getString(R.string.ocr_error_bitmap_load))
-                val extracted =
+                val processed =
                   try {
-                    tesseractEngine.extractText(bitmap).trim()
+                    runOnDeviceOcrWithDictionary(bitmap)
                   } finally {
                     bitmap.recycle()
                   }
                 ensureActive()
-                freshTextsByIndex[idx] = extracted
+                freshTextsByIndex[idx] = processed.text
+                freshMetaByIndex[idx] = processed
                 ocrProcessedPages.add(pageNum)
               }
             }
@@ -2156,9 +2228,15 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                 doc.copy(
                   pages =
                     doc.pages.mapIndexed { idx, p ->
-                      val fresh = freshTextsByIndex[idx]
-                      if (fresh != null) p.copy(extractedText = fresh.takeIf { it.isNotBlank() })
-                      else p
+                      val fresh = freshMetaByIndex[idx]
+                      if (fresh != null) {
+                        p.copy(
+                          extractedText = fresh.text.takeIf { it.isNotBlank() },
+                          ocrSource = OcrEngine.ON_DEVICE,
+                          lowConfidenceWords = fresh.lowConfidenceWords,
+                          ocrMeanConfidence = fresh.meanConfidence,
+                        )
+                      } else p
                     }
                 )
               val updatedDocs =
@@ -3183,6 +3261,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
       viewModelScope.launch {
         val startTime = System.currentTimeMillis()
         val freshTextsByIndex = mutableMapOf<Int, String>()
+        val freshMetaByIndex = mutableMapOf<Int, ProcessedOnDeviceOcr>()
         val ocrProcessedPages = mutableListOf<Int>()
 
         _state.update {
@@ -3233,14 +3312,15 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                     maxDimension = 2200,
                     useCache = false,
                   ) ?: throw OcrFailureException(appContext.getString(R.string.ocr_error_bitmap_load))
-                val extracted =
+                val processed =
                   try {
-                    tesseractEngine.extractText(bitmap).trim()
+                    runOnDeviceOcrWithDictionary(bitmap)
                   } finally {
                     bitmap.recycle()
                   }
                 ensureActive()
-                freshTextsByIndex[idx] = extracted
+                freshTextsByIndex[idx] = processed.text
+                freshMetaByIndex[idx] = processed
                 ocrProcessedPages.add(pageNum)
               }
             }
@@ -3254,9 +3334,15 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                 doc.copy(
                   pages =
                     doc.pages.mapIndexed { idx, p ->
-                      val fresh = freshTextsByIndex[idx]
-                      if (fresh != null) p.copy(extractedText = fresh.takeIf { it.isNotBlank() })
-                      else p
+                      val fresh = freshMetaByIndex[idx]
+                      if (fresh != null) {
+                        p.copy(
+                          extractedText = fresh.text.takeIf { it.isNotBlank() },
+                          ocrSource = OcrEngine.ON_DEVICE,
+                          lowConfidenceWords = fresh.lowConfidenceWords,
+                          ocrMeanConfidence = fresh.meanConfidence,
+                        )
+                      } else p
                     }
                 )
               val updatedDocs =
@@ -3436,6 +3522,421 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         }
       }
     }
+  }
+
+  // endregion
+
+  // region Phase 1 Part 1: Full-text search OCR, OCR Review («مراجعة النص»), Inspection Dictionary («قاموس التفتيش»)
+
+  private data class ProcessedOnDeviceOcr(
+    val text: String,
+    val lowConfidenceWords: List<String>,
+    val meanConfidence: Int,
+    val correctedCount: Int,
+  )
+
+  private fun runOnDeviceOcrWithDictionary(bitmap: android.graphics.Bitmap): ProcessedOnDeviceOcr {
+    val raw = tesseractEngine.extractTextWithConfidence(bitmap)
+    val enabled = dictionaryPreferences.isEnabled()
+    val terms = if (enabled) dictionaryPreferences.getTerms() else emptyList()
+    return if (enabled && terms.isNotEmpty() && raw.text.isNotBlank()) {
+      val corrected = InspectionDictionaryProcessor.applyCorrections(raw.text, terms)
+      ProcessedOnDeviceOcr(
+        text = corrected.text.trim(),
+        lowConfidenceWords = raw.lowConfidenceWords,
+        meanConfidence = raw.meanConfidence,
+        correctedCount = corrected.correctedCount,
+      )
+    } else {
+      ProcessedOnDeviceOcr(
+        text = raw.text.trim(),
+        lowConfidenceWords = raw.lowConfidenceWords,
+        meanConfidence = raw.meanConfidence,
+        correctedCount = 0,
+      )
+    }
+  }
+
+  fun readUnreadPagesForSearch(unreadRefs: List<Pair<String, Int>>) {
+    if (unreadRefs.isEmpty() || _state.value.ftsOcrProgress.isRunning) return
+    ftsOcrJob?.cancel()
+    ftsOcrJob =
+      viewModelScope.launch {
+        _state.update {
+          it.copy(
+            ftsOcrProgress =
+              FtsOcrProgressState(isRunning = true, currentPage = 0, totalPages = unreadRefs.size)
+          )
+        }
+        var processedCount = 0
+        try {
+          withContext(Dispatchers.IO) {
+            tesseractEngine.prepare()
+            unreadRefs.forEachIndexed { pos, (docId, pageIndex) ->
+              ensureActive()
+              val doc = _state.value.documents.firstOrNull { it.id == docId } ?: return@forEachIndexed
+              if (_state.value.isEffectivelyLocked(doc)) return@forEachIndexed
+              val page = doc.pages.getOrNull(pageIndex) ?: return@forEachIndexed
+
+              _state.update {
+                it.copy(
+                  ftsOcrProgress =
+                    FtsOcrProgressState(
+                      isRunning = true,
+                      currentPage = pos + 1,
+                      totalPages = unreadRefs.size,
+                    )
+                )
+              }
+
+              val file = repository.pageFile(doc.id, page.fileName)
+              val bitmap =
+                ImageProcessor.loadProcessedBitmap(
+                  file = file,
+                  rotationDegrees = page.rotationDegrees,
+                  filter = page.effectiveFilter(doc.filter),
+                  maxDimension = 2200,
+                  useCache = false,
+                ) ?: return@forEachIndexed
+
+              val processed =
+                try {
+                  runOnDeviceOcrWithDictionary(bitmap)
+                } finally {
+                  bitmap.recycle()
+                }
+              ensureActive()
+              processedCount++
+
+              _state.update { current ->
+                val updatedDocs =
+                  current.documents.map { d ->
+                    if (d.id != docId) d
+                    else {
+                      d.copy(
+                        pages =
+                          d.pages.mapIndexed { idx, p ->
+                            if (idx != pageIndex) p
+                            else {
+                              p.copy(
+                                extractedText = processed.text.takeIf { it.isNotBlank() },
+                                ocrSource = OcrEngine.ON_DEVICE,
+                                lowConfidenceWords = processed.lowConfidenceWords,
+                                ocrMeanConfidence = processed.meanConfidence,
+                              )
+                            }
+                          }
+                      )
+                    }
+                  }
+                val updatedDraft =
+                  current.activeDraft?.let { draft ->
+                    if (draft.document.id == docId) {
+                      updatedDocs.firstOrNull { it.id == docId }?.let { draft.copy(document = it) }
+                        ?: draft
+                    } else draft
+                  }
+                current.copy(documents = updatedDocs, activeDraft = updatedDraft)
+              }
+            }
+          }
+          persistLibrary()
+          _state.update { it.copy(ftsOcrProgress = FtsOcrProgressState()) }
+          emitSnackbar(appContext.getString(R.string.fts_ocr_done_format, processedCount))
+        } catch (_: CancellationException) {
+          persistLibrary()
+          _state.update { it.copy(ftsOcrProgress = FtsOcrProgressState()) }
+        } catch (e: OcrFailureException) {
+          persistLibrary()
+          _state.update { it.copy(ftsOcrProgress = FtsOcrProgressState()) }
+          emitSnackbar(e.userMessage)
+        } catch (_: Throwable) {
+          persistLibrary()
+          _state.update { it.copy(ftsOcrProgress = FtsOcrProgressState()) }
+          emitSnackbar(appContext.getString(R.string.ocr_error_generic))
+        }
+      }
+  }
+
+  fun cancelFtsBatchOcr() {
+    val wasRunning = ftsOcrJob?.isActive == true || _state.value.ftsOcrProgress.isRunning
+    tesseractEngine.cancel()
+    ftsOcrJob?.cancel()
+    ftsOcrJob = null
+    if (wasRunning) {
+      _state.update { it.copy(ftsOcrProgress = FtsOcrProgressState()) }
+      emitSnackbar(appContext.getString(R.string.fts_ocr_cancelled))
+    }
+  }
+
+  fun openOcrReview(pageIndex: Int) {
+    val draft = _state.value.activeDraft ?: return
+    if (_state.value.isEffectivelyLocked(draft.document)) {
+      emitLockedBlockedMessage()
+      return
+    }
+    if (draft.document.pages.isEmpty()) return
+    val safeIndex = pageIndex.coerceIn(0, draft.document.pages.lastIndex)
+    val page = draft.document.pages[safeIndex]
+    reviewOcrJob?.cancel()
+    _state.update {
+      it.copy(
+        screen = AppScreen.OcrReview(safeIndex),
+        reviewState =
+          OcrReviewUiState(
+            isRunningOcr = false,
+            errorMessage = null,
+            textSyncVersion = it.reviewState.textSyncVersion + 1,
+          ),
+      )
+    }
+    // If page has no text yet, auto-start on-device Tesseract OCR immediately.
+    if (page.extractedText.isNullOrBlank()) {
+      runOcrForReviewPage(safeIndex)
+    }
+  }
+
+  fun closeOcrReview(pageIndex: Int) {
+    cancelReviewOcrInternal(showToast = false)
+    _state.update {
+      it.copy(
+        screen = AppScreen.DocumentViewer(pageIndex),
+        reviewState = it.reviewState.copy(isRunningOcr = false, errorMessage = null),
+      )
+    }
+  }
+
+  fun cancelReviewOcr() {
+    cancelReviewOcrInternal(showToast = true)
+  }
+
+  private fun cancelReviewOcrInternal(showToast: Boolean) {
+    val wasRunning = reviewOcrJob?.isActive == true || _state.value.reviewState.isRunningOcr
+    tesseractEngine.cancel()
+    reviewOcrJob?.cancel()
+    reviewOcrJob = null
+    if (wasRunning) {
+      _state.update { it.copy(reviewState = it.reviewState.copy(isRunningOcr = false)) }
+      if (showToast) {
+        emitSnackbar(appContext.getString(R.string.review_ocr_cancelled))
+      }
+    }
+  }
+
+  fun runOcrForReviewPage(pageIndex: Int) {
+    val draft = _state.value.activeDraft ?: return
+    val doc = draft.document
+    val page = doc.pages.getOrNull(pageIndex) ?: return
+
+    reviewOcrJob?.cancel()
+    reviewOcrJob =
+      viewModelScope.launch {
+        _state.update {
+          it.copy(
+            reviewState =
+              it.reviewState.copy(isRunningOcr = true, errorMessage = null),
+          )
+        }
+        try {
+          val processed =
+            withContext(Dispatchers.IO) {
+              tesseractEngine.prepare()
+              val file = repository.pageFile(doc.id, page.fileName)
+              val bitmap =
+                ImageProcessor.loadProcessedBitmap(
+                  file = file,
+                  rotationDegrees = page.rotationDegrees,
+                  filter = page.effectiveFilter(doc.filter),
+                  maxDimension = 2200,
+                  useCache = false,
+                ) ?: throw OcrFailureException(appContext.getString(R.string.ocr_error_bitmap_load))
+              try {
+                runOnDeviceOcrWithDictionary(bitmap)
+              } finally {
+                bitmap.recycle()
+              }
+            }
+          ensureActive()
+
+          _state.update { current ->
+            val currentDraft = current.activeDraft ?: return@update current
+            val updatedDoc =
+              if (currentDraft.document.id == doc.id) {
+                currentDraft.document.copy(
+                  pages =
+                    currentDraft.document.pages.mapIndexed { idx, p ->
+                      if (idx != pageIndex) p
+                      else {
+                        p.copy(
+                          previousExtractedText =
+                            if (!p.extractedText.isNullOrBlank()) p.extractedText
+                            else p.previousExtractedText,
+                          extractedText = processed.text.takeIf { it.isNotBlank() },
+                          ocrSource = OcrEngine.ON_DEVICE,
+                          lowConfidenceWords = processed.lowConfidenceWords,
+                          ocrMeanConfidence = processed.meanConfidence,
+                        )
+                      }
+                    }
+                )
+              } else currentDraft.document
+            val updatedDocs =
+              if (!currentDraft.isNewDocument) {
+                current.documents.map { if (it.id == updatedDoc.id) updatedDoc else it }
+              } else current.documents
+            current.copy(
+              documents = updatedDocs,
+              activeDraft = currentDraft.copy(document = updatedDoc),
+              reviewState =
+                OcrReviewUiState(
+                  isRunningOcr = false,
+                  errorMessage = null,
+                  textSyncVersion = current.reviewState.textSyncVersion + 1,
+                ),
+            )
+          }
+          if (_state.value.activeDraft?.isNewDocument == false) {
+            persistLibrary()
+          }
+          if (processed.correctedCount > 0) {
+            emitSnackbar(appContext.getString(R.string.dict_corrected_count_format, processed.correctedCount))
+          }
+        } catch (_: CancellationException) {
+          _state.update { it.copy(reviewState = it.reviewState.copy(isRunningOcr = false)) }
+        } catch (e: OcrFailureException) {
+          _state.update {
+            it.copy(
+              reviewState = it.reviewState.copy(isRunningOcr = false, errorMessage = e.userMessage),
+            )
+          }
+        } catch (_: Throwable) {
+          _state.update {
+            it.copy(
+              reviewState =
+                it.reviewState.copy(
+                  isRunningOcr = false,
+                  errorMessage = appContext.getString(R.string.ocr_error_generic),
+                ),
+            )
+          }
+        }
+      }
+  }
+
+  fun saveOcrReviewEdit(pageIndex: Int, newText: String) {
+    val draft = _state.value.activeDraft ?: return
+    val currentPage = draft.document.pages.getOrNull(pageIndex) ?: return
+    val priorText = currentPage.extractedText.orEmpty()
+    val cleanedNew = newText.trim().takeIf { it.isNotBlank() }
+    val changed = newText != priorText
+
+    _state.update { current ->
+      val currentDraft = current.activeDraft ?: return@update current
+      val updatedDoc =
+        currentDraft.document.copy(
+          pages =
+            currentDraft.document.pages.mapIndexed { idx, p ->
+              if (idx != pageIndex) p
+              else {
+                p.copy(
+                  previousExtractedText = if (changed) priorText else p.previousExtractedText,
+                  extractedText = cleanedNew,
+                  lowConfidenceWords = if (changed) emptyList() else p.lowConfidenceWords,
+                  ocrMeanConfidence = if (changed) null else p.ocrMeanConfidence,
+                )
+              }
+            }
+        )
+      val updatedDocs =
+        if (!currentDraft.isNewDocument) {
+          current.documents.map { if (it.id == updatedDoc.id) updatedDoc else it }
+        } else current.documents
+      current.copy(
+        documents = updatedDocs,
+        activeDraft = currentDraft.copy(document = updatedDoc),
+        reviewState =
+          current.reviewState.copy(
+            textSyncVersion = current.reviewState.textSyncVersion + 1,
+          ),
+      )
+    }
+    if (_state.value.activeDraft?.isNewDocument == false) {
+      persistLibrary()
+    }
+    emitSnackbar(appContext.getString(R.string.review_saved_toast))
+  }
+
+  fun undoOcrReviewEdit(pageIndex: Int) {
+    val draft = _state.value.activeDraft ?: return
+    val page = draft.document.pages.getOrNull(pageIndex) ?: return
+    val restored = page.previousExtractedText ?: return
+
+    _state.update { current ->
+      val currentDraft = current.activeDraft ?: return@update current
+      val updatedDoc =
+        currentDraft.document.copy(
+          pages =
+            currentDraft.document.pages.mapIndexed { idx, p ->
+              if (idx != pageIndex) p
+              else {
+                p.copy(
+                  extractedText = restored.takeIf { it.isNotBlank() },
+                  previousExtractedText = null,
+                  lowConfidenceWords = emptyList(),
+                  ocrMeanConfidence = null,
+                )
+              }
+            }
+        )
+      val updatedDocs =
+        if (!currentDraft.isNewDocument) {
+          current.documents.map { if (it.id == updatedDoc.id) updatedDoc else it }
+        } else current.documents
+      current.copy(
+        documents = updatedDocs,
+        activeDraft = currentDraft.copy(document = updatedDoc),
+        reviewState =
+          current.reviewState.copy(
+            textSyncVersion = current.reviewState.textSyncVersion + 1,
+          ),
+      )
+    }
+    if (_state.value.activeDraft?.isNewDocument == false) {
+      persistLibrary()
+    }
+    emitSnackbar(appContext.getString(R.string.review_undone_toast))
+  }
+
+  fun openInspectionDictionary() {
+    _state.update {
+      it.copy(
+        screen = AppScreen.InspectionDictionary,
+        dictEnabled = dictionaryPreferences.isEnabled(),
+        dictTerms = dictionaryPreferences.getTerms(),
+      )
+    }
+  }
+
+  fun closeInspectionDictionary() {
+    _state.update { it.copy(screen = AppScreen.MainTabs) }
+  }
+
+  fun setDictionaryEnabled(enabled: Boolean) {
+    dictionaryPreferences.setEnabled(enabled)
+    _state.update { it.copy(dictEnabled = enabled) }
+  }
+
+  fun addDictionaryTerm(rawTerm: String): Boolean {
+    val added = dictionaryPreferences.addTerm(rawTerm)
+    if (added) {
+      _state.update { it.copy(dictTerms = dictionaryPreferences.getTerms()) }
+    }
+    return added
+  }
+
+  fun removeDictionaryTerm(term: String) {
+    dictionaryPreferences.removeTerm(term)
+    _state.update { it.copy(dictTerms = dictionaryPreferences.getTerms()) }
   }
 
   // endregion

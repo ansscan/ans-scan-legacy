@@ -124,7 +124,9 @@ import com.example.ui.screens.DocumentViewerScreen
 import com.example.ui.screens.FilesTab
 import com.example.ui.screens.HomeDashboardTab
 import com.example.ui.screens.IdCardScreen
+import com.example.ui.screens.InspectionDictionaryScreen
 import com.example.ui.screens.MeTab
+import com.example.ui.screens.OcrReviewScreen
 import com.example.ui.screens.OcrScreen
 import com.example.ui.screens.QrResultScreen
 import com.example.ui.screens.RestoreEnhanceScreen
@@ -167,6 +169,7 @@ private sealed interface ActiveDialog {
   data object TranslateNeedsKey : ActiveDialog
   data object ConfirmClearBarcodeHistory : ActiveDialog
   data object WhiteboardInstruction : ActiveDialog
+  data class ConfirmRereadReviewPage(val pageIndex: Int) : ActiveDialog
 }
 
 class MainActivity : ComponentActivity() {
@@ -636,6 +639,9 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
                   state = state,
                   pageFileProvider = viewModel::pageFile,
                   onSearchChange = viewModel::onSearchQueryChange,
+                  onToggleTextSearchMode = viewModel::setTextSearchMode,
+                  onReadUnreadPagesClick = viewModel::readUnreadPagesForSearch,
+                  onCancelFtsOcrClick = viewModel::cancelFtsBatchOcr,
                   onSelectFolder = viewModel::selectFolder,
                   onCreateFolderClick = {
                     dialogError = null
@@ -651,6 +657,7 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
                   onScanClick = { startScanner(ScanLaunchMode.NEW_DOCUMENT) },
                   onImportImagesClick = { startImageImport(ScanLaunchMode.NEW_DOCUMENT) },
                   onDocumentClick = viewModel::openDocument,
+                  onOpenDocumentAtPage = { doc, pageIndex -> viewModel.openDocument(doc, pageIndex) },
                   onToggleSelection = viewModel::toggleDocumentSelection,
                   onRenameDocumentClick = { doc ->
                     if (viewModel.ensureUnlockedForAction(doc)) {
@@ -678,6 +685,7 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
                   hasGeminiApiKey = state.hasGeminiApiKey,
                   onScanClick = { startScanner(ScanLaunchMode.NEW_DOCUMENT) },
                   onImportImagesClick = { startImageImport(ScanLaunchMode.NEW_DOCUMENT) },
+                  onFullTextSearchClick = viewModel::openFullTextSearchFromTools,
                   onQrScannerClick = startQrScanner,
                   onWhiteboardClick = { activeDialog = ActiveDialog.WhiteboardInstruction },
                   onBookModeClick = { startScanner(ScanLaunchMode.BOOK_SPREAD) },
@@ -705,6 +713,9 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
                   versionName = BuildConfig.VERSION_NAME,
                   stats = state.storageStats,
                   hasApiKey = state.hasGeminiApiKey,
+                  dictionaryEnabled = state.dictEnabled,
+                  dictionaryTermsCount = state.dictTerms.size,
+                  onOpenDictionaryClick = viewModel::openInspectionDictionary,
                   onSaveApiKey = viewModel::saveGeminiApiKey,
                   onDeleteApiKeyRequest = { activeDialog = ActiveDialog.ConfirmDeleteApiKey },
                   onOpenAiStudioLink = {
@@ -769,6 +780,7 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
             },
             onSaveLibraryClick = viewModel::saveActiveDraftAndExit,
             onOcrClick = viewModel::openOcrScreen,
+            onReviewTextClick = viewModel::openOcrReview,
             onTranslateClick = { idx ->
               if (state.hasGeminiApiKey) {
                 viewModel.openTranslateForPage(idx)
@@ -837,8 +849,56 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
             onShareText = viewModel::shareOcrPlainText,
             onSaveTextFile = viewModel::saveOcrTextFile,
             onSaveTextToDownloads = viewModel::saveOcrTextToDownloads,
+            onReviewText = viewModel::openOcrReview,
           )
         }
+      }
+
+      is AppScreen.OcrReview -> {
+        val draft = state.activeDraft
+        val targetPage = draft?.document?.pages?.getOrNull(screen.pageIndex)
+        if (draft != null && targetPage != null) {
+          OcrReviewScreen(
+            documentName = draft.document.name,
+            pageIndex = screen.pageIndex,
+            pageFile = viewModel.pageFile(draft.document.id, targetPage.fileName),
+            pageRotationDegrees = targetPage.rotationDegrees,
+            effectiveFilter = targetPage.effectiveFilter(draft.document.filter),
+            savedText = targetPage.extractedText,
+            hasPreviousSavedText = targetPage.hasPreviousExtractedText,
+            ocrSource = targetPage.ocrSource,
+            lowConfidenceWords = targetPage.lowConfidenceWords,
+            meanConfidence = targetPage.ocrMeanConfidence,
+            reviewState = state.reviewState,
+            snackbarHostState = snackbarHostState,
+            onBackClick = { viewModel.closeOcrReview(screen.pageIndex) },
+            onCancelOcr = viewModel::cancelReviewOcr,
+            onSaveCorrection = { edited -> viewModel.saveOcrReviewEdit(screen.pageIndex, edited) },
+            onUndoCorrection = { viewModel.undoOcrReviewEdit(screen.pageIndex) },
+            onRequestReread = {
+              activeDialog = ActiveDialog.ConfirmRereadReviewPage(screen.pageIndex)
+            },
+            onCopyText = { text ->
+              val clipboard =
+                context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+              clipboard?.setPrimaryClip(ClipData.newPlainText(draft.document.name, text))
+              viewModel.notifyTextCopied()
+            },
+            onShareText = viewModel::shareOcrPlainText,
+          )
+        }
+      }
+
+      AppScreen.InspectionDictionary -> {
+        InspectionDictionaryScreen(
+          enabled = state.dictEnabled,
+          terms = state.dictTerms,
+          snackbarHostState = snackbarHostState,
+          onBackClick = viewModel::closeInspectionDictionary,
+          onToggleEnabled = viewModel::setDictionaryEnabled,
+          onAddTerm = viewModel::addDictionaryTerm,
+          onDeleteTerm = viewModel::removeDictionaryTerm,
+        )
       }
 
       is AppScreen.RestoreEnhance -> {
@@ -1497,6 +1557,21 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
         onConfirm = {
           activeDialog = null
           startScanner(ScanLaunchMode.WHITEBOARD)
+        },
+      )
+    }
+
+    is ActiveDialog.ConfirmRereadReviewPage -> {
+      ConfirmActionDialog(
+        title = stringResource(R.string.review_reread_confirm_title),
+        message = stringResource(R.string.review_reread_confirm_message),
+        confirmLabel = stringResource(R.string.review_reread_button),
+        isDestructive = false,
+        onDismiss = { activeDialog = null },
+        onConfirm = {
+          val idx = dialog.pageIndex
+          activeDialog = null
+          viewModel.runOcrForReviewPage(idx)
         },
       )
     }

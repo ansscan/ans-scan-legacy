@@ -30,6 +30,7 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
+import androidx.compose.material.icons.outlined.FindInPage
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Lock
@@ -51,7 +52,9 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -64,16 +67,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.DocumentTextSearchResult
+import com.example.data.FullTextSearchHelper
+import com.example.data.PageTextHit
 import com.example.model.ScannedDocument
+import com.example.ui.FtsOcrProgressState
 import com.example.ui.ScannerAppState
 import com.example.ui.components.AsyncPageThumbnail
 import com.example.util.ArabicUtils
@@ -84,6 +94,9 @@ fun FilesTab(
   state: ScannerAppState,
   pageFileProvider: (docId: String, fileName: String) -> File,
   onSearchChange: (String) -> Unit,
+  onToggleTextSearchMode: (Boolean) -> Unit,
+  onReadUnreadPagesClick: (List<Pair<String, Int>>) -> Unit,
+  onCancelFtsOcrClick: () -> Unit,
   onSelectFolder: (String?) -> Unit,
   onCreateFolderClick: () -> Unit,
   onRenameFolderClick: (String) -> Unit,
@@ -91,6 +104,7 @@ fun FilesTab(
   onScanClick: () -> Unit,
   onImportImagesClick: () -> Unit,
   onDocumentClick: (ScannedDocument) -> Unit,
+  onOpenDocumentAtPage: (ScannedDocument, Int) -> Unit,
   onToggleSelection: (String) -> Unit,
   onRenameDocumentClick: (ScannedDocument) -> Unit,
   onMoveDocumentClick: (ScannedDocument) -> Unit,
@@ -100,90 +114,510 @@ fun FilesTab(
 ) {
   val docs = state.visibleDocuments
   val selectionMode = state.isSelectionMode
+  val isTextMode = state.isTextSearchMode
+
+  val ftsSummary =
+    remember(state.documents, state.sessionUnlockedDocIds, state.searchQuery, isTextMode) {
+      if (isTextMode) {
+        FullTextSearchHelper.searchLibrary(
+          documents = state.documents,
+          sessionUnlockedDocIds = state.sessionUnlockedDocIds,
+          rawQuery = state.searchQuery,
+        )
+      } else {
+        null
+      }
+    }
 
   Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     Column(modifier = Modifier.fillMaxSize().widthIn(max = 760.dp)) {
-      // Search bar
-      OutlinedTextField(
-        value = state.searchQuery,
-        onValueChange = onSearchChange,
-        placeholder = { Text(stringResource(R.string.search_placeholder)) },
-        leadingIcon = {
-          Icon(
-            imageVector = Icons.Rounded.Search,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+      // Search bar + «في النص» toggle
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        OutlinedTextField(
+          value = state.searchQuery,
+          onValueChange = onSearchChange,
+          placeholder = {
+            Text(
+              stringResource(
+                if (isTextMode) R.string.search_in_text_placeholder
+                else R.string.search_placeholder
+              ),
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          },
+          leadingIcon = {
+            Icon(
+              imageVector = if (isTextMode) Icons.Outlined.FindInPage else Icons.Rounded.Search,
+              contentDescription = null,
+              tint =
+                if (isTextMode) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          },
+          trailingIcon = {
+            if (state.searchQuery.isNotEmpty()) {
+              IconButton(
+                onClick = { onSearchChange("") },
+                modifier = Modifier.testTag("files_clear_search_button"),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.Close,
+                  contentDescription = stringResource(R.string.clear_search),
+                )
+              }
+            }
+          },
+          singleLine = true,
+          shape = RoundedCornerShape(16.dp),
+          colors =
+            OutlinedTextFieldDefaults.colors(
+              focusedContainerColor = MaterialTheme.colorScheme.surface,
+              unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+              unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
+            ),
+          modifier = Modifier.weight(1f).testTag("files_search_input"),
+        )
+
+        FilterChip(
+          selected = isTextMode,
+          onClick = { onToggleTextSearchMode(!isTextMode) },
+          label = {
+            Text(
+              text = stringResource(R.string.search_in_text_toggle),
+              style = MaterialTheme.typography.labelLarge,
+              maxLines = 1,
+            )
+          },
+          colors =
+            FilterChipDefaults.filterChipColors(
+              selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+              selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            ),
+          modifier = Modifier.height(48.dp).testTag("files_search_in_text_toggle"),
+        )
+      }
+
+      if (isTextMode && ftsSummary != null) {
+        FullTextSearchContent(
+          hasAnyDocuments = state.documents.isNotEmpty(),
+          query = state.searchQuery,
+          summary = ftsSummary,
+          ocrProgress = state.ftsOcrProgress,
+          onReadUnreadClick = { onReadUnreadPagesClick(ftsSummary.unreadPageRefs) },
+          onCancelOcrClick = onCancelFtsOcrClick,
+          onHitClick = onOpenDocumentAtPage,
+          onScanClick = onScanClick,
+        )
+      } else {
+        // Folders row
+        FilesFoldersRow(
+          folders = state.folders,
+          selectedFolder = state.selectedFolder,
+          onSelectFolder = onSelectFolder,
+          onCreateFolderClick = onCreateFolderClick,
+          onRenameFolderClick = onRenameFolderClick,
+          onDeleteFolderClick = onDeleteFolderClick,
+        )
+
+        if (!state.isLoadingLibrary && docs.isEmpty()) {
+          FilesEmptyState(
+            hasSearch = state.searchQuery.isNotBlank(),
+            hasFolderFilter = state.selectedFolder != null,
+            onScanClick = onScanClick,
+            onImportImagesClick = onImportImagesClick,
           )
-        },
-        trailingIcon = {
-          if (state.searchQuery.isNotEmpty()) {
-            IconButton(
-              onClick = { onSearchChange("") },
-              modifier = Modifier.testTag("files_clear_search_button"),
-            ) {
-              Icon(
-                imageVector = Icons.Rounded.Close,
-                contentDescription = stringResource(R.string.clear_search),
+        } else {
+          LazyColumn(
+            modifier = Modifier.fillMaxSize().testTag("documents_list"),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            items(items = docs, key = { it.id }) { doc ->
+              val selected = doc.id in state.selectedDocIds
+              DocumentListCard(
+                document = doc,
+                selectionMode = selectionMode,
+                isSelected = selected,
+                pageFileProvider = pageFileProvider,
+                onClick = {
+                  if (selectionMode) onToggleSelection(doc.id) else onDocumentClick(doc)
+                },
+                onLongClick = { onToggleSelection(doc.id) },
+                onRenameClick = { onRenameDocumentClick(doc) },
+                onMoveClick = { onMoveDocumentClick(doc) },
+                onShareClick = { onShareDocumentClick(doc) },
+                onLockToggleClick = { onLockToggleDocumentClick(doc) },
+                onDeleteClick = { onDeleteDocumentClick(doc) },
               )
             }
           }
-        },
-        singleLine = true,
-        shape = RoundedCornerShape(16.dp),
-        colors =
-          OutlinedTextFieldDefaults.colors(
-            focusedContainerColor = MaterialTheme.colorScheme.surface,
-            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-            unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
-          ),
-        modifier =
-          Modifier.fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp)
-            .testTag("files_search_input"),
-      )
+        }
+      }
+    }
+  }
+}
 
-      // Folders row
-      FilesFoldersRow(
-        folders = state.folders,
-        selectedFolder = state.selectedFolder,
-        onSelectFolder = onSelectFolder,
-        onCreateFolderClick = onCreateFolderClick,
-        onRenameFolderClick = onRenameFolderClick,
-        onDeleteFolderClick = onDeleteFolderClick,
-      )
+@Composable
+private fun FullTextSearchContent(
+  hasAnyDocuments: Boolean,
+  query: String,
+  summary: com.example.data.FullTextSearchSummary,
+  ocrProgress: FtsOcrProgressState,
+  onReadUnreadClick: () -> Unit,
+  onCancelOcrClick: () -> Unit,
+  onHitClick: (ScannedDocument, Int) -> Unit,
+  onScanClick: () -> Unit,
+) {
+  val highlightBg = MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
+  val highlightFg = MaterialTheme.colorScheme.primary
 
-      if (!state.isLoadingLibrary && docs.isEmpty()) {
-        FilesEmptyState(
-          hasSearch = state.searchQuery.isNotBlank(),
-          hasFolderFilter = state.selectedFolder != null,
-          onScanClick = onScanClick,
-          onImportImagesClick = onImportImagesClick,
-        )
-      } else {
-        LazyColumn(
-          modifier = Modifier.fillMaxSize().testTag("documents_list"),
-          contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
-          verticalArrangement = Arrangement.spacedBy(12.dp),
+  LazyColumn(
+    modifier = Modifier.fillMaxSize().testTag("fts_results_list"),
+    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 96.dp),
+    verticalArrangement = Arrangement.spacedBy(10.dp),
+  ) {
+    if (summary.skippedLockedCount > 0) {
+      item(key = "__locked_banner__") {
+        Surface(
+          shape = RoundedCornerShape(12.dp),
+          color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)),
+          modifier = Modifier.fillMaxWidth().testTag("fts_skipped_locked_banner"),
         ) {
-          items(items = docs, key = { it.id }) { doc ->
-            val selected = doc.id in state.selectedDocIds
-            DocumentListCard(
-              document = doc,
-              selectionMode = selectionMode,
-              isSelected = selected,
-              pageFileProvider = pageFileProvider,
-              onClick = {
-                if (selectionMode) onToggleSelection(doc.id) else onDocumentClick(doc)
-              },
-              onLongClick = { onToggleSelection(doc.id) },
-              onRenameClick = { onRenameDocumentClick(doc) },
-              onMoveClick = { onMoveDocumentClick(doc) },
-              onShareClick = { onShareDocumentClick(doc) },
-              onLockToggleClick = { onLockToggleDocumentClick(doc) },
-              onDeleteClick = { onDeleteDocumentClick(doc) },
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Outlined.Lock,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.size(16.dp),
+            )
+            Text(
+              text = stringResource(R.string.fts_skipped_locked_format, summary.skippedLockedCount),
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
           }
         }
+      }
+    }
+
+    if (ocrProgress.isRunning) {
+      item(key = "__ocr_progress__") {
+        Surface(
+          shape = RoundedCornerShape(16.dp),
+          color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
+          modifier = Modifier.fillMaxWidth().testTag("fts_ocr_progress_card"),
+        ) {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Text(
+              text =
+                if (ocrProgress.currentPage <= 0) stringResource(R.string.ocr_preparing_engine)
+                else stringResource(
+                  R.string.fts_ocr_progress_format,
+                  ocrProgress.currentPage,
+                  ocrProgress.totalPages,
+                ),
+              style = MaterialTheme.typography.bodyMedium,
+              fontWeight = FontWeight.SemiBold,
+              color = MaterialTheme.colorScheme.onSurface,
+            )
+            if (ocrProgress.currentPage > 0 && ocrProgress.totalPages > 0) {
+              LinearProgressIndicator(
+                progress = {
+                  (ocrProgress.currentPage.toFloat() / ocrProgress.totalPages.toFloat()).coerceIn(0f, 1f)
+                },
+                modifier = Modifier.fillMaxWidth().height(8.dp),
+              )
+            } else {
+              LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(8.dp))
+            }
+            OutlinedButton(
+              onClick = onCancelOcrClick,
+              shape = RoundedCornerShape(12.dp),
+              modifier = Modifier.fillMaxWidth().height(48.dp).testTag("fts_ocr_cancel_button"),
+            ) {
+              Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(modifier = Modifier.width(6.dp))
+              Text(stringResource(R.string.cancel))
+            }
+          }
+        }
+      }
+    } else if (summary.unreadPagesCount > 0) {
+      item(key = "__unread_banner__") {
+        Surface(
+          shape = RoundedCornerShape(14.dp),
+          color = MaterialTheme.colorScheme.surface,
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.42f)),
+          modifier = Modifier.fillMaxWidth().testTag("fts_unread_pages_banner"),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Text(
+              text = stringResource(R.string.fts_unread_pages_format, summary.unreadPagesCount),
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.weight(1f),
+            )
+            FilledTonalButton(
+              onClick = onReadUnreadClick,
+              shape = RoundedCornerShape(12.dp),
+              modifier = Modifier.height(48.dp).testTag("fts_read_unread_button"),
+            ) {
+              Text(stringResource(R.string.fts_read_unread_button), maxLines = 1)
+            }
+          }
+        }
+      }
+    }
+
+    when {
+      !hasAnyDocuments -> {
+        item(key = "__empty_no_docs__") {
+          FtsEmptyStateBlock(
+            icon = Icons.Rounded.DocumentScanner,
+            title = stringResource(R.string.fts_empty_no_docs_title),
+            subtitle = stringResource(R.string.fts_empty_no_docs_subtitle),
+            showScanButton = true,
+            onScanClick = onScanClick,
+            tag = "fts_empty_no_docs",
+          )
+        }
+      }
+
+      query.isBlank() -> {
+        item(key = "__empty_no_query__") {
+          FtsEmptyStateBlock(
+            icon = Icons.Outlined.FindInPage,
+            title = stringResource(R.string.fts_empty_no_query_title),
+            subtitle = stringResource(R.string.fts_empty_no_query_subtitle),
+            showScanButton = false,
+            onScanClick = onScanClick,
+            tag = "fts_empty_no_query",
+          )
+        }
+      }
+
+      summary.groups.isEmpty() -> {
+        item(key = "__empty_no_results__") {
+          FtsEmptyStateBlock(
+            icon = Icons.Outlined.SearchOff,
+            title = stringResource(R.string.fts_empty_no_results_title),
+            subtitle = stringResource(R.string.fts_empty_no_results_subtitle),
+            showScanButton = false,
+            onScanClick = onScanClick,
+            tag = "fts_empty_no_results",
+          )
+        }
+      }
+
+      else -> {
+        items(items = summary.groups, key = { it.document.id }) { group ->
+          FtsDocumentGroupCard(
+            group = group,
+            highlightBg = highlightBg,
+            highlightFg = highlightFg,
+            onHitClick = onHitClick,
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun FtsDocumentGroupCard(
+  group: DocumentTextSearchResult,
+  highlightBg: Color,
+  highlightFg: Color,
+  onHitClick: (ScannedDocument, Int) -> Unit,
+) {
+  Surface(
+    shape = RoundedCornerShape(20.dp),
+    color = MaterialTheme.colorScheme.surface,
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.42f)),
+    modifier = Modifier.fillMaxWidth().testTag("fts_group_${group.document.id}"),
+  ) {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+      verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Icon(
+          imageVector = Icons.Outlined.Description,
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.primary,
+          modifier = Modifier.size(18.dp),
+        )
+        Text(
+          text = group.document.name,
+          style = MaterialTheme.typography.titleMedium,
+          fontWeight = FontWeight.Bold,
+          color = MaterialTheme.colorScheme.onSurface,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f),
+        )
+      }
+
+      group.hits.forEachIndexed { idx, hit ->
+        if (idx > 0) {
+          HorizontalDivider(
+            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f),
+            modifier = Modifier.padding(horizontal = 14.dp),
+          )
+        }
+        FtsHitRow(
+          docId = group.document.id,
+          hit = hit,
+          highlightBg = highlightBg,
+          highlightFg = highlightFg,
+          onClick = { onHitClick(group.document, hit.pageIndex) },
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun FtsHitRow(
+  docId: String,
+  hit: PageTextHit,
+  highlightBg: Color,
+  highlightFg: Color,
+  onClick: () -> Unit,
+) {
+  val annotated =
+    remember(hit.snippet, hit.matchedRanges, highlightBg, highlightFg) {
+      buildAnnotatedString {
+        append(hit.snippet)
+        hit.matchedRanges.forEach { range ->
+          val start = range.first.coerceIn(0, hit.snippet.length)
+          val end = (range.last + 1).coerceIn(start, hit.snippet.length)
+          if (end > start) {
+            addStyle(
+              style =
+                SpanStyle(
+                  color = highlightFg,
+                  background = highlightBg,
+                  fontWeight = FontWeight.Bold,
+                ),
+              start = start,
+              end = end,
+            )
+          }
+        }
+      }
+    }
+
+  Surface(
+    onClick = onClick,
+    color = Color.Transparent,
+    modifier =
+      Modifier.fillMaxWidth()
+        .testTag("fts_hit_${docId}_p${hit.pageIndex}"),
+  ) {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+      verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+      Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+      ) {
+        Text(
+          text = stringResource(R.string.fts_page_label_format, hit.pageNumber),
+          style = MaterialTheme.typography.labelSmall,
+          fontWeight = FontWeight.SemiBold,
+          color = MaterialTheme.colorScheme.onPrimaryContainer,
+          modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+        )
+      }
+      Text(
+        text = annotated,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 3,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+  }
+}
+
+@Composable
+private fun FtsEmptyStateBlock(
+  icon: androidx.compose.ui.graphics.vector.ImageVector,
+  title: String,
+  subtitle: String,
+  showScanButton: Boolean,
+  onScanClick: () -> Unit,
+  tag: String,
+) {
+  Column(
+    modifier =
+      Modifier.fillMaxWidth()
+        .padding(horizontal = 28.dp, vertical = 48.dp)
+        .testTag(tag),
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.Center,
+  ) {
+    Box(
+      modifier =
+        Modifier.size(78.dp)
+          .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f), CircleShape),
+      contentAlignment = Alignment.Center,
+    ) {
+      Icon(
+        imageVector = icon,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.size(36.dp),
+      )
+    }
+    Spacer(modifier = Modifier.height(14.dp))
+    Text(
+      text = title,
+      style = MaterialTheme.typography.titleLarge,
+      color = MaterialTheme.colorScheme.onBackground,
+      textAlign = TextAlign.Center,
+    )
+    Spacer(modifier = Modifier.height(6.dp))
+    Text(
+      text = subtitle,
+      style = MaterialTheme.typography.bodyMedium,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+      textAlign = TextAlign.Center,
+    )
+    if (showScanButton) {
+      Spacer(modifier = Modifier.height(18.dp))
+      Button(
+        onClick = onScanClick,
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.height(50.dp).widthIn(min = 200.dp).testTag("fts_empty_scan_button"),
+      ) {
+        Icon(Icons.Rounded.DocumentScanner, contentDescription = null, modifier = Modifier.size(20.dp))
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(stringResource(R.string.scan_document))
       }
     }
   }

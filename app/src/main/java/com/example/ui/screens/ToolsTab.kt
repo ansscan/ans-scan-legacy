@@ -19,6 +19,7 @@ import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Draw
+import androidx.compose.material.icons.outlined.FindInPage
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PictureAsPdf
@@ -47,6 +48,7 @@ fun ToolsTab(
   hasGeminiApiKey: Boolean,
   onScanClick: () -> Unit,
   onImportImagesClick: () -> Unit,
+  onFullTextSearchClick: () -> Unit,
   onQrScannerClick: () -> Unit,
   onWhiteboardClick: () -> Unit,
   onBookModeClick: () -> Unit,
@@ -92,6 +94,17 @@ fun ToolsTab(
           bgColor = Color(0x2460A5FA),
           onClick = onImportImagesClick,
           tag = "tools_import_card",
+        )
+      }
+      item {
+        ToolRowCard(
+          icon = Icons.Outlined.FindInPage,
+          title = stringResource(R.string.tool_full_text_search),
+          description = stringResource(R.string.tool_full_text_search_desc),
+          tint = Color(0xFF19C396),
+          bgColor = Color(0x2419C396),
+          onClick = onFullTextSearchClick,
+          tag = "tools_full_text_search_card",
         )
       }
       item {

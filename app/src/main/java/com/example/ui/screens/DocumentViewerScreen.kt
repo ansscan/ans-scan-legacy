@@ -49,6 +49,7 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.RateReview
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Share
@@ -136,6 +137,7 @@ fun DocumentViewerScreen(
   onDeleteDocumentRequest: () -> Unit,
   onSaveLibraryClick: () -> Unit,
   onOcrClick: (Int) -> Unit,
+  onReviewTextClick: (Int) -> Unit,
   onTranslateClick: (Int) -> Unit,
   onRestoreEnhanceClick: (Int) -> Unit,
   onUndoRestoreRequest: (Int) -> Unit,
@@ -293,6 +295,16 @@ fun DocumentViewerScreen(
                   showOverflowMenu = false
                   onOcrClick(safeIndex)
                 },
+              )
+              DropdownMenuItem(
+                text = { Text(stringResource(R.string.viewer_menu_review_text)) },
+                leadingIcon = { Icon(Icons.Outlined.RateReview, contentDescription = null) },
+                enabled = currentPage != null,
+                onClick = {
+                  showOverflowMenu = false
+                  onReviewTextClick(safeIndex)
+                },
+                modifier = Modifier.testTag("viewer_menu_review_text"),
               )
               DropdownMenuItem(
                 text = { Text(stringResource(R.string.tool_translate)) },

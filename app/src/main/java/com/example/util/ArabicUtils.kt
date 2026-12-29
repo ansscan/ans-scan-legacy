@@ -15,11 +15,30 @@ object ArabicUtils {
   private val INVALID_FILE_CHARS_REGEX = Regex("[\\\\/:*?\"<>|\\u0000-\\u001F]")
 
   /**
+   * Converts Arabic-Indic (٠-٩) and Extended Arabic-Indic / Persian (۰-۹) digits to Latin (0-9).
+   */
+  fun normalizeDigits(input: String): String {
+    if (input.isEmpty()) return ""
+    val sb = StringBuilder(input.length)
+    for (ch in input) {
+      val mapped =
+        when (ch) {
+          in '\u0660'..'\u0669' -> ('0'.code + (ch.code - '\u0660'.code)).toChar()
+          in '\u06F0'..'\u06F9' -> ('0'.code + (ch.code - '\u06F0'.code)).toChar()
+          else -> ch
+        }
+      sb.append(mapped)
+    }
+    return sb.toString()
+  }
+
+  /**
    * Normalizes Arabic text for forgiving search matching:
    * - Alef variants (أ، إ، آ، ٱ) -> ا
    * - Taa marbuta (ة) -> ه
    * - Alef maqsura (ى) -> ي
    * - Removes tashkeel/diacritics and tatweel (ـ)
+   * - Converts Arabic-Indic digits to Latin digits
    * - Trims, collapses whitespace, and lowercases any Latin letters
    */
   fun normalizeArabic(input: String): String {
@@ -36,11 +55,55 @@ object ArabicUtils {
           'ى' -> 'ي'
           'ؤ' -> 'و'
           'ئ' -> 'ي'
+          in '\u0660'..'\u0669' -> ('0'.code + (ch.code - '\u0660'.code)).toChar()
+          in '\u06F0'..'\u06F9' -> ('0'.code + (ch.code - '\u06F0'.code)).toChar()
           else -> ch.lowercaseChar()
         }
       sb.append(mapped)
     }
     return WHITESPACE_REGEX.replace(sb.toString().trim(), " ")
+  }
+
+  /**
+   * Dedicated normalization for full-text search inside OCR output («دوّر جوه الورق»):
+   * - Strips tashkeel/diacritics and tatweel (ـ)
+   * - Unifies أ إ آ ٱ -> ا
+   * - Unifies ى -> ي
+   * - Unifies ة -> ه
+   * - Unifies ؤ ئ -> ء
+   * - Unifies Arabic-Indic & Persian digits -> Latin 0-9
+   * - Lowercases Latin characters and collapses whitespace
+   */
+  fun normalizeForFullTextSearch(input: String): String {
+    if (input.isEmpty()) return ""
+    var text = DIACRITICS_REGEX.replace(input, "")
+    text = TATWEEL_REGEX.replace(text, "")
+    val sb = StringBuilder(text.length)
+    for (ch in text) {
+      val mapped = mapFullTextChar(ch)
+      if (mapped != null) sb.append(mapped)
+    }
+    return WHITESPACE_REGEX.replace(sb.toString().trim(), " ")
+  }
+
+  /**
+   * Maps a single character for full-text search comparison.
+   * Returns null if the character is a diacritic or tatweel that should be stripped.
+   */
+  internal fun mapFullTextChar(ch: Char): Char? {
+    if (ch in '\u0610'..'\u061A' || ch in '\u064B'..'\u065F' || ch == '\u0670' || ch in '\u06D6'..'\u06ED') {
+      return null
+    }
+    if (ch == '\u0640') return null
+    return when (ch) {
+      'أ', 'إ', 'آ', 'ٱ' -> 'ا'
+      'ة' -> 'ه'
+      'ى' -> 'ي'
+      'ؤ', 'ئ' -> 'ء'
+      in '\u0660'..'\u0669' -> ('0'.code + (ch.code - '\u0660'.code)).toChar()
+      in '\u06F0'..'\u06F9' -> ('0'.code + (ch.code - '\u06F0'.code)).toChar()
+      else -> ch.lowercaseChar()
+    }
   }
 
   fun formatArabicDate(epochMillis: Long): String {

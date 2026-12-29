@@ -125,6 +125,29 @@ class DocumentRepository(private val context: Context) {
             val extractedText =
               if (pageObj.isNull("extractedText")) null
               else pageObj.optString("extractedText").takeIf { it.isNotBlank() }
+            val previousExtractedText =
+              if (!pageObj.has("previousExtractedText") || pageObj.isNull("previousExtractedText")) null
+              else pageObj.optString("previousExtractedText")
+            val ocrSourceKey =
+              if (!pageObj.has("ocrSource") || pageObj.isNull("ocrSource")) null
+              else pageObj.optString("ocrSource")
+            val ocrSource =
+              ocrSourceKey?.takeIf { it.isNotBlank() }?.let { OcrEngine.fromKey(it) }
+            val lowConfArray = pageObj.optJSONArray("lowConfidenceWords")
+            val lowConfidenceWords =
+              if (lowConfArray != null) {
+                buildList {
+                  for (w in 0 until lowConfArray.length()) {
+                    val word = lowConfArray.optString(w).trim()
+                    if (word.isNotEmpty()) add(word)
+                  }
+                }
+              } else {
+                emptyList()
+              }
+            val ocrMeanConfidence =
+              if (!pageObj.has("ocrMeanConfidence") || pageObj.isNull("ocrMeanConfidence")) null
+              else pageObj.optInt("ocrMeanConfidence")
             val preRestoreFileName =
               if (pageObj.isNull("preRestoreFileName")) null
               else pageObj.optString("preRestoreFileName").takeIf { it.isNotBlank() }
@@ -178,6 +201,10 @@ class DocumentRepository(private val context: Context) {
                   preStampFilterOverride = if (validPreStampBackup != null) preStampFilter else null,
                   isDateStamped = isDateStamped,
                   extractedText = extractedText,
+                  previousExtractedText = previousExtractedText,
+                  ocrSource = ocrSource,
+                  lowConfidenceWords = lowConfidenceWords,
+                  ocrMeanConfidence = ocrMeanConfidence,
                   preRestoreFileName = validPreRestoreBackup,
                   preRestoreRotationDegrees = if (validPreRestoreBackup != null) preRestoreRotation else 0,
                   preRestoreFilterOverride = if (validPreRestoreBackup != null) preRestoreFilter else null,
@@ -261,6 +288,12 @@ class DocumentRepository(private val context: Context) {
             pageObj.put("preStampFilterOverride", page.preStampFilterOverride?.name ?: JSONObject.NULL)
             pageObj.put("isDateStamped", page.isDateStamped)
             pageObj.put("extractedText", page.extractedText ?: JSONObject.NULL)
+            pageObj.put("previousExtractedText", page.previousExtractedText ?: JSONObject.NULL)
+            pageObj.put("ocrSource", page.ocrSource?.name ?: JSONObject.NULL)
+            val lowConfJson = JSONArray()
+            page.lowConfidenceWords.forEach { lowConfJson.put(it) }
+            pageObj.put("lowConfidenceWords", lowConfJson)
+            pageObj.put("ocrMeanConfidence", page.ocrMeanConfidence ?: JSONObject.NULL)
             pageObj.put("preRestoreFileName", page.preRestoreFileName ?: JSONObject.NULL)
             pageObj.put("preRestoreRotationDegrees", ImageProcessor.normalizeRotation(page.preRestoreRotationDegrees))
             pageObj.put("preRestoreFilterOverride", page.preRestoreFilterOverride?.name ?: JSONObject.NULL)

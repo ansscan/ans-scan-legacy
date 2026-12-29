@@ -570,4 +570,61 @@
     <string name="translate_error_no_connection">لا يوجد اتصال بالإنترنت أو تعذّر الوصول إلى خدمة الترجمة.</string>
     <string name="translate_error_server_format">حدث خطأ من خدمة الترجمة (رمز %1$d).</string>
     <string name="translate_error_generic">تعذّرت الترجمة. يرجى المحاولة مرة أخرى.</string>
+
+    <!-- Full-text search («دوّر جوه الورق») -->
+    <string name="search_in_text_toggle">في النص</string>
+    <string name="search_in_text_placeholder">دوّر جوه نص الصفحات…</string>
+    <string name="tool_full_text_search">دوّر جوه الورق</string>
+    <string name="tool_full_text_search_desc">ابحث داخل النص المستخرج من كل صفحات المستندات على جهازك</string>
+    <string name="fts_skipped_locked_format">مستندات مقفولة اتخطّت: %1$d</string>
+    <string name="fts_unread_pages_format">صفحات من غير نص: %1$d</string>
+    <string name="fts_read_unread_button">اقرأ النص</string>
+    <string name="fts_ocr_progress_format">جارٍ قراءة الصفحة %1$d من %2$d (على الجهاز)…</string>
+    <string name="fts_empty_no_docs_title">مفيش مستندات لسه</string>
+    <string name="fts_empty_no_docs_subtitle">امسح أو استورد مستندات الأول علشان تقدر تدوّر جوه نصها.</string>
+    <string name="fts_empty_no_query_title">اكتب كلمة علشان تدوّر جوه الورق</string>
+    <string name="fts_empty_no_query_subtitle">البحث بيشتغل على النص المحفوظ في صفحاتك بدون إنترنت وبتجاهل الهمزات والتشكيل.</string>
+    <string name="fts_empty_no_results_title">مفيش نتائج مطابقة</string>
+    <string name="fts_empty_no_results_subtitle">جرّب كلمة تانية أو اضغط «اقرأ النص» لو في صفحات لسه مقراتش نصها.</string>
+    <string name="fts_page_label_format">صفحة %1$d</string>
+    <string name="fts_ocr_cancelled">تم إيقاف قراءة النص</string>
+    <string name="fts_ocr_done_format">تمت قراءة %1$d صفحة</string>
+
+    <!-- OCR Review & Correction («مراجعة النص») -->
+    <string name="review_text_title">مراجعة النص</string>
+    <string name="viewer_menu_review_text">مراجعة النص</string>
+    <string name="ocr_review_text_button">مراجعة النص</string>
+    <string name="review_save_button">حفظ التصحيح</string>
+    <string name="review_undo_button">تراجع</string>
+    <string name="review_reread_button">إعادة قراءة الصفحة</string>
+    <string name="review_reread_confirm_title">إعادة قراءة الصفحة؟</string>
+    <string name="review_reread_confirm_message">إعادة قراءة الصفحة هاتبدّل النص الحالي بالنص الجديد اللي هيطلع من Tesseract. هل تريد المتابعة؟</string>
+    <string name="review_confidence_legend">الكلمات اللي تحتها خط برتقالي ثقة المحرك فيها أقل من 60% — راجعها قبل الحفظ</string>
+    <string name="review_no_confidence_gemini">النص ده من محرك Gemini — مفيش نسب ثقة متاحة لكل كلمة</string>
+    <string name="review_confidence_unavailable">لا تتوفر نسب ثقة محفوظة لهذا النص</string>
+    <string name="review_mean_confidence_format">متوسط الثقة: %1$d%%</string>
+    <string name="review_saved_toast">تم حفظ التصحيح</string>
+    <string name="review_undone_toast">تم الرجوع للنص السابق</string>
+    <string name="review_empty_running_label">الصفحة مفيهاش نص محفوظ لسه — جارٍ القراءة على الجهاز…</string>
+    <string name="review_text_field_label">النص المستخرج (قابل للتعديل)</string>
+    <string name="review_text_field_placeholder">النص المستخرج هيظهر هنا…</string>
+    <string name="review_page_subtitle_format">%1$s • صفحة %2$d</string>
+    <string name="review_ocr_cancelled">تم إلغاء قراءة الصفحة</string>
+
+    <!-- Inspection Dictionary («قاموس التفتيش») -->
+    <string name="dict_title">قاموس التفتيش</string>
+    <string name="dict_card_desc">مصطلحات مخصصة بتصلّح أخطاء القراءة على الجهاز تلقائياً</string>
+    <string name="dict_card_status_on">مفعّل • %1$d مصطلح</string>
+    <string name="dict_card_status_off">متوقف • %1$d مصطلح</string>
+    <string name="dict_toggle_label">تشغيل التصحيح التلقائي</string>
+    <string name="dict_toggle_desc">بيطبّق بعد قراءة Tesseract الجديدة بس — مش بيغيّر أي نص كتبته بإيدك</string>
+    <string name="dict_term_hint">أضف مصطلح (اسم دواء، مستشفى، رقم تذكرة…)</string>
+    <string name="dict_add_button">إضافة</string>
+    <string name="dict_empty_title">القاموس فاضي</string>
+    <string name="dict_empty_subtitle">أضف أسماء الأدوية أو المستشفيات أو اللجان علشان تتصلّح لو فيها غلط بحرف واحد بعد القراءة على الجهاز.</string>
+    <string name="dict_duplicate_error">المصطلح ده موجود بالفعل في القاموس</string>
+    <string name="dict_min_length_note">التصحيح التلقائي بيشتغل على الكلمات المفردة بطول ٤ حروف أو أكتر وبفرق حرف واحد فقط.</string>
+    <string name="dict_delete_cd">حذف المصطلح</string>
+    <string name="dict_corrected_count_format">اتصلّح %1$d كلمة من قاموس التفتيش</string>
+    <string name="dict_saved_terms_header">المصطلحات المحفوظة (%1$d)</string>
 </resources>

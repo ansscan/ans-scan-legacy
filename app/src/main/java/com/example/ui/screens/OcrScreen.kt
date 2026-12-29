@@ -30,6 +30,7 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.RateReview
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.TextSnippet
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -88,6 +89,7 @@ fun OcrScreen(
   onShareText: (String) -> Unit,
   onSaveTextFile: (String) -> Unit,
   onSaveTextToDownloads: (String) -> Unit,
+  onReviewText: (Int) -> Unit,
 ) {
   BackHandler(onBack = {
     if (ocrState.isRunning) onCancelOcr()
@@ -403,6 +405,15 @@ fun OcrScreen(
                 modifier = Modifier.testTag("ocr_result_meta"),
               )
 
+              if (result.totalCorrectedCount > 0) {
+                Text(
+                  text = stringResource(R.string.dict_corrected_count_format, result.totalCorrectedCount),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  modifier = Modifier.testTag("ocr_dict_corrected_line"),
+                )
+              }
+
               HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
 
               if (result.isEmpty) {
@@ -485,6 +496,19 @@ fun OcrScreen(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(stringResource(R.string.share), maxLines = 1)
                   }
+                }
+
+                // Review & edit OCR text
+                val targetReviewPageIndex =
+                  result.pages.firstOrNull()?.let { (it.pageNumber - 1).coerceAtLeast(0) } ?: pageIndex
+                FilledTonalButton(
+                  onClick = { onReviewText(targetReviewPageIndex) },
+                  shape = RoundedCornerShape(14.dp),
+                  modifier = Modifier.fillMaxWidth().height(48.dp).testTag("ocr_review_text_button"),
+                ) {
+                  Icon(Icons.Outlined.RateReview, contentDescription = null, modifier = Modifier.size(18.dp))
+                  Spacer(modifier = Modifier.width(8.dp))
+                  Text(stringResource(R.string.ocr_review_text_button))
                 }
 
                 // Save as .txt (exports + share snackbar) & Save to Downloads

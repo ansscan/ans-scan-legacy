@@ -30,12 +30,16 @@ enum class OcrRange(@param:StringRes val labelRes: Int) {
 data class OcrPageResult(
   val pageNumber: Int,
   val text: String,
+  val lowConfidenceWords: List<String> = emptyList(),
+  val meanConfidence: Int? = null,
+  val correctedCount: Int = 0,
 )
 
 data class OcrRunResult(
   val engine: OcrEngine,
   val pages: List<OcrPageResult>,
   val elapsedMillis: Long,
+  val totalCorrectedCount: Int = 0,
 ) {
   val isEmpty: Boolean
     get() = pages.all { it.text.isBlank() }
@@ -128,6 +132,10 @@ data class ScannedPage(
   val preStampFilterOverride: ScanFilter? = null,
   val isDateStamped: Boolean = false,
   val extractedText: String? = null,
+  val previousExtractedText: String? = null,
+  val ocrSource: OcrEngine? = null,
+  val lowConfidenceWords: List<String> = emptyList(),
+  val ocrMeanConfidence: Int? = null,
   val preRestoreFileName: String? = null,
   val preRestoreRotationDegrees: Int = 0,
   val preRestoreFilterOverride: ScanFilter? = null,
@@ -137,6 +145,9 @@ data class ScannedPage(
   val preEraseFilterOverride: ScanFilter? = null,
   val isSmartErased: Boolean = false,
 ) {
+  val hasPreviousExtractedText: Boolean
+    get() = previousExtractedText != null
+
   val hasOriginalBackup: Boolean
     get() = !originalFileName.isNullOrBlank()
 

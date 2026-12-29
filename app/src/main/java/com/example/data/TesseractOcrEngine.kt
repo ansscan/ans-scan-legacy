@@ -67,8 +67,17 @@ class TesseractOcrEngine(private val context: Context) {
     }
   }
 
-  fun extractText(bitmap: Bitmap): String {
-    if (cancelled) return ""
+  data class TesseractOcrResult(
+    val text: String,
+    val meanConfidence: Int,
+    val lowConfidenceWords: List<String>,
+  )
+
+  fun extractTextWithConfidence(
+    bitmap: Bitmap,
+    lowConfidenceThreshold: Float = 60f,
+  ): TesseractOcrResult {
+    if (cancelled) return TesseractOcrResult("", 0, emptyList())
     val api = tessBaseApi ?: run {
       prepare()
       tessBaseApi
@@ -76,13 +85,58 @@ class TesseractOcrEngine(private val context: Context) {
 
     return try {
       api.setImage(bitmap)
-      val text = api.utF8Text.orEmpty()
+      val text = api.utF8Text.orEmpty().trim()
+      val mean =
+        try {
+          api.meanConfidence()
+        } catch (_: Throwable) {
+          0
+        }
+      val lowWords = LinkedHashSet<String>()
+      if (!cancelled && text.isNotEmpty()) {
+        val iterator =
+          try {
+            api.resultIterator
+          } catch (_: Throwable) {
+            null
+          }
+        if (iterator != null) {
+          try {
+            iterator.begin()
+            val level = TessBaseAPI.PageIteratorLevel.RIL_WORD
+            do {
+              if (cancelled) break
+              val word = iterator.getUTF8Text(level)?.trim().orEmpty()
+              val conf = iterator.confidence(level)
+              if (word.isNotEmpty() && conf < lowConfidenceThreshold) {
+                lowWords.add(word)
+              }
+            } while (iterator.next(level))
+          } catch (_: Throwable) {
+            // Keep recognized text even if iterator fails on an edge-case image.
+          } finally {
+            try {
+              iterator.delete()
+            } catch (_: Throwable) {}
+          }
+        }
+      }
       api.clear()
-      text.trim()
+      TesseractOcrResult(
+        text = text,
+        meanConfidence = mean,
+        lowConfidenceWords = lowWords.toList(),
+      )
     } catch (t: Throwable) {
-      if (cancelled) "" else throw OcrFailureException(context.getString(R.string.ocr_error_generic), t)
+      try {
+        api.clear()
+      } catch (_: Throwable) {}
+      if (cancelled) TesseractOcrResult("", 0, emptyList())
+      else throw OcrFailureException(context.getString(R.string.ocr_error_generic), t)
     }
   }
+
+  fun extractText(bitmap: Bitmap): String = extractTextWithConfidence(bitmap).text
 
   fun cancel() {
     cancelled = true
