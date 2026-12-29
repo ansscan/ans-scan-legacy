@@ -170,6 +170,17 @@ class DocumentRepository(private val context: Context) {
             val preEraseFilter =
               preEraseFilterKey?.takeIf { it.isNotBlank() }?.let { ScanFilter.fromKey(it) }
             val isSmartErased = pageObj.optBoolean("isSmartErased", false)
+            val preOverlayFileName =
+              if (pageObj.isNull("preOverlayFileName")) null
+              else pageObj.optString("preOverlayFileName").takeIf { it.isNotBlank() }
+            val preOverlayRotation =
+              ImageProcessor.normalizeRotation(pageObj.optInt("preOverlayRotationDegrees", 0))
+            val preOverlayFilterKey =
+              if (pageObj.isNull("preOverlayFilterOverride")) null
+              else pageObj.optString("preOverlayFilterOverride")
+            val preOverlayFilter =
+              preOverlayFilterKey?.takeIf { it.isNotBlank() }?.let { ScanFilter.fromKey(it) }
+            val hasExportOverlay = pageObj.optBoolean("hasExportOverlay", false)
             val pageFile = File(File(documentsDir, id), fileName)
             if (pageFile.exists()) {
               val validBackup =
@@ -182,6 +193,8 @@ class DocumentRepository(private val context: Context) {
                 preRestoreFileName?.takeIf { File(File(documentsDir, id), it).exists() }
               val validPreEraseBackup =
                 preEraseFileName?.takeIf { File(File(documentsDir, id), it).exists() }
+              val validPreOverlayBackup =
+                preOverlayFileName?.takeIf { File(File(documentsDir, id), it).exists() }
               pages.add(
                 ScannedPage(
                   id = pageId,
@@ -213,6 +226,10 @@ class DocumentRepository(private val context: Context) {
                   preEraseRotationDegrees = if (validPreEraseBackup != null) preEraseRotation else 0,
                   preEraseFilterOverride = if (validPreEraseBackup != null) preEraseFilter else null,
                   isSmartErased = isSmartErased,
+                  preOverlayFileName = validPreOverlayBackup,
+                  preOverlayRotationDegrees = if (validPreOverlayBackup != null) preOverlayRotation else 0,
+                  preOverlayFilterOverride = if (validPreOverlayBackup != null) preOverlayFilter else null,
+                  hasExportOverlay = hasExportOverlay,
                 )
               )
             }
@@ -302,6 +319,10 @@ class DocumentRepository(private val context: Context) {
             pageObj.put("preEraseRotationDegrees", ImageProcessor.normalizeRotation(page.preEraseRotationDegrees))
             pageObj.put("preEraseFilterOverride", page.preEraseFilterOverride?.name ?: JSONObject.NULL)
             pageObj.put("isSmartErased", page.isSmartErased)
+            pageObj.put("preOverlayFileName", page.preOverlayFileName ?: JSONObject.NULL)
+            pageObj.put("preOverlayRotationDegrees", ImageProcessor.normalizeRotation(page.preOverlayRotationDegrees))
+            pageObj.put("preOverlayFilterOverride", page.preOverlayFilterOverride?.name ?: JSONObject.NULL)
+            pageObj.put("hasExportOverlay", page.hasExportOverlay)
             pagesArray.put(pageObj)
           }
           docObj.put("pages", pagesArray)
@@ -437,25 +458,37 @@ class DocumentRepository(private val context: Context) {
       }
     }
 
-  suspend fun exportDocumentPdf(doc: ScannedDocument): File? =
+  suspend fun exportDocumentPdf(
+    doc: ScannedDocument,
+    overlaySettings: ExportOverlaySettings? = null,
+  ): File? =
     withContext(Dispatchers.IO) {
       exportsDir.mkdirs()
       val baseName = ArabicUtils.sanitizeFileName(doc.name, "document_${doc.id.take(6)}")
       val pdfFile = uniqueExportFile(exportsDir, baseName, "pdf")
-      val specs =
-        doc.pages.mapNotNull { page ->
-          val file = pageFile(doc.id, page.fileName)
-          if (file.exists()) {
+      val specs = mutableListOf<ExportPageSpec>()
+      val skipIndices = mutableSetOf<Int>()
+      doc.pages.forEach { page ->
+        val file = pageFile(doc.id, page.fileName)
+        if (file.exists()) {
+          if (page.hasExportOverlay) skipIndices.add(specs.size)
+          specs.add(
             ExportPageSpec(
               file = file,
               rotationDegrees = page.rotationDegrees,
               filter = page.effectiveFilter(doc.filter),
             )
-          } else {
-            null
-          }
+          )
         }
-      val ok = ImageProcessor.exportPdf(specs, pdfFile)
+      }
+      val ok =
+        ImageProcessor.exportPdf(
+          pageSpecs = specs,
+          outputFile = pdfFile,
+          context = context,
+          overlaySettings = overlaySettings,
+          skipOverlayIndices = skipIndices,
+        )
       if (ok && pdfFile.exists()) pdfFile else null
     }
 
@@ -534,6 +567,35 @@ class DocumentRepository(private val context: Context) {
           outputFile = outFile,
         )
       if (ok) stampedFileName else null
+    }
+
+  suspend fun saveOverlayBurnedPage(
+    docId: String,
+    sourceFileName: String,
+    sourceRotationDegrees: Int,
+    effectiveFilter: ScanFilter,
+    pageNumber: Int,
+    totalPages: Int,
+    settings: ExportOverlaySettings,
+  ): String? =
+    withContext(Dispatchers.IO) {
+      val srcFile = pageFile(docId, sourceFileName)
+      if (!srcFile.exists()) return@withContext null
+      val targetDir = File(stagingDir, docId).apply { mkdirs() }
+      val overlayFileName = "overlay_${UUID.randomUUID()}.jpg"
+      val outFile = File(targetDir, overlayFileName)
+      val ok =
+        ExportOverlayEngine.burnOverlaysOntoPageFile(
+          context = context,
+          sourcePageFile = srcFile,
+          rotationDegrees = sourceRotationDegrees,
+          filter = effectiveFilter,
+          pageNumber = pageNumber,
+          totalPages = totalPages,
+          settings = settings,
+          outputFile = outFile,
+        )
+      if (ok) overlayFileName else null
     }
 
   /**
@@ -709,28 +771,45 @@ class DocumentRepository(private val context: Context) {
       )
     }
 
-  suspend fun exportDocumentSeparatePdfs(doc: ScannedDocument): List<File> =
+  suspend fun exportDocumentSeparatePdfs(
+    doc: ScannedDocument,
+    overlaySettings: ExportOverlaySettings? = null,
+  ): List<File> =
     withContext(Dispatchers.IO) {
       exportsDir.mkdirs()
       val baseName = ArabicUtils.sanitizeFileName(doc.name, "document_${doc.id.take(6)}")
       val targetDir = uniqueExportDir(exportsDir, "${baseName}_pages_pdf")
-      val specs =
-        doc.pages.mapNotNull { page ->
-          val file = pageFile(doc.id, page.fileName)
-          if (file.exists()) {
+      val specs = mutableListOf<ExportPageSpec>()
+      val skipIndices = mutableSetOf<Int>()
+      doc.pages.forEach { page ->
+        val file = pageFile(doc.id, page.fileName)
+        if (file.exists()) {
+          if (page.hasExportOverlay) skipIndices.add(specs.size)
+          specs.add(
             ExportPageSpec(
               file = file,
               rotationDegrees = page.rotationDegrees,
               filter = page.effectiveFilter(doc.filter),
             )
-          } else null
+          )
         }
-      ImageProcessor.exportSeparatePdfs(specs, targetDir, baseName)
+      }
+      ImageProcessor.exportSeparatePdfs(
+        pageSpecs = specs,
+        outputDir = targetDir,
+        baseFileName = baseName,
+        context = context,
+        overlaySettings = overlaySettings,
+        skipOverlayIndices = skipIndices,
+      )
     }
 
-  suspend fun savePdfToDownloads(doc: ScannedDocument): Pair<File, Uri?>? =
+  suspend fun savePdfToDownloads(
+    doc: ScannedDocument,
+    overlaySettings: ExportOverlaySettings? = null,
+  ): Pair<File, Uri?>? =
     withContext(Dispatchers.IO) {
-      val pdfFile = exportDocumentPdf(doc) ?: return@withContext null
+      val pdfFile = exportDocumentPdf(doc, overlaySettings = overlaySettings) ?: return@withContext null
       val displayName = ArabicUtils.sanitizeFileName(doc.name, "document_${doc.id.take(6)}")
       val mediaUri = ImageProcessor.savePdfToPublicDownloads(context, pdfFile, displayName)
       pdfFile to mediaUri

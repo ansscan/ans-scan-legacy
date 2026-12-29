@@ -9,6 +9,8 @@ import com.example.R
 import com.example.data.BarcodeHistoryRepository
 import com.example.data.DocumentLockHelper
 import com.example.data.DocumentRepository
+import com.example.data.ExportOverlayPreferences
+import com.example.data.ExportOverlaySettings
 import com.example.data.GeminiOcrEngine
 import com.example.data.GeminiTranslateEngine
 import com.example.data.ImageProcessor
@@ -20,6 +22,7 @@ import com.example.data.LongImageFailureKind
 import com.example.data.OcrFailureException
 import com.example.data.OcrPreferences
 import com.example.data.OfficePageText
+import com.example.data.OverlayApplyTarget
 import com.example.data.SignatureRepository
 import com.example.data.SignatureStroke
 import com.example.data.TesseractOcrEngine
@@ -133,6 +136,12 @@ data class SafSaveRequest(
   val mimeType: String,
 )
 
+data class PrintPdfRequest(
+  val filePath: String,
+  val jobName: String,
+  val pageCount: Int,
+)
+
 data class LongImageProgressState(
   val isRunning: Boolean = false,
   val currentPage: Int = 0,
@@ -174,6 +183,8 @@ data class ScannerAppState(
   val selectedDocIds: Set<String> = emptySet(),
   val activeDraft: ActiveDraft? = null,
   val shareSheetDocument: ScannedDocument? = null,
+  val overlaySheetDocument: ScannedDocument? = null,
+  val overlaySettings: ExportOverlaySettings = ExportOverlaySettings(),
   val idCardFrontUri: Uri? = null,
   val idCardBackUri: Uri? = null,
   val storageStats: StorageStats = StorageStats(),
@@ -243,6 +254,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
   private val barcodeHistoryRepository = BarcodeHistoryRepository(appContext)
   private val ocrPreferences = OcrPreferences(appContext)
   private val dictionaryPreferences = InspectionDictionaryPreferences(appContext)
+  private val overlayPreferences = ExportOverlayPreferences(appContext)
   private val tesseractEngine = TesseractOcrEngine(appContext)
   private var ocrJob: Job? = null
   private var reviewOcrJob: Job? = null
@@ -258,6 +270,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         hasGeminiApiKey = ocrPreferences.hasApiKey(),
         dictEnabled = dictionaryPreferences.isEnabled(),
         dictTerms = dictionaryPreferences.getTerms(),
+        overlaySettings = overlayPreferences.load(),
       )
     )
   val state: StateFlow<ScannerAppState> = _state.asStateFlow()
@@ -270,6 +283,9 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
 
   private val _safSaveEvents = MutableSharedFlow<SafSaveRequest>(extraBufferCapacity = 2)
   val safSaveEvents: SharedFlow<SafSaveRequest> = _safSaveEvents.asSharedFlow()
+
+  private val _printPdfEvents = MutableSharedFlow<PrintPdfRequest>(extraBufferCapacity = 2)
+  val printPdfEvents: SharedFlow<PrintPdfRequest> = _printPdfEvents.asSharedFlow()
 
   init {
     viewModelScope.launch {
@@ -445,9 +461,10 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     }
     viewModelScope.launch {
       _state.update { it.copy(isBusy = true) }
+      val pdfOverlay = activePdfOverlaySettings()
       val pdfPaths =
         docs.mapNotNull { doc ->
-          repository.exportDocumentPdf(doc)?.absolutePath
+          repository.exportDocumentPdf(doc, overlaySettings = pdfOverlay)?.absolutePath
         }
       val stats = computeFullStorageStats(_state.value.documents)
       _state.update { it.copy(isBusy = false, storageStats = stats, selectedDocIds = emptySet()) }
@@ -698,7 +715,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
       _state.update { it.copy(isBusy = true) }
       val committed = persistActiveDraftInternal(draft)
       if (buildPdfFirst) {
-        repository.exportDocumentPdf(committed)
+        repository.exportDocumentPdf(committed, overlaySettings = activePdfOverlaySettings())
       }
       val stats = computeFullStorageStats(_state.value.documents)
       _state.update {
@@ -718,7 +735,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     }
     viewModelScope.launch {
       _state.update { it.copy(isBusy = true, shareSheetDocument = null) }
-      val pdfFile = repository.exportDocumentPdf(doc)
+      val pdfFile = repository.exportDocumentPdf(doc, overlaySettings = activePdfOverlaySettings())
       val stats = computeFullStorageStats(_state.value.documents)
       _state.update { it.copy(isBusy = false, storageStats = stats) }
       if (pdfFile != null) {
@@ -754,7 +771,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     }
     viewModelScope.launch {
       _state.update { it.copy(isBusy = true, shareSheetDocument = null) }
-      val files = repository.exportDocumentSeparatePdfs(doc)
+      val files = repository.exportDocumentSeparatePdfs(doc, overlaySettings = activePdfOverlaySettings())
       val stats = computeFullStorageStats(_state.value.documents)
       _state.update { it.copy(isBusy = false, storageStats = stats) }
       if (files.isEmpty()) {
@@ -778,8 +795,9 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     }
     viewModelScope.launch {
       _state.update { it.copy(isBusy = true, shareSheetDocument = null) }
+      val pdfOverlay = activePdfOverlaySettings()
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        val result = repository.savePdfToDownloads(doc)
+        val result = repository.savePdfToDownloads(doc, overlaySettings = pdfOverlay)
         val stats = computeFullStorageStats(_state.value.documents)
         _state.update { it.copy(isBusy = false, storageStats = stats) }
         if (result != null && result.second != null) {
@@ -792,7 +810,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         }
       } else {
         // Android 7-9: avoid broad storage permission via zero-permission SAF CreateDocument
-        val pdfFile = repository.exportDocumentPdf(doc)
+        val pdfFile = repository.exportDocumentPdf(doc, overlaySettings = pdfOverlay)
         val stats = computeFullStorageStats(_state.value.documents)
         _state.update { it.copy(isBusy = false, storageStats = stats) }
         if (pdfFile != null) {
@@ -2860,6 +2878,288 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
       )
     }
     emitSnackbar(appContext.getString(R.string.stamp_restored_message))
+  }
+
+  // endregion
+
+  // region Export Overlays («ترقيم وختم الصفحات») & Printing
+
+  private fun activePdfOverlaySettings(): ExportOverlaySettings? =
+    _state.value.overlaySettings.takeIf {
+      it.applyTarget == OverlayApplyTarget.PDF_ONLY && it.hasAnyOverlay
+    }
+
+  fun openOverlaySheet(doc: ScannedDocument) {
+    if (_state.value.isEffectivelyLocked(doc)) {
+      emitLockedBlockedMessage()
+      return
+    }
+    if (doc.pages.isEmpty()) return
+    _state.update {
+      it.copy(
+        shareSheetDocument = null,
+        overlaySheetDocument = doc,
+        overlaySettings = overlayPreferences.load(),
+      )
+    }
+  }
+
+  fun dismissOverlaySheet() {
+    _state.update { it.copy(overlaySheetDocument = null) }
+  }
+
+  fun applyOverlaySettings(
+    doc: ScannedDocument,
+    settings: ExportOverlaySettings,
+    exportPdfAfter: Boolean = false,
+    printAfter: Boolean = false,
+  ) {
+    if (_state.value.isEffectivelyLocked(doc)) {
+      emitLockedBlockedMessage()
+      return
+    }
+    overlayPreferences.save(settings)
+
+    if (settings.applyTarget == OverlayApplyTarget.PDF_ONLY) {
+      _state.update {
+        it.copy(
+          overlaySettings = settings,
+          overlaySheetDocument = null,
+        )
+      }
+      if (exportPdfAfter || printAfter) {
+        viewModelScope.launch {
+          _state.update { it.copy(isBusy = true) }
+          val effectiveDoc =
+            if (_state.value.activeDraft?.document?.id == doc.id && _state.value.activeDraft?.isNewDocument == true) {
+              persistActiveDraftInternal(_state.value.activeDraft!!)
+            } else {
+              doc
+            }
+          val pdfOverlay = settings.takeIf { it.hasAnyOverlay }
+          val pdfFile = repository.exportDocumentPdf(effectiveDoc, overlaySettings = pdfOverlay)
+          val stats = computeFullStorageStats(_state.value.documents)
+          _state.update { it.copy(isBusy = false, storageStats = stats) }
+          if (pdfFile != null) {
+            if (printAfter) {
+              _printPdfEvents.emit(PrintPdfRequest(pdfFile.absolutePath, effectiveDoc.name, effectiveDoc.pageCount))
+            } else {
+              _directShareEvents.emit(PendingShare.Pdf(pdfFile.absolutePath, effectiveDoc.name))
+            }
+          } else {
+            emitSnackbar(appContext.getString(R.string.export_error_generic))
+          }
+        }
+      } else {
+        emitSnackbar(appContext.getString(R.string.overlay_saved_pdf_only_msg))
+      }
+      return
+    }
+
+    // IMAGES_TOO path
+    if (!settings.hasAnyOverlay) {
+      if (exportPdfAfter || printAfter) {
+        _state.update { it.copy(overlaySettings = settings, overlaySheetDocument = null) }
+        viewModelScope.launch {
+          _state.update { it.copy(isBusy = true) }
+          val pdfFile = repository.exportDocumentPdf(doc, overlaySettings = null)
+          val stats = computeFullStorageStats(_state.value.documents)
+          _state.update { it.copy(isBusy = false, storageStats = stats) }
+          if (pdfFile != null) {
+            if (printAfter) {
+              _printPdfEvents.emit(PrintPdfRequest(pdfFile.absolutePath, doc.name, doc.pageCount))
+            } else {
+              _directShareEvents.emit(PendingShare.Pdf(pdfFile.absolutePath, doc.name))
+            }
+          } else {
+            emitSnackbar(appContext.getString(R.string.export_error_generic))
+          }
+        }
+      } else {
+        _state.update { it.copy(overlaySettings = settings) }
+        emitSnackbar(appContext.getString(R.string.overlay_empty_burn_warning))
+      }
+      return
+    }
+
+    viewModelScope.launch {
+      _state.update {
+        it.copy(
+          isBusy = true,
+          overlaySettings = settings,
+          overlaySheetDocument = null,
+        )
+      }
+      val totalPages = doc.pages.size
+      val updatedPages = mutableListOf<com.example.model.ScannedPage>()
+      var anyFailure = false
+      for ((idx, p) in doc.pages.withIndex()) {
+        // Burn from the pre-overlay backup when re-applying so text never stacks twice.
+        val srcFileName = if (p.hasPreOverlayBackup) p.preOverlayFileName!! else p.fileName
+        val srcRotation = if (p.hasPreOverlayBackup) p.preOverlayRotationDegrees else p.rotationDegrees
+        val srcFilter =
+          if (p.hasPreOverlayBackup) (p.preOverlayFilterOverride ?: doc.filter)
+          else p.effectiveFilter(doc.filter)
+
+        val burnedFileName =
+          repository.saveOverlayBurnedPage(
+            docId = doc.id,
+            sourceFileName = srcFileName,
+            sourceRotationDegrees = srcRotation,
+            effectiveFilter = srcFilter,
+            pageNumber = idx + 1,
+            totalPages = totalPages,
+            settings = settings,
+          )
+        if (burnedFileName == null) {
+          anyFailure = true
+          break
+        }
+        updatedPages.add(
+          p.copy(
+            fileName = burnedFileName,
+            rotationDegrees = 0,
+            filterOverride = ScanFilter.ORIGINAL,
+            preOverlayFileName = srcFileName,
+            preOverlayRotationDegrees = srcRotation,
+            preOverlayFilterOverride =
+              if (p.hasPreOverlayBackup) p.preOverlayFilterOverride else p.filterOverride,
+            hasExportOverlay = true,
+          )
+        )
+      }
+
+      if (anyFailure) {
+        _state.update { it.copy(isBusy = false) }
+        emitSnackbar(appContext.getString(R.string.overlay_apply_images_error))
+        return@launch
+      }
+
+      val updatedDoc = doc.copy(pages = updatedPages)
+      val existsInLibrary = _state.value.documents.any { it.id == doc.id }
+      val committedDoc =
+        if (existsInLibrary) {
+          val committed = repository.commitDocumentFiles(updatedDoc, isNewDocument = false)
+          val nextDocs =
+            _state.value.documents.map { if (it.id == committed.id) committed else it }
+          repository.saveLibrary(LibraryData(documents = nextDocs, folders = _state.value.folders))
+          _state.update { current ->
+            current.copy(
+              documents = nextDocs,
+              activeDraft =
+                current.activeDraft?.let { d ->
+                  if (d.document.id == committed.id) {
+                    d.copy(document = committed, isNewDocument = false, hasUnsavedChanges = false)
+                  } else d
+                },
+            )
+          }
+          committed
+        } else {
+          _state.update { current ->
+            current.copy(
+              activeDraft =
+                current.activeDraft?.let { d ->
+                  if (d.document.id == updatedDoc.id) {
+                    d.copy(document = updatedDoc, hasUnsavedChanges = true)
+                  } else d
+                },
+            )
+          }
+          updatedDoc
+        }
+
+      if (exportPdfAfter || printAfter) {
+        // Pages now have hasExportOverlay = true; pass null so PDF never double-stamps them.
+        val pdfFile = repository.exportDocumentPdf(committedDoc, overlaySettings = null)
+        val stats = computeFullStorageStats(_state.value.documents)
+        _state.update { it.copy(isBusy = false, storageStats = stats) }
+        if (pdfFile != null) {
+          if (printAfter) {
+            _printPdfEvents.emit(PrintPdfRequest(pdfFile.absolutePath, committedDoc.name, committedDoc.pageCount))
+          } else {
+            _directShareEvents.emit(PendingShare.Pdf(pdfFile.absolutePath, committedDoc.name))
+          }
+        } else {
+          emitSnackbar(appContext.getString(R.string.export_error_generic))
+        }
+      } else {
+        val stats = computeFullStorageStats(_state.value.documents)
+        _state.update { it.copy(isBusy = false, storageStats = stats) }
+        emitSnackbar(appContext.getString(R.string.overlay_applied_images_msg, totalPages))
+      }
+    }
+  }
+
+  fun undoOverlaysOnActiveDraft() {
+    val draft = _state.value.activeDraft ?: return
+    if (_state.value.isEffectivelyLocked(draft.document)) {
+      emitLockedBlockedMessage()
+      return
+    }
+    if (draft.document.pages.none { it.hasExportOverlay && it.hasPreOverlayBackup }) return
+    val restoredPages =
+      draft.document.pages.map { p ->
+        if (p.hasExportOverlay && p.hasPreOverlayBackup) {
+          p.copy(
+            fileName = p.preOverlayFileName!!,
+            rotationDegrees = p.preOverlayRotationDegrees,
+            filterOverride = p.preOverlayFilterOverride,
+            preOverlayFileName = null,
+            preOverlayRotationDegrees = 0,
+            preOverlayFilterOverride = null,
+            hasExportOverlay = false,
+          )
+        } else p
+      }
+    val updatedDoc = draft.document.copy(pages = restoredPages)
+    val updatedDocs =
+      if (!draft.isNewDocument) {
+        _state.value.documents.map { if (it.id == updatedDoc.id) updatedDoc else it }
+      } else _state.value.documents
+    _state.update { current ->
+      current.copy(
+        documents = updatedDocs,
+        activeDraft =
+          draft.copy(
+            document = updatedDoc,
+            hasUnsavedChanges = if (draft.isNewDocument) true else false,
+          ),
+      )
+    }
+    if (!draft.isNewDocument) {
+      persistLibrary()
+    }
+    emitSnackbar(appContext.getString(R.string.overlay_restored_msg))
+  }
+
+  fun printDocument(doc: ScannedDocument) {
+    if (_state.value.isEffectivelyLocked(doc)) {
+      emitLockedBlockedMessage()
+      return
+    }
+    if (doc.pages.isEmpty()) return
+    viewModelScope.launch {
+      _state.update { it.copy(isBusy = true, shareSheetDocument = null) }
+      val effectiveDoc =
+        if (_state.value.activeDraft?.document?.id == doc.id && _state.value.activeDraft?.isNewDocument == true) {
+          persistActiveDraftInternal(_state.value.activeDraft!!)
+        } else {
+          doc
+        }
+      val pdfFile = repository.exportDocumentPdf(effectiveDoc, overlaySettings = activePdfOverlaySettings())
+      val stats = computeFullStorageStats(_state.value.documents)
+      _state.update { it.copy(isBusy = false, storageStats = stats) }
+      if (pdfFile != null) {
+        _printPdfEvents.emit(PrintPdfRequest(pdfFile.absolutePath, effectiveDoc.name, effectiveDoc.pageCount))
+      } else {
+        emitSnackbar(appContext.getString(R.string.export_error_generic))
+      }
+    }
+  }
+
+  fun notifyPrintFailed() {
+    emitSnackbar(appContext.getString(R.string.print_error_generic))
   }
 
   // endregion

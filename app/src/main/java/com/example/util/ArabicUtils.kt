@@ -33,6 +33,23 @@ object ArabicUtils {
   }
 
   /**
+   * Converts Latin ASCII digits (0-9) to Arabic-Indic digits (٠-٩).
+   */
+  fun toArabicIndicDigits(input: String): String {
+    if (input.isEmpty()) return ""
+    val sb = StringBuilder(input.length)
+    for (ch in input) {
+      val mapped =
+        if (ch in '0'..'9') ('\u0660'.code + (ch.code - '0'.code)).toChar()
+        else ch
+      sb.append(mapped)
+    }
+    return sb.toString()
+  }
+
+  fun toArabicIndicDigits(value: Int): String = toArabicIndicDigits(value.toString())
+
+  /**
    * Normalizes Arabic text for forgiving search matching:
    * - Alef variants (أ، إ، آ، ٱ) -> ا
    * - Taa marbuta (ة) -> ه

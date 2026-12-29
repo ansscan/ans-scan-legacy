@@ -101,6 +101,7 @@ import com.example.model.PendingShare
 import com.example.model.SavedSignature
 import com.example.model.ScanLaunchMode
 import com.example.model.ScannedDocument
+import com.example.data.PdfPrintHelper
 import com.example.ui.AppScreen
 import com.example.ui.LockAttemptState
 import com.example.ui.LockPromptState
@@ -108,6 +109,7 @@ import com.example.ui.SafSaveRequest
 import com.example.ui.ScannerViewModel
 import com.example.ui.components.ChooseFolderDialog
 import com.example.ui.components.ConfirmActionDialog
+import com.example.ui.components.ExportOverlaySheet
 import com.example.ui.components.ForgotPasswordDialog
 import com.example.ui.components.LongImageProgressDialog
 import com.example.ui.components.LongImageResultSheet
@@ -164,6 +166,7 @@ private sealed interface ActiveDialog {
   data class ConfirmUndoSignature(val pageIndex: Int) : ActiveDialog
   data class ConfirmDeleteSignature(val signature: SavedSignature) : ActiveDialog
   data class ConfirmUndoDateStamp(val pageIndex: Int) : ActiveDialog
+  data object ConfirmUndoOverlays : ActiveDialog
   data class ConfirmUndoRestore(val pageIndex: Int) : ActiveDialog
   data class ConfirmUndoErase(val pageIndex: Int) : ActiveDialog
   data object TranslateNeedsKey : ActiveDialog
@@ -301,6 +304,21 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
         OfficeExportFormat.WORD.mimeType -> safDocxLauncher.launch(request.suggestedFileName)
         OfficeExportFormat.EXCEL.mimeType -> safXlsxLauncher.launch(request.suggestedFileName)
         else -> safPdfLauncher.launch(request.suggestedFileName)
+      }
+    }
+  }
+
+  LaunchedEffect(viewModel) {
+    viewModel.printPdfEvents.collect { req ->
+      val started =
+        PdfPrintHelper.printPdf(
+          context = context,
+          pdfFile = File(req.filePath),
+          jobName = req.jobName,
+          pageCount = req.pageCount,
+        )
+      if (!started) {
+        viewModel.notifyPrintFailed()
       }
     }
   }
@@ -796,6 +814,9 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
             onUndoSignatureRequest = { idx -> activeDialog = ActiveDialog.ConfirmUndoSignature(idx) },
             onDateStampClick = viewModel::openDateStampForPage,
             onUndoDateStampRequest = { idx -> activeDialog = ActiveDialog.ConfirmUndoDateStamp(idx) },
+            onOverlaySheetClick = { viewModel.openOverlaySheet(draft.document) },
+            onUndoOverlaysRequest = { activeDialog = ActiveDialog.ConfirmUndoOverlays },
+            onPrintClick = { viewModel.printDocument(draft.document) },
             onExportLongImageClick = viewModel::exportActiveDraftAsLongImage,
             onExportToWordClick = { viewModel.exportActiveDraftToOffice(OfficeExportFormat.WORD) },
             onExportToExcelClick = { viewModel.exportActiveDraftToOffice(OfficeExportFormat.EXCEL) },
@@ -1124,12 +1145,48 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
       pageFileProvider = viewModel::pageFile,
       onDismiss = viewModel::dismissShareSheet,
       onShareAsPdf = { viewModel.shareDocumentAsPdf(shareDoc) },
+      onOpenOverlaySheet = { viewModel.openOverlaySheet(shareDoc) },
+      onPrintClick = { viewModel.printDocument(shareDoc) },
       onShareAsImages = { viewModel.shareDocumentAsImages(shareDoc) },
       onExportSeparatePdfs = { viewModel.exportDocumentSeparatePdfsAndShare(shareDoc) },
       onSaveToDownloads = { viewModel.saveDocumentPdfToDownloads(shareDoc) },
       onExportLongImage = { viewModel.exportDocumentLongImage(shareDoc) },
       onExportToWord = { viewModel.exportDocumentToOffice(shareDoc, OfficeExportFormat.WORD) },
       onExportToExcel = { viewModel.exportDocumentToOffice(shareDoc, OfficeExportFormat.EXCEL) },
+    )
+  }
+
+  // Export Overlay Sheet («ترقيم وختم الصفحات»)
+  state.overlaySheetDocument?.let { overlayDoc ->
+    ExportOverlaySheet(
+      document = overlayDoc,
+      initialSettings = state.overlaySettings,
+      pageFileProvider = viewModel::pageFile,
+      onDismiss = viewModel::dismissOverlaySheet,
+      onApply = { newSettings ->
+        viewModel.applyOverlaySettings(
+          doc = overlayDoc,
+          settings = newSettings,
+          exportPdfAfter = false,
+          printAfter = false,
+        )
+      },
+      onExportPdfWithOverlays = { newSettings ->
+        viewModel.applyOverlaySettings(
+          doc = overlayDoc,
+          settings = newSettings,
+          exportPdfAfter = true,
+          printAfter = false,
+        )
+      },
+      onPrintWithOverlays = { newSettings ->
+        viewModel.applyOverlaySettings(
+          doc = overlayDoc,
+          settings = newSettings,
+          exportPdfAfter = false,
+          printAfter = true,
+        )
+      },
     )
   }
 
@@ -1488,6 +1545,20 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
         onConfirm = {
           activeDialog = null
           viewModel.undoDateStampOnPage(dialog.pageIndex)
+        },
+      )
+    }
+
+    ActiveDialog.ConfirmUndoOverlays -> {
+      ConfirmActionDialog(
+        title = stringResource(R.string.overlay_confirm_undo_title),
+        message = stringResource(R.string.overlay_confirm_undo_message),
+        confirmLabel = stringResource(R.string.overlay_undo_action),
+        isDestructive = false,
+        onDismiss = { activeDialog = null },
+        onConfirm = {
+          activeDialog = null
+          viewModel.undoOverlaysOnActiveDraft()
         },
       )
     }

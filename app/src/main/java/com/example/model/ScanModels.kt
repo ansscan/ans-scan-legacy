@@ -144,9 +144,16 @@ data class ScannedPage(
   val preEraseRotationDegrees: Int = 0,
   val preEraseFilterOverride: ScanFilter? = null,
   val isSmartErased: Boolean = false,
+  val preOverlayFileName: String? = null,
+  val preOverlayRotationDegrees: Int = 0,
+  val preOverlayFilterOverride: ScanFilter? = null,
+  val hasExportOverlay: Boolean = false,
 ) {
   val hasPreviousExtractedText: Boolean
     get() = previousExtractedText != null
+
+  val hasPreOverlayBackup: Boolean
+    get() = !preOverlayFileName.isNullOrBlank()
 
   val hasOriginalBackup: Boolean
     get() = !originalFileName.isNullOrBlank()

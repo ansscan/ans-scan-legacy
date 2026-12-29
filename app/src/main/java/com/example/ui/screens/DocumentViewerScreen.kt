@@ -44,11 +44,13 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FormatListNumbered
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.RateReview
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Schedule
@@ -147,6 +149,9 @@ fun DocumentViewerScreen(
   onUndoSignatureRequest: (Int) -> Unit,
   onDateStampClick: (Int) -> Unit,
   onUndoDateStampRequest: (Int) -> Unit,
+  onOverlaySheetClick: () -> Unit,
+  onUndoOverlaysRequest: () -> Unit,
+  onPrintClick: () -> Unit,
   onExportLongImageClick: () -> Unit,
   onExportToWordClick: () -> Unit,
   onExportToExcelClick: () -> Unit,
@@ -396,6 +401,37 @@ fun DocumentViewerScreen(
                   },
                 )
               }
+              DropdownMenuItem(
+                text = { Text(stringResource(R.string.overlay_action_title)) },
+                leadingIcon = { Icon(Icons.Outlined.FormatListNumbered, contentDescription = null) },
+                enabled = doc.pages.isNotEmpty(),
+                onClick = {
+                  showOverflowMenu = false
+                  onOverlaySheetClick()
+                },
+                modifier = Modifier.testTag("viewer_menu_overlay"),
+              )
+              if (doc.pages.any { it.hasExportOverlay && it.hasPreOverlayBackup }) {
+                DropdownMenuItem(
+                  text = { Text(stringResource(R.string.overlay_undo_action)) },
+                  leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = null) },
+                  onClick = {
+                    showOverflowMenu = false
+                    onUndoOverlaysRequest()
+                  },
+                  modifier = Modifier.testTag("viewer_menu_undo_overlay"),
+                )
+              }
+              DropdownMenuItem(
+                text = { Text(stringResource(R.string.print_action)) },
+                leadingIcon = { Icon(Icons.Outlined.Print, contentDescription = null) },
+                enabled = doc.pages.isNotEmpty(),
+                onClick = {
+                  showOverflowMenu = false
+                  onPrintClick()
+                },
+                modifier = Modifier.testTag("viewer_menu_print"),
+              )
               DropdownMenuItem(
                 text = { Text(stringResource(R.string.long_image_action)) },
                 leadingIcon = { Icon(Icons.Outlined.ViewAgenda, contentDescription = null) },

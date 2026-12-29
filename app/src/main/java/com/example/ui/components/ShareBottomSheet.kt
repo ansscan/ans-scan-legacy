@@ -23,8 +23,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.FormatListNumbered
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material.icons.outlined.ViewAgenda
 import androidx.compose.material.icons.rounded.Share
@@ -60,6 +62,8 @@ fun ShareExportSheet(
   pageFileProvider: (docId: String, fileName: String) -> File,
   onDismiss: () -> Unit,
   onShareAsPdf: () -> Unit,
+  onOpenOverlaySheet: () -> Unit,
+  onPrintClick: () -> Unit,
   onShareAsImages: () -> Unit,
   onExportSeparatePdfs: () -> Unit,
   onSaveToDownloads: () -> Unit,
@@ -176,6 +180,18 @@ fun ShareExportSheet(
         title = stringResource(R.string.share_as_pdf),
         onClick = onShareAsPdf,
         tag = "share_option_pdf",
+      )
+      ShareOptionRow(
+        icon = Icons.Outlined.FormatListNumbered,
+        title = stringResource(R.string.overlay_action_title),
+        onClick = onOpenOverlaySheet,
+        tag = "share_option_overlay",
+      )
+      ShareOptionRow(
+        icon = Icons.Outlined.Print,
+        title = stringResource(R.string.print_action),
+        onClick = onPrintClick,
+        tag = "share_option_print",
       )
       ShareOptionRow(
         icon = Icons.Outlined.Image,

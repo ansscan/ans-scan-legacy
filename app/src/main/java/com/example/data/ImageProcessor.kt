@@ -591,10 +591,16 @@ object ImageProcessor {
   fun exportPdf(
     pageSpecs: List<ExportPageSpec>,
     outputFile: File,
+    context: Context? = null,
+    overlaySettings: ExportOverlaySettings? = null,
+    skipOverlayIndices: Set<Int> = emptySet(),
+    totalPagesOverride: Int? = null,
+    startPageNumber: Int = 1,
   ): Boolean {
     if (pageSpecs.isEmpty()) return false
     outputFile.parentFile?.mkdirs()
 
+    val effectiveTotalPages = (totalPagesOverride ?: pageSpecs.size).coerceAtLeast(1)
     val pdfDocument = PdfDocument()
     return try {
       pageSpecs.forEachIndexed { index, spec ->
@@ -608,13 +614,41 @@ object ImageProcessor {
           ) ?: return@forEachIndexed
 
         try {
+          val pageNumber = startPageNumber + index
+          val applyOverlay =
+            context != null &&
+              overlaySettings?.hasAnyOverlay == true &&
+              index !in skipOverlayIndices
+
           val pageInfo = PdfDocument.PageInfo.Builder(A4_WIDTH_PT, A4_HEIGHT_PT, index + 1).create()
           val page = pdfDocument.startPage(pageInfo)
           val canvas = page.canvas
           canvas.drawColor(Color.WHITE)
 
-          val contentWidth = A4_WIDTH_PT - (A4_MARGIN_PT * 2f)
-          val contentHeight = A4_HEIGHT_PT - (A4_MARGIN_PT * 2f)
+          val topBand =
+            if (applyOverlay) {
+              ExportOverlayEngine.measureTopBandHeight(
+                context = context,
+                pageWidth = A4_WIDTH_PT.toFloat(),
+                pageNumber = pageNumber,
+                settings = overlaySettings,
+              )
+            } else 0f
+          val bottomBand =
+            if (applyOverlay) {
+              ExportOverlayEngine.measureBottomBandHeight(
+                context = context,
+                pageWidth = A4_WIDTH_PT.toFloat(),
+                pageNumber = pageNumber,
+                totalPages = effectiveTotalPages,
+                settings = overlaySettings,
+              )
+            } else 0f
+
+          val topInset = maxOf(A4_MARGIN_PT, topBand)
+          val bottomInset = maxOf(A4_MARGIN_PT, bottomBand)
+          val contentWidth = (A4_WIDTH_PT - (A4_MARGIN_PT * 2f)).coerceAtLeast(20f)
+          val contentHeight = (A4_HEIGHT_PT - topInset - bottomInset).coerceAtLeast(20f)
           val scale =
             min(
               contentWidth / pageBitmap.width.toFloat(),
@@ -623,10 +657,23 @@ object ImageProcessor {
           val drawWidth = pageBitmap.width * scale
           val drawHeight = pageBitmap.height * scale
           val left = (A4_WIDTH_PT - drawWidth) / 2f
-          val top = (A4_HEIGHT_PT - drawHeight) / 2f
+          val top = topInset + (contentHeight - drawHeight) / 2f
           val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
           canvas.drawBitmap(pageBitmap, null, RectF(left, top, left + drawWidth, top + drawHeight), paint)
+
+          if (applyOverlay) {
+            ExportOverlayEngine.drawOverlaysOnCanvas(
+              context = context,
+              canvas = canvas,
+              pageWidth = A4_WIDTH_PT.toFloat(),
+              pageHeight = A4_HEIGHT_PT.toFloat(),
+              pageNumber = pageNumber,
+              totalPages = effectiveTotalPages,
+              settings = overlaySettings,
+            )
+          }
+
           pdfDocument.finishPage(page)
         } finally {
           pageBitmap.recycle()
@@ -657,6 +704,9 @@ object ImageProcessor {
     pageSpecs: List<ExportPageSpec>,
     outputDir: File,
     baseFileName: String,
+    context: Context? = null,
+    overlaySettings: ExportOverlaySettings? = null,
+    skipOverlayIndices: Set<Int> = emptySet(),
   ): List<File> {
     if (pageSpecs.isEmpty()) return emptyList()
     if (outputDir.exists()) outputDir.deleteRecursively()
@@ -666,7 +716,18 @@ object ImageProcessor {
     pageSpecs.forEachIndexed { index, spec ->
       val pageNum = (index + 1).toString().padStart(2, '0')
       val outFile = File(outputDir, "${baseFileName}_page_$pageNum.pdf")
-      if (exportPdf(listOf(spec), outFile) && outFile.exists()) {
+      val singleSkip = if (index in skipOverlayIndices) setOf(0) else emptySet()
+      val ok =
+        exportPdf(
+          pageSpecs = listOf(spec),
+          outputFile = outFile,
+          context = context,
+          overlaySettings = overlaySettings,
+          skipOverlayIndices = singleSkip,
+          totalPagesOverride = pageSpecs.size,
+          startPageNumber = index + 1,
+        )
+      if (ok && outFile.exists()) {
         created.add(outFile)
       }
     }
