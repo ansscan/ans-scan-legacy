@@ -101,7 +101,10 @@ import com.example.model.PendingShare
 import com.example.model.SavedSignature
 import com.example.model.ScanLaunchMode
 import com.example.model.ScannedDocument
+import com.example.data.BackupArchiveManager
+import com.example.data.BiometricUnlockHelper
 import com.example.data.PdfPrintHelper
+import com.example.model.TrashedDocument
 import com.example.ui.AppScreen
 import com.example.ui.LockAttemptState
 import com.example.ui.LockPromptState
@@ -119,6 +122,7 @@ import com.example.ui.components.PasswordVerifyDialog
 import com.example.ui.components.SetDocumentLockDialog
 import com.example.ui.components.ShareExportSheet
 import com.example.ui.components.TextInputDialog
+import com.example.ui.screens.BackupScreen
 import com.example.ui.screens.BookSplitScreen
 import com.example.ui.screens.CropScreen
 import com.example.ui.screens.DateStampScreen
@@ -137,6 +141,7 @@ import com.example.ui.screens.SignaturePlacementScreen
 import com.example.ui.screens.SmartEraseScreen
 import com.example.ui.screens.ToolsTab
 import com.example.ui.screens.TranslateScreen
+import com.example.ui.screens.TrashScreen
 import com.example.ui.screens.isSafeHttpUrl
 import com.example.ui.theme.AnsScanTheme
 import com.google.mlkit.vision.barcode.common.Barcode
@@ -173,6 +178,7 @@ private sealed interface ActiveDialog {
   data object ConfirmClearBarcodeHistory : ActiveDialog
   data object WhiteboardInstruction : ActiveDialog
   data class ConfirmRereadReviewPage(val pageIndex: Int) : ActiveDialog
+  data class ConfirmPermanentDeleteTrash(val item: TrashedDocument) : ActiveDialog
 }
 
 class MainActivity : ComponentActivity() {
@@ -295,6 +301,22 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
       handleSafResult(destUri, OfficeExportFormat.EXCEL.mimeType)
     }
 
+  val safBackupLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.CreateDocument(BackupArchiveManager.MIME_TYPE)
+    ) { destUri ->
+      handleSafResult(destUri, BackupArchiveManager.MIME_TYPE)
+    }
+
+  val openBackupPickerLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+      if (uri != null) {
+        viewModel.onBackupFileSelected(uri)
+      }
+    }
+
   LaunchedEffect(viewModel) {
     viewModel.safSaveEvents.collect { request ->
       pendingSafRequest = request
@@ -303,6 +325,7 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
         "image/jpeg" -> safImageLauncher.launch(request.suggestedFileName)
         OfficeExportFormat.WORD.mimeType -> safDocxLauncher.launch(request.suggestedFileName)
         OfficeExportFormat.EXCEL.mimeType -> safXlsxLauncher.launch(request.suggestedFileName)
+        BackupArchiveManager.MIME_TYPE -> safBackupLauncher.launch(request.suggestedFileName)
         else -> safPdfLauncher.launch(request.suggestedFileName)
       }
     }
@@ -695,6 +718,8 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
                       activeDialog = ActiveDialog.ConfirmDeleteDocument(doc)
                     }
                   },
+                  trashCount = state.trashedDocuments.size,
+                  onOpenTrashClick = viewModel::openTrashScreen,
                 )
               }
 
@@ -733,7 +758,12 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
                   hasApiKey = state.hasGeminiApiKey,
                   dictionaryEnabled = state.dictEnabled,
                   dictionaryTermsCount = state.dictTerms.size,
+                  lastBackupEpochMs = state.lastBackupEpochMs,
+                  biometricEnrolled = state.biometricEnrolled,
+                  biometricEnabled = state.biometricEnabled,
                   onOpenDictionaryClick = viewModel::openInspectionDictionary,
+                  onOpenBackupClick = viewModel::openBackupScreen,
+                  onBiometricToggle = viewModel::setBiometricUnlockEnabled,
                   onSaveApiKey = viewModel::saveGeminiApiKey,
                   onDeleteApiKeyRequest = { activeDialog = ActiveDialog.ConfirmDeleteApiKey },
                   onOpenAiStudioLink = {
@@ -1109,6 +1139,35 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
           },
         )
       }
+
+      AppScreen.Backup -> {
+        BackupScreen(
+          backupState = state.backupState,
+          lastBackupEpochMs = state.lastBackupEpochMs,
+          onBackClick = viewModel::closeBackupScreen,
+          onCreateBackupSubmit = viewModel::createEncryptedBackup,
+          onPickRestoreFileClick = { openBackupPickerLauncher.launch(arrayOf("*/*")) },
+          onSubmitRestorePassword = viewModel::inspectSelectedBackup,
+          onDismissRestorePassword = viewModel::dismissRestorePasswordPrompt,
+          onApplyRestore = viewModel::applyBackupRestore,
+          onDismissPreview = viewModel::dismissBackupPreview,
+          onCancelOperation = viewModel::cancelBackupOperation,
+          onShareCreatedBackup = viewModel::shareCreatedBackup,
+          onDismissError = viewModel::dismissBackupError,
+        )
+      }
+
+      AppScreen.Trash -> {
+        TrashScreen(
+          trashedDocuments = state.trashedDocuments,
+          trashPageFileProvider = viewModel::trashPageFile,
+          onBackClick = viewModel::closeTrashScreen,
+          onRestoreClick = { item -> viewModel.restoreTrashedDocument(item.document.id) },
+          onPermanentDeleteRequest = { item ->
+            activeDialog = ActiveDialog.ConfirmPermanentDeleteTrash(item)
+          },
+        )
+      }
     }
 
     // Subtle blocking overlay during PDF/JPG export, ID card composition, or disk copy
@@ -1252,6 +1311,7 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
 
     is LockPromptState.UnlockToOpen -> {
       val attempts = state.lockAttempts[prompt.doc.id] ?: LockAttemptState()
+      val canUseBiometric = state.biometricEnrolled && state.biometricEnabled
       PasswordVerifyDialog(
         title = stringResource(R.string.unlock_dialog_title),
         subtitle = prompt.doc.name,
@@ -1267,6 +1327,29 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
         },
         onForgotPasswordClick = { viewModel.openForgotPasswordDialog(prompt.doc) },
         onDismiss = viewModel::dismissLockPrompt,
+        showBiometricButton = canUseBiometric,
+        onBiometricClick =
+          if (canUseBiometric) {
+            {
+              BiometricUnlockHelper.authenticate(
+                context = context,
+                title = context.getString(R.string.biometric_prompt_title),
+                subtitle = context.getString(R.string.biometric_prompt_subtitle, prompt.doc.name),
+                negativeButtonText = context.getString(R.string.biometric_prompt_negative),
+                onSuccess = {
+                  viewModel.unlockDocumentWithBiometric(prompt.doc, prompt.initialPageIndex)
+                },
+                onFailure = { msg ->
+                  Toast.makeText(
+                    context,
+                    msg?.takeIf { it.isNotBlank() }
+                      ?: context.getString(R.string.biometric_failed_generic),
+                    Toast.LENGTH_SHORT,
+                  ).show()
+                },
+              )
+            }
+          } else null,
       )
     }
 
@@ -1647,6 +1730,21 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
       )
     }
 
+    is ActiveDialog.ConfirmPermanentDeleteTrash -> {
+      ConfirmActionDialog(
+        title = stringResource(R.string.confirm_permanent_delete_title),
+        message = stringResource(R.string.confirm_permanent_delete_message, dialog.item.document.name),
+        confirmLabel = stringResource(R.string.trash_permanent_delete_button),
+        isDestructive = true,
+        onDismiss = { activeDialog = null },
+        onConfirm = {
+          val id = dialog.item.document.id
+          activeDialog = null
+          viewModel.permanentlyDeleteTrashedDocument(id)
+        },
+      )
+    }
+
     null -> Unit
   }
 }
@@ -2018,6 +2116,22 @@ private fun launchShareIntent(context: Context, payload: PendingShare): Boolean 
           if (payload.mimeType == OfficeExportFormat.WORD.mimeType) R.string.share_word_chooser
           else R.string.share_excel_chooser
         context.startActivity(Intent.createChooser(intent, context.getString(chooserRes)))
+        true
+      }
+      is PendingShare.BackupArchive -> {
+        val file = File(payload.filePath)
+        if (!file.exists()) return false
+        val uri = FileProvider.getUriForFile(context, authority, file)
+        val intent =
+          Intent(Intent.ACTION_SEND).apply {
+            type = BackupArchiveManager.MIME_TYPE
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_TITLE, payload.displayName)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+          }
+        context.startActivity(
+          Intent.createChooser(intent, context.getString(R.string.backup_share_chooser))
+        )
         true
       }
     }

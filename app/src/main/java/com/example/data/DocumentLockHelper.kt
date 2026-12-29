@@ -78,7 +78,7 @@ object DocumentLockHelper {
     }
   }
 
-  private fun deriveKey(
+  internal fun deriveKey(
     password: CharArray,
     salt: ByteArray,
     iterations: Int,

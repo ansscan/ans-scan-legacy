@@ -14,6 +14,7 @@ import com.example.model.ScannedPage
 import com.example.model.StampCorner
 import com.example.model.StampSize
 import com.example.model.StorageStats
+import com.example.model.TrashedDocument
 import com.example.util.ArabicUtils
 import java.io.File
 import java.io.FileOutputStream
@@ -37,9 +38,11 @@ data class LibraryData(
 class DocumentRepository(private val context: Context) {
   private val filesRoot: File = context.filesDir
   private val documentsDir: File = File(filesRoot, "documents").apply { mkdirs() }
+  private val trashDir: File = File(filesRoot, "trash").apply { mkdirs() }
   private val stagingDir: File = File(filesRoot, "staging").apply { mkdirs() }
   private val exportsDir: File = File(filesRoot, "exports").apply { mkdirs() }
   private val indexFile: File = File(filesRoot, "library_index.json")
+  private val trashIndexFile: File = File(filesRoot, "trash_index.json")
 
   suspend fun loadLibrary(): LibraryData =
     withContext(Dispatchers.IO) {
@@ -63,192 +66,8 @@ class DocumentRepository(private val context: Context) {
         val docs = mutableListOf<ScannedDocument>()
         for (i in 0 until docsArray.length()) {
           val obj = docsArray.optJSONObject(i) ?: continue
-          val id = obj.optString("id").takeIf { it.isNotBlank() } ?: continue
-          val name = obj.optString("name").ifBlank { ArabicUtils.defaultDocumentName(context) }
-          val folder = obj.optString("folder").trim().takeIf { it.isNotEmpty() }
-          val createdAt = obj.optLong("createdAt", System.currentTimeMillis())
-          val filter = ScanFilter.fromKey(obj.optString("filter"))
-          val ocrEngine = OcrEngine.fromKey(obj.optString("ocrEngine"))
-          val lockSalt = if (obj.isNull("lockSalt")) null else obj.optString("lockSalt").takeIf { it.isNotBlank() }
-          val lockHash = if (obj.isNull("lockHash")) null else obj.optString("lockHash").takeIf { it.isNotBlank() }
-          val lockIterations = obj.optInt("lockIterations", DocumentLockHelper.ITERATIONS)
-          val docLock =
-            if (lockSalt != null && lockHash != null && lockIterations > 0) {
-              DocumentLock(
-                saltBase64 = lockSalt,
-                hashBase64 = lockHash,
-                iterations = lockIterations,
-              )
-            } else null
-
-          val pagesArray = obj.optJSONArray("pages") ?: JSONArray()
-          val pages = mutableListOf<ScannedPage>()
-          for (p in 0 until pagesArray.length()) {
-            val pageObj = pagesArray.optJSONObject(p) ?: continue
-            val pageId = pageObj.optString("id").takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
-            val fileName = pageObj.optString("fileName").takeIf { it.isNotBlank() } ?: continue
-            val rotation = ImageProcessor.normalizeRotation(pageObj.optInt("rotationDegrees", 0))
-            val overrideKey =
-              if (pageObj.isNull("filterOverride")) null else pageObj.optString("filterOverride")
-            val filterOverride =
-              overrideKey?.takeIf { it.isNotBlank() }?.let { ScanFilter.fromKey(it) }
-            val pageLabel =
-              if (pageObj.isNull("label")) null else pageObj.optString("label").takeIf { it.isNotBlank() }
-            val originalFileName =
-              if (pageObj.isNull("originalFileName")) null
-              else pageObj.optString("originalFileName").takeIf { it.isNotBlank() }
-            val originalRotation =
-              ImageProcessor.normalizeRotation(pageObj.optInt("originalRotationDegrees", 0))
-            val preSigFileName =
-              if (pageObj.isNull("preSignatureFileName")) null
-              else pageObj.optString("preSignatureFileName").takeIf { it.isNotBlank() }
-            val preSigRotation =
-              ImageProcessor.normalizeRotation(pageObj.optInt("preSignatureRotationDegrees", 0))
-            val preSigFilterKey =
-              if (pageObj.isNull("preSignatureFilterOverride")) null
-              else pageObj.optString("preSignatureFilterOverride")
-            val preSigFilter =
-              preSigFilterKey?.takeIf { it.isNotBlank() }?.let { ScanFilter.fromKey(it) }
-            val isSigned = pageObj.optBoolean("isSigned", false)
-            val signatureCount = pageObj.optInt("signatureCount", if (isSigned) 1 else 0)
-            val preStampFileName =
-              if (pageObj.isNull("preStampFileName")) null
-              else pageObj.optString("preStampFileName").takeIf { it.isNotBlank() }
-            val preStampRotation =
-              ImageProcessor.normalizeRotation(pageObj.optInt("preStampRotationDegrees", 0))
-            val preStampFilterKey =
-              if (pageObj.isNull("preStampFilterOverride")) null
-              else pageObj.optString("preStampFilterOverride")
-            val preStampFilter =
-              preStampFilterKey?.takeIf { it.isNotBlank() }?.let { ScanFilter.fromKey(it) }
-            val isDateStamped = pageObj.optBoolean("isDateStamped", false)
-            val extractedText =
-              if (pageObj.isNull("extractedText")) null
-              else pageObj.optString("extractedText").takeIf { it.isNotBlank() }
-            val previousExtractedText =
-              if (!pageObj.has("previousExtractedText") || pageObj.isNull("previousExtractedText")) null
-              else pageObj.optString("previousExtractedText")
-            val ocrSourceKey =
-              if (!pageObj.has("ocrSource") || pageObj.isNull("ocrSource")) null
-              else pageObj.optString("ocrSource")
-            val ocrSource =
-              ocrSourceKey?.takeIf { it.isNotBlank() }?.let { OcrEngine.fromKey(it) }
-            val lowConfArray = pageObj.optJSONArray("lowConfidenceWords")
-            val lowConfidenceWords =
-              if (lowConfArray != null) {
-                buildList {
-                  for (w in 0 until lowConfArray.length()) {
-                    val word = lowConfArray.optString(w).trim()
-                    if (word.isNotEmpty()) add(word)
-                  }
-                }
-              } else {
-                emptyList()
-              }
-            val ocrMeanConfidence =
-              if (!pageObj.has("ocrMeanConfidence") || pageObj.isNull("ocrMeanConfidence")) null
-              else pageObj.optInt("ocrMeanConfidence")
-            val preRestoreFileName =
-              if (pageObj.isNull("preRestoreFileName")) null
-              else pageObj.optString("preRestoreFileName").takeIf { it.isNotBlank() }
-            val preRestoreRotation =
-              ImageProcessor.normalizeRotation(pageObj.optInt("preRestoreRotationDegrees", 0))
-            val preRestoreFilterKey =
-              if (pageObj.isNull("preRestoreFilterOverride")) null
-              else pageObj.optString("preRestoreFilterOverride")
-            val preRestoreFilter =
-              preRestoreFilterKey?.takeIf { it.isNotBlank() }?.let { ScanFilter.fromKey(it) }
-            val isRestored = pageObj.optBoolean("isRestored", false)
-            val preEraseFileName =
-              if (pageObj.isNull("preEraseFileName")) null
-              else pageObj.optString("preEraseFileName").takeIf { it.isNotBlank() }
-            val preEraseRotation =
-              ImageProcessor.normalizeRotation(pageObj.optInt("preEraseRotationDegrees", 0))
-            val preEraseFilterKey =
-              if (pageObj.isNull("preEraseFilterOverride")) null
-              else pageObj.optString("preEraseFilterOverride")
-            val preEraseFilter =
-              preEraseFilterKey?.takeIf { it.isNotBlank() }?.let { ScanFilter.fromKey(it) }
-            val isSmartErased = pageObj.optBoolean("isSmartErased", false)
-            val preOverlayFileName =
-              if (pageObj.isNull("preOverlayFileName")) null
-              else pageObj.optString("preOverlayFileName").takeIf { it.isNotBlank() }
-            val preOverlayRotation =
-              ImageProcessor.normalizeRotation(pageObj.optInt("preOverlayRotationDegrees", 0))
-            val preOverlayFilterKey =
-              if (pageObj.isNull("preOverlayFilterOverride")) null
-              else pageObj.optString("preOverlayFilterOverride")
-            val preOverlayFilter =
-              preOverlayFilterKey?.takeIf { it.isNotBlank() }?.let { ScanFilter.fromKey(it) }
-            val hasExportOverlay = pageObj.optBoolean("hasExportOverlay", false)
-            val pageFile = File(File(documentsDir, id), fileName)
-            if (pageFile.exists()) {
-              val validBackup =
-                originalFileName?.takeIf { File(File(documentsDir, id), it).exists() }
-              val validPreSigBackup =
-                preSigFileName?.takeIf { File(File(documentsDir, id), it).exists() }
-              val validPreStampBackup =
-                preStampFileName?.takeIf { File(File(documentsDir, id), it).exists() }
-              val validPreRestoreBackup =
-                preRestoreFileName?.takeIf { File(File(documentsDir, id), it).exists() }
-              val validPreEraseBackup =
-                preEraseFileName?.takeIf { File(File(documentsDir, id), it).exists() }
-              val validPreOverlayBackup =
-                preOverlayFileName?.takeIf { File(File(documentsDir, id), it).exists() }
-              pages.add(
-                ScannedPage(
-                  id = pageId,
-                  fileName = fileName,
-                  rotationDegrees = rotation,
-                  filterOverride = filterOverride,
-                  label = pageLabel,
-                  originalFileName = validBackup,
-                  originalRotationDegrees = if (validBackup != null) originalRotation else 0,
-                  preSignatureFileName = validPreSigBackup,
-                  preSignatureRotationDegrees = if (validPreSigBackup != null) preSigRotation else 0,
-                  preSignatureFilterOverride = if (validPreSigBackup != null) preSigFilter else null,
-                  isSigned = isSigned,
-                  signatureCount = signatureCount,
-                  preStampFileName = validPreStampBackup,
-                  preStampRotationDegrees = if (validPreStampBackup != null) preStampRotation else 0,
-                  preStampFilterOverride = if (validPreStampBackup != null) preStampFilter else null,
-                  isDateStamped = isDateStamped,
-                  extractedText = extractedText,
-                  previousExtractedText = previousExtractedText,
-                  ocrSource = ocrSource,
-                  lowConfidenceWords = lowConfidenceWords,
-                  ocrMeanConfidence = ocrMeanConfidence,
-                  preRestoreFileName = validPreRestoreBackup,
-                  preRestoreRotationDegrees = if (validPreRestoreBackup != null) preRestoreRotation else 0,
-                  preRestoreFilterOverride = if (validPreRestoreBackup != null) preRestoreFilter else null,
-                  isRestored = isRestored,
-                  preEraseFileName = validPreEraseBackup,
-                  preEraseRotationDegrees = if (validPreEraseBackup != null) preEraseRotation else 0,
-                  preEraseFilterOverride = if (validPreEraseBackup != null) preEraseFilter else null,
-                  isSmartErased = isSmartErased,
-                  preOverlayFileName = validPreOverlayBackup,
-                  preOverlayRotationDegrees = if (validPreOverlayBackup != null) preOverlayRotation else 0,
-                  preOverlayFilterOverride = if (validPreOverlayBackup != null) preOverlayFilter else null,
-                  hasExportOverlay = hasExportOverlay,
-                )
-              )
-            }
-          }
-
-          if (pages.isNotEmpty()) {
-            docs.add(
-              ScannedDocument(
-                id = id,
-                name = name,
-                folder = folder?.takeIf { f -> folders.contains(f) },
-                createdAt = createdAt,
-                filter = filter,
-                ocrEngine = ocrEngine,
-                pages = pages,
-                lock = docLock,
-              )
-            )
-          }
+          val parsed = documentFromJson(obj, documentsDir, validFolders = folders)
+          if (parsed != null) docs.add(parsed)
         }
 
         LibraryData(
@@ -270,76 +89,384 @@ class DocumentRepository(private val context: Context) {
       val docsArray = JSONArray()
       data.documents
         .sortedByDescending { it.createdAt }
-        .forEach { doc ->
-          val docObj = JSONObject()
-          docObj.put("id", doc.id)
-          docObj.put("name", doc.name)
-          docObj.put("folder", doc.folder ?: JSONObject.NULL)
-          docObj.put("createdAt", doc.createdAt)
-          docObj.put("pageCount", doc.pageCount)
-          docObj.put("filter", doc.filter.name)
-          docObj.put("ocrEngine", doc.ocrEngine.name)
-          doc.lock?.let { lock ->
-            docObj.put("lockSalt", lock.saltBase64)
-            docObj.put("lockHash", lock.hashBase64)
-            docObj.put("lockIterations", lock.iterations)
-          }
-
-          val pagesArray = JSONArray()
-          doc.pages.forEach { page ->
-            val pageObj = JSONObject()
-            pageObj.put("id", page.id)
-            pageObj.put("fileName", page.fileName)
-            pageObj.put("rotationDegrees", ImageProcessor.normalizeRotation(page.rotationDegrees))
-            pageObj.put("filterOverride", page.filterOverride?.name ?: JSONObject.NULL)
-            pageObj.put("label", page.label ?: JSONObject.NULL)
-            pageObj.put("originalFileName", page.originalFileName ?: JSONObject.NULL)
-            pageObj.put("originalRotationDegrees", ImageProcessor.normalizeRotation(page.originalRotationDegrees))
-            pageObj.put("preSignatureFileName", page.preSignatureFileName ?: JSONObject.NULL)
-            pageObj.put("preSignatureRotationDegrees", ImageProcessor.normalizeRotation(page.preSignatureRotationDegrees))
-            pageObj.put("preSignatureFilterOverride", page.preSignatureFilterOverride?.name ?: JSONObject.NULL)
-            pageObj.put("isSigned", page.isSigned)
-            pageObj.put("signatureCount", page.signatureCount)
-            pageObj.put("preStampFileName", page.preStampFileName ?: JSONObject.NULL)
-            pageObj.put("preStampRotationDegrees", ImageProcessor.normalizeRotation(page.preStampRotationDegrees))
-            pageObj.put("preStampFilterOverride", page.preStampFilterOverride?.name ?: JSONObject.NULL)
-            pageObj.put("isDateStamped", page.isDateStamped)
-            pageObj.put("extractedText", page.extractedText ?: JSONObject.NULL)
-            pageObj.put("previousExtractedText", page.previousExtractedText ?: JSONObject.NULL)
-            pageObj.put("ocrSource", page.ocrSource?.name ?: JSONObject.NULL)
-            val lowConfJson = JSONArray()
-            page.lowConfidenceWords.forEach { lowConfJson.put(it) }
-            pageObj.put("lowConfidenceWords", lowConfJson)
-            pageObj.put("ocrMeanConfidence", page.ocrMeanConfidence ?: JSONObject.NULL)
-            pageObj.put("preRestoreFileName", page.preRestoreFileName ?: JSONObject.NULL)
-            pageObj.put("preRestoreRotationDegrees", ImageProcessor.normalizeRotation(page.preRestoreRotationDegrees))
-            pageObj.put("preRestoreFilterOverride", page.preRestoreFilterOverride?.name ?: JSONObject.NULL)
-            pageObj.put("isRestored", page.isRestored)
-            pageObj.put("preEraseFileName", page.preEraseFileName ?: JSONObject.NULL)
-            pageObj.put("preEraseRotationDegrees", ImageProcessor.normalizeRotation(page.preEraseRotationDegrees))
-            pageObj.put("preEraseFilterOverride", page.preEraseFilterOverride?.name ?: JSONObject.NULL)
-            pageObj.put("isSmartErased", page.isSmartErased)
-            pageObj.put("preOverlayFileName", page.preOverlayFileName ?: JSONObject.NULL)
-            pageObj.put("preOverlayRotationDegrees", ImageProcessor.normalizeRotation(page.preOverlayRotationDegrees))
-            pageObj.put("preOverlayFilterOverride", page.preOverlayFilterOverride?.name ?: JSONObject.NULL)
-            pageObj.put("hasExportOverlay", page.hasExportOverlay)
-            pagesArray.put(pageObj)
-          }
-          docObj.put("pages", pagesArray)
-          docsArray.put(docObj)
-        }
+        .forEach { doc -> docsArray.put(documentToJson(doc)) }
       root.put("documents", docsArray)
 
-      val tempFile = File(filesRoot, "library_index.json.tmp")
-      FileOutputStream(tempFile).use { fos ->
-        fos.write(root.toString(2).toByteArray(Charsets.UTF_8))
-        fos.flush()
-      }
-      if (indexFile.exists()) {
-        indexFile.delete()
-      }
-      tempFile.renameTo(indexFile)
+      atomicWriteJson(indexFile, root.toString(2))
     }
+
+  private fun documentFromJson(
+    obj: JSONObject,
+    baseDir: File,
+    validFolders: List<String>?,
+  ): ScannedDocument? {
+    val id = obj.optString("id").takeIf { it.isNotBlank() } ?: return null
+    val name = obj.optString("name").ifBlank { ArabicUtils.defaultDocumentName(context) }
+    val folder = obj.optString("folder").trim().takeIf { it.isNotEmpty() }
+    val createdAt = obj.optLong("createdAt", System.currentTimeMillis())
+    val filter = ScanFilter.fromKey(obj.optString("filter"))
+    val ocrEngine = OcrEngine.fromKey(obj.optString("ocrEngine"))
+    val lockSalt = if (obj.isNull("lockSalt")) null else obj.optString("lockSalt").takeIf { it.isNotBlank() }
+    val lockHash = if (obj.isNull("lockHash")) null else obj.optString("lockHash").takeIf { it.isNotBlank() }
+    val lockIterations = obj.optInt("lockIterations", DocumentLockHelper.ITERATIONS)
+    val docLock =
+      if (lockSalt != null && lockHash != null && lockIterations > 0) {
+        DocumentLock(
+          saltBase64 = lockSalt,
+          hashBase64 = lockHash,
+          iterations = lockIterations,
+        )
+      } else null
+
+    val docFolder = File(baseDir, id)
+    val pagesArray = obj.optJSONArray("pages") ?: JSONArray()
+    val pages = mutableListOf<ScannedPage>()
+    for (p in 0 until pagesArray.length()) {
+      val pageObj = pagesArray.optJSONObject(p) ?: continue
+      val pageId = pageObj.optString("id").takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
+      val fileName = pageObj.optString("fileName").takeIf { it.isNotBlank() } ?: continue
+      val rotation = ImageProcessor.normalizeRotation(pageObj.optInt("rotationDegrees", 0))
+      val overrideKey =
+        if (pageObj.isNull("filterOverride")) null else pageObj.optString("filterOverride")
+      val filterOverride =
+        overrideKey?.takeIf { it.isNotBlank() }?.let { ScanFilter.fromKey(it) }
+      val pageLabel =
+        if (pageObj.isNull("label")) null else pageObj.optString("label").takeIf { it.isNotBlank() }
+      val originalFileName =
+        if (pageObj.isNull("originalFileName")) null
+        else pageObj.optString("originalFileName").takeIf { it.isNotBlank() }
+      val originalRotation =
+        ImageProcessor.normalizeRotation(pageObj.optInt("originalRotationDegrees", 0))
+      val preSigFileName =
+        if (pageObj.isNull("preSignatureFileName")) null
+        else pageObj.optString("preSignatureFileName").takeIf { it.isNotBlank() }
+      val preSigRotation =
+        ImageProcessor.normalizeRotation(pageObj.optInt("preSignatureRotationDegrees", 0))
+      val preSigFilterKey =
+        if (pageObj.isNull("preSignatureFilterOverride")) null
+        else pageObj.optString("preSignatureFilterOverride")
+      val preSigFilter =
+        preSigFilterKey?.takeIf { it.isNotBlank() }?.let { ScanFilter.fromKey(it) }
+      val isSigned = pageObj.optBoolean("isSigned", false)
+      val signatureCount = pageObj.optInt("signatureCount", if (isSigned) 1 else 0)
+      val preStampFileName =
+        if (pageObj.isNull("preStampFileName")) null
+        else pageObj.optString("preStampFileName").takeIf { it.isNotBlank() }
+      val preStampRotation =
+        ImageProcessor.normalizeRotation(pageObj.optInt("preStampRotationDegrees", 0))
+      val preStampFilterKey =
+        if (pageObj.isNull("preStampFilterOverride")) null
+        else pageObj.optString("preStampFilterOverride")
+      val preStampFilter =
+        preStampFilterKey?.takeIf { it.isNotBlank() }?.let { ScanFilter.fromKey(it) }
+      val isDateStamped = pageObj.optBoolean("isDateStamped", false)
+      val extractedText =
+        if (pageObj.isNull("extractedText")) null
+        else pageObj.optString("extractedText").takeIf { it.isNotBlank() }
+      val previousExtractedText =
+        if (!pageObj.has("previousExtractedText") || pageObj.isNull("previousExtractedText")) null
+        else pageObj.optString("previousExtractedText")
+      val ocrSourceKey =
+        if (!pageObj.has("ocrSource") || pageObj.isNull("ocrSource")) null
+        else pageObj.optString("ocrSource")
+      val ocrSource =
+        ocrSourceKey?.takeIf { it.isNotBlank() }?.let { OcrEngine.fromKey(it) }
+      val lowConfArray = pageObj.optJSONArray("lowConfidenceWords")
+      val lowConfidenceWords =
+        if (lowConfArray != null) {
+          buildList {
+            for (w in 0 until lowConfArray.length()) {
+              val word = lowConfArray.optString(w).trim()
+              if (word.isNotEmpty()) add(word)
+            }
+          }
+        } else {
+          emptyList()
+        }
+      val ocrMeanConfidence =
+        if (!pageObj.has("ocrMeanConfidence") || pageObj.isNull("ocrMeanConfidence")) null
+        else pageObj.optInt("ocrMeanConfidence")
+      val preRestoreFileName =
+        if (pageObj.isNull("preRestoreFileName")) null
+        else pageObj.optString("preRestoreFileName").takeIf { it.isNotBlank() }
+      val preRestoreRotation =
+        ImageProcessor.normalizeRotation(pageObj.optInt("preRestoreRotationDegrees", 0))
+      val preRestoreFilterKey =
+        if (pageObj.isNull("preRestoreFilterOverride")) null
+        else pageObj.optString("preRestoreFilterOverride")
+      val preRestoreFilter =
+        preRestoreFilterKey?.takeIf { it.isNotBlank() }?.let { ScanFilter.fromKey(it) }
+      val isRestored = pageObj.optBoolean("isRestored", false)
+      val preEraseFileName =
+        if (pageObj.isNull("preEraseFileName")) null
+        else pageObj.optString("preEraseFileName").takeIf { it.isNotBlank() }
+      val preEraseRotation =
+        ImageProcessor.normalizeRotation(pageObj.optInt("preEraseRotationDegrees", 0))
+      val preEraseFilterKey =
+        if (pageObj.isNull("preEraseFilterOverride")) null
+        else pageObj.optString("preEraseFilterOverride")
+      val preEraseFilter =
+        preEraseFilterKey?.takeIf { it.isNotBlank() }?.let { ScanFilter.fromKey(it) }
+      val isSmartErased = pageObj.optBoolean("isSmartErased", false)
+      val preOverlayFileName =
+        if (pageObj.isNull("preOverlayFileName")) null
+        else pageObj.optString("preOverlayFileName").takeIf { it.isNotBlank() }
+      val preOverlayRotation =
+        ImageProcessor.normalizeRotation(pageObj.optInt("preOverlayRotationDegrees", 0))
+      val preOverlayFilterKey =
+        if (pageObj.isNull("preOverlayFilterOverride")) null
+        else pageObj.optString("preOverlayFilterOverride")
+      val preOverlayFilter =
+        preOverlayFilterKey?.takeIf { it.isNotBlank() }?.let { ScanFilter.fromKey(it) }
+      val hasExportOverlay = pageObj.optBoolean("hasExportOverlay", false)
+
+      if (File(docFolder, fileName).exists()) {
+        val validBackup = originalFileName?.takeIf { File(docFolder, it).exists() }
+        val validPreSigBackup = preSigFileName?.takeIf { File(docFolder, it).exists() }
+        val validPreStampBackup = preStampFileName?.takeIf { File(docFolder, it).exists() }
+        val validPreRestoreBackup = preRestoreFileName?.takeIf { File(docFolder, it).exists() }
+        val validPreEraseBackup = preEraseFileName?.takeIf { File(docFolder, it).exists() }
+        val validPreOverlayBackup = preOverlayFileName?.takeIf { File(docFolder, it).exists() }
+        pages.add(
+          ScannedPage(
+            id = pageId,
+            fileName = fileName,
+            rotationDegrees = rotation,
+            filterOverride = filterOverride,
+            label = pageLabel,
+            originalFileName = validBackup,
+            originalRotationDegrees = if (validBackup != null) originalRotation else 0,
+            preSignatureFileName = validPreSigBackup,
+            preSignatureRotationDegrees = if (validPreSigBackup != null) preSigRotation else 0,
+            preSignatureFilterOverride = if (validPreSigBackup != null) preSigFilter else null,
+            isSigned = isSigned,
+            signatureCount = signatureCount,
+            preStampFileName = validPreStampBackup,
+            preStampRotationDegrees = if (validPreStampBackup != null) preStampRotation else 0,
+            preStampFilterOverride = if (validPreStampBackup != null) preStampFilter else null,
+            isDateStamped = isDateStamped,
+            extractedText = extractedText,
+            previousExtractedText = previousExtractedText,
+            ocrSource = ocrSource,
+            lowConfidenceWords = lowConfidenceWords,
+            ocrMeanConfidence = ocrMeanConfidence,
+            preRestoreFileName = validPreRestoreBackup,
+            preRestoreRotationDegrees = if (validPreRestoreBackup != null) preRestoreRotation else 0,
+            preRestoreFilterOverride = if (validPreRestoreBackup != null) preRestoreFilter else null,
+            isRestored = isRestored,
+            preEraseFileName = validPreEraseBackup,
+            preEraseRotationDegrees = if (validPreEraseBackup != null) preEraseRotation else 0,
+            preEraseFilterOverride = if (validPreEraseBackup != null) preEraseFilter else null,
+            isSmartErased = isSmartErased,
+            preOverlayFileName = validPreOverlayBackup,
+            preOverlayRotationDegrees = if (validPreOverlayBackup != null) preOverlayRotation else 0,
+            preOverlayFilterOverride = if (validPreOverlayBackup != null) preOverlayFilter else null,
+            hasExportOverlay = hasExportOverlay,
+          )
+        )
+      }
+    }
+
+    if (pages.isEmpty()) return null
+    val resolvedFolder =
+      if (validFolders == null) folder else folder?.takeIf { f -> validFolders.contains(f) }
+    return ScannedDocument(
+      id = id,
+      name = name,
+      folder = resolvedFolder,
+      createdAt = createdAt,
+      filter = filter,
+      ocrEngine = ocrEngine,
+      pages = pages,
+      lock = docLock,
+    )
+  }
+
+  private fun documentToJson(doc: ScannedDocument): JSONObject {
+    val docObj = JSONObject()
+    docObj.put("id", doc.id)
+    docObj.put("name", doc.name)
+    docObj.put("folder", doc.folder ?: JSONObject.NULL)
+    docObj.put("createdAt", doc.createdAt)
+    docObj.put("pageCount", doc.pageCount)
+    docObj.put("filter", doc.filter.name)
+    docObj.put("ocrEngine", doc.ocrEngine.name)
+    doc.lock?.let { lock ->
+      docObj.put("lockSalt", lock.saltBase64)
+      docObj.put("lockHash", lock.hashBase64)
+      docObj.put("lockIterations", lock.iterations)
+    }
+
+    val pagesArray = JSONArray()
+    doc.pages.forEach { page ->
+      val pageObj = JSONObject()
+      pageObj.put("id", page.id)
+      pageObj.put("fileName", page.fileName)
+      pageObj.put("rotationDegrees", ImageProcessor.normalizeRotation(page.rotationDegrees))
+      pageObj.put("filterOverride", page.filterOverride?.name ?: JSONObject.NULL)
+      pageObj.put("label", page.label ?: JSONObject.NULL)
+      pageObj.put("originalFileName", page.originalFileName ?: JSONObject.NULL)
+      pageObj.put("originalRotationDegrees", ImageProcessor.normalizeRotation(page.originalRotationDegrees))
+      pageObj.put("preSignatureFileName", page.preSignatureFileName ?: JSONObject.NULL)
+      pageObj.put("preSignatureRotationDegrees", ImageProcessor.normalizeRotation(page.preSignatureRotationDegrees))
+      pageObj.put("preSignatureFilterOverride", page.preSignatureFilterOverride?.name ?: JSONObject.NULL)
+      pageObj.put("isSigned", page.isSigned)
+      pageObj.put("signatureCount", page.signatureCount)
+      pageObj.put("preStampFileName", page.preStampFileName ?: JSONObject.NULL)
+      pageObj.put("preStampRotationDegrees", ImageProcessor.normalizeRotation(page.preStampRotationDegrees))
+      pageObj.put("preStampFilterOverride", page.preStampFilterOverride?.name ?: JSONObject.NULL)
+      pageObj.put("isDateStamped", page.isDateStamped)
+      pageObj.put("extractedText", page.extractedText ?: JSONObject.NULL)
+      pageObj.put("previousExtractedText", page.previousExtractedText ?: JSONObject.NULL)
+      pageObj.put("ocrSource", page.ocrSource?.name ?: JSONObject.NULL)
+      val lowConfJson = JSONArray()
+      page.lowConfidenceWords.forEach { lowConfJson.put(it) }
+      pageObj.put("lowConfidenceWords", lowConfJson)
+      pageObj.put("ocrMeanConfidence", page.ocrMeanConfidence ?: JSONObject.NULL)
+      pageObj.put("preRestoreFileName", page.preRestoreFileName ?: JSONObject.NULL)
+      pageObj.put("preRestoreRotationDegrees", ImageProcessor.normalizeRotation(page.preRestoreRotationDegrees))
+      pageObj.put("preRestoreFilterOverride", page.preRestoreFilterOverride?.name ?: JSONObject.NULL)
+      pageObj.put("isRestored", page.isRestored)
+      pageObj.put("preEraseFileName", page.preEraseFileName ?: JSONObject.NULL)
+      pageObj.put("preEraseRotationDegrees", ImageProcessor.normalizeRotation(page.preEraseRotationDegrees))
+      pageObj.put("preEraseFilterOverride", page.preEraseFilterOverride?.name ?: JSONObject.NULL)
+      pageObj.put("isSmartErased", page.isSmartErased)
+      pageObj.put("preOverlayFileName", page.preOverlayFileName ?: JSONObject.NULL)
+      pageObj.put("preOverlayRotationDegrees", ImageProcessor.normalizeRotation(page.preOverlayRotationDegrees))
+      pageObj.put("preOverlayFilterOverride", page.preOverlayFilterOverride?.name ?: JSONObject.NULL)
+      pageObj.put("hasExportOverlay", page.hasExportOverlay)
+      pagesArray.put(pageObj)
+    }
+    docObj.put("pages", pagesArray)
+    return docObj
+  }
+
+  private fun atomicWriteJson(target: File, jsonText: String) {
+    val tempFile = File(target.parentFile, "${target.name}.tmp")
+    FileOutputStream(tempFile).use { fos ->
+      fos.write(jsonText.toByteArray(Charsets.UTF_8))
+      fos.flush()
+    }
+    if (target.exists()) {
+      target.delete()
+    }
+    tempFile.renameTo(target)
+  }
+
+  // ---- 30-Day Trash ----
+
+  suspend fun loadTrash(): List<TrashedDocument> =
+    withContext(Dispatchers.IO) {
+      if (!trashIndexFile.exists()) return@withContext emptyList()
+      try {
+        val arr = JSONArray(trashIndexFile.readText(Charsets.UTF_8))
+        val items = mutableListOf<TrashedDocument>()
+        for (i in 0 until arr.length()) {
+          val entry = arr.optJSONObject(i) ?: continue
+          val deletedAt = entry.optLong("deletedAtEpochMs", System.currentTimeMillis())
+          val docObj = entry.optJSONObject("document") ?: continue
+          val doc = documentFromJson(docObj, trashDir, validFolders = null) ?: continue
+          items.add(TrashedDocument(document = doc, deletedAtEpochMs = deletedAt))
+        }
+        items.sortedByDescending { it.deletedAtEpochMs }
+      } catch (_: Exception) {
+        emptyList()
+      }
+    }
+
+  suspend fun saveTrash(items: List<TrashedDocument>) =
+    withContext(Dispatchers.IO) {
+      val arr = JSONArray()
+      items.sortedByDescending { it.deletedAtEpochMs }.forEach { item ->
+        arr.put(
+          JSONObject()
+            .put("deletedAtEpochMs", item.deletedAtEpochMs)
+            .put("document", documentToJson(item.document))
+        )
+      }
+      atomicWriteJson(trashIndexFile, arr.toString(2))
+    }
+
+  suspend fun moveDocumentToTrash(
+    doc: ScannedDocument,
+    nowMs: Long = System.currentTimeMillis(),
+  ): TrashedDocument =
+    withContext(Dispatchers.IO) {
+      val srcDir = File(documentsDir, doc.id)
+      val stagedDir = File(stagingDir, doc.id)
+      val destDir = File(trashDir, doc.id)
+      if (destDir.exists()) {
+        destDir.listFiles()?.forEach { ImageProcessor.evictFile(it) }
+        destDir.deleteRecursively()
+      }
+      trashDir.mkdirs()
+      if (srcDir.exists()) {
+        srcDir.listFiles()?.forEach { ImageProcessor.evictFile(it) }
+        if (!srcDir.renameTo(destDir)) {
+          srcDir.copyRecursively(destDir, overwrite = true)
+          srcDir.deleteRecursively()
+        }
+      }
+      if (stagedDir.exists()) {
+        stagedDir.listFiles()?.forEach { ImageProcessor.evictFile(it) }
+        stagedDir.deleteRecursively()
+      }
+      TrashedDocument(document = doc, deletedAtEpochMs = nowMs)
+    }
+
+  suspend fun restoreDocumentFromTrash(docId: String): ScannedDocument? =
+    withContext(Dispatchers.IO) {
+      val currentTrash = loadTrash()
+      val entry = currentTrash.firstOrNull { it.document.id == docId } ?: return@withContext null
+      val srcDir = File(trashDir, docId)
+      val destDir = File(documentsDir, docId)
+      if (srcDir.exists()) {
+        documentsDir.mkdirs()
+        if (destDir.exists()) {
+          destDir.listFiles()?.forEach { ImageProcessor.evictFile(it) }
+          destDir.deleteRecursively()
+        }
+        srcDir.listFiles()?.forEach { ImageProcessor.evictFile(it) }
+        if (!srcDir.renameTo(destDir)) {
+          srcDir.copyRecursively(destDir, overwrite = true)
+          srcDir.deleteRecursively()
+        }
+      }
+      saveTrash(currentTrash.filterNot { it.document.id == docId })
+      entry.document
+    }
+
+  suspend fun permanentlyDeleteFromTrash(docId: String) =
+    withContext(Dispatchers.IO) {
+      val dir = File(trashDir, docId)
+      if (dir.exists()) {
+        dir.listFiles()?.forEach { ImageProcessor.evictFile(it) }
+        dir.deleteRecursively()
+      }
+      val remaining = loadTrash().filterNot { it.document.id == docId }
+      saveTrash(remaining)
+    }
+
+  suspend fun purgeExpiredTrash(nowMs: Long = System.currentTimeMillis()): Pair<List<TrashedDocument>, Int> =
+    withContext(Dispatchers.IO) {
+      val current = loadTrash()
+      if (current.isEmpty()) return@withContext emptyList<TrashedDocument>() to 0
+      val (expired, kept) =
+        current.partition { nowMs - it.deletedAtEpochMs >= TrashedDocument.TRASH_RETENTION_MS }
+      if (expired.isNotEmpty()) {
+        expired.forEach { item ->
+          val dir = File(trashDir, item.document.id)
+          if (dir.exists()) {
+            dir.listFiles()?.forEach { ImageProcessor.evictFile(it) }
+            dir.deleteRecursively()
+          }
+        }
+        saveTrash(kept)
+      }
+      kept to expired.size
+    }
+
+  fun trashPageFile(docId: String, fileName: String): File = File(File(trashDir, docId), fileName)
 
   fun documentDir(docId: String): File = File(documentsDir, docId)
 
@@ -404,6 +531,7 @@ class DocumentRepository(private val context: Context) {
         page.preStampFileName?.let { keptFileNames.add(it) }
         page.preRestoreFileName?.let { keptFileNames.add(it) }
         page.preEraseFileName?.let { keptFileNames.add(it) }
+        page.preOverlayFileName?.let { keptFileNames.add(it) }
 
         listOfNotNull(
           page.fileName,
@@ -412,6 +540,7 @@ class DocumentRepository(private val context: Context) {
           page.preStampFileName,
           page.preRestoreFileName,
           page.preEraseFileName,
+          page.preOverlayFileName,
         ).forEach { fName ->
           val dest = File(finalDir, fName)
           val srcStaged = File(stagedDir, fName)
@@ -899,9 +1028,11 @@ class DocumentRepository(private val context: Context) {
     documents: List<ScannedDocument>,
     signaturesCount: Int = 0,
     signaturesBytes: Long = 0L,
+    trashCount: Int = 0,
   ): StorageStats =
     withContext(Dispatchers.IO) {
       val libraryBytes = directorySizeBytes(documentsDir) + (if (indexFile.exists()) indexFile.length() else 0L)
+      val trashBytes = directorySizeBytes(trashDir) + (if (trashIndexFile.exists()) trashIndexFile.length() else 0L)
       val exportsBytes = directorySizeBytes(exportsDir)
       StorageStats(
         documentCount = documents.size,
@@ -910,6 +1041,8 @@ class DocumentRepository(private val context: Context) {
         signaturesCount = signaturesCount,
         signaturesBytes = signaturesBytes,
         exportsBytes = exportsBytes,
+        trashCount = trashCount,
+        trashBytes = trashBytes,
       )
     }
 

@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.Visibility
@@ -20,6 +21,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -190,6 +192,8 @@ fun PasswordVerifyDialog(
   onSubmit: (password: String) -> Unit,
   onForgotPasswordClick: () -> Unit,
   onDismiss: () -> Unit,
+  showBiometricButton: Boolean = false,
+  onBiometricClick: (() -> Unit)? = null,
 ) {
   var password by remember { mutableStateOf("") }
   var showPassword by remember { mutableStateOf(false) }
@@ -231,6 +235,27 @@ fun PasswordVerifyDialog(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
+        }
+
+        if (showBiometricButton && onBiometricClick != null && !isRemoveMode && !isLockedOut) {
+          FilledTonalButton(
+            onClick = onBiometricClick,
+            enabled = !isBusy,
+            shape = RoundedCornerShape(14.dp),
+            modifier =
+              Modifier.fillMaxWidth()
+                .height(48.dp)
+                .testTag("verify_biometric_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Outlined.Fingerprint,
+              contentDescription = null,
+              modifier = Modifier.size(20.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(stringResource(R.string.biometric_unlock_button))
+          }
+          Spacer(modifier = Modifier.height(4.dp))
         }
 
         OutlinedTextField(

@@ -196,16 +196,36 @@ data class ScannedDocument(
     get() = lock != null
 }
 
+data class TrashedDocument(
+  val document: ScannedDocument,
+  val deletedAtEpochMs: Long,
+) {
+  val daysRemaining: Int
+    get() {
+      val elapsed = (System.currentTimeMillis() - deletedAtEpochMs).coerceAtLeast(0L)
+      val remainingMs = (TRASH_RETENTION_MS - elapsed).coerceAtLeast(0L)
+      return ((remainingMs + DAY_MS - 1L) / DAY_MS).toInt().coerceIn(0, TRASH_RETENTION_DAYS)
+    }
+
+  companion object {
+    const val TRASH_RETENTION_DAYS = 30
+    const val DAY_MS = 24L * 60L * 60L * 1000L
+    const val TRASH_RETENTION_MS = TRASH_RETENTION_DAYS * DAY_MS
+  }
+}
+
 data class StorageStats(
   val documentCount: Int = 0,
   val totalPages: Int = 0,
   val libraryBytes: Long = 0L,
+  val trashCount: Int = 0,
+  val trashBytes: Long = 0L,
   val signaturesCount: Int = 0,
   val signaturesBytes: Long = 0L,
   val exportsBytes: Long = 0L,
 ) {
   val totalBytes: Long
-    get() = libraryBytes + signaturesBytes + exportsBytes
+    get() = libraryBytes + trashBytes + signaturesBytes + exportsBytes
 }
 
 sealed interface PendingShare {
@@ -246,6 +266,11 @@ sealed interface PendingShare {
     val displayName: String,
     val mimeType: String,
   ) : PendingShare {
+    override val filePaths: List<String>
+      get() = listOf(filePath)
+  }
+
+  data class BackupArchive(val filePath: String, val displayName: String) : PendingShare {
     override val filePaths: List<String>
       get() = listOf(filePath)
   }

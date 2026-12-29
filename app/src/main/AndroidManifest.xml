@@ -4,6 +4,8 @@
 
     <!-- INTERNET is used solely for optional user-initiated online OCR via Gemini with the user's own API key -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- USE_BIOMETRIC is a normal install-time permission for optional biometric unlock on locked documents -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <uses-permission
         android:name="android.permission.ACCESS_NETWORK_STATE"
         tools:node="remove" />

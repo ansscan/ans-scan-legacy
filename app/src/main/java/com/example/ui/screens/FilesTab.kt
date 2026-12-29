@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -111,6 +112,8 @@ fun FilesTab(
   onShareDocumentClick: (ScannedDocument) -> Unit,
   onLockToggleDocumentClick: (ScannedDocument) -> Unit,
   onDeleteDocumentClick: (ScannedDocument) -> Unit,
+  trashCount: Int,
+  onOpenTrashClick: () -> Unit,
 ) {
   val docs = state.visibleDocuments
   val selectionMode = state.isSelectionMode
@@ -225,12 +228,24 @@ fun FilesTab(
         )
 
         if (!state.isLoadingLibrary && docs.isEmpty()) {
-          FilesEmptyState(
-            hasSearch = state.searchQuery.isNotBlank(),
-            hasFolderFilter = state.selectedFolder != null,
-            onScanClick = onScanClick,
-            onImportImagesClick = onImportImagesClick,
-          )
+          Column(modifier = Modifier.fillMaxSize()) {
+            Box(modifier = Modifier.weight(1f)) {
+              FilesEmptyState(
+                hasSearch = state.searchQuery.isNotBlank(),
+                hasFolderFilter = state.selectedFolder != null,
+                onScanClick = onScanClick,
+                onImportImagesClick = onImportImagesClick,
+              )
+            }
+            if (state.searchQuery.isBlank() && state.selectedFolder == null) {
+              Box(modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 96.dp)) {
+                TrashEntryCard(
+                  trashCount = trashCount,
+                  onClick = onOpenTrashClick,
+                )
+              }
+            }
+          }
         } else {
           LazyColumn(
             modifier = Modifier.fillMaxSize().testTag("documents_list"),
@@ -253,6 +268,14 @@ fun FilesTab(
                 onShareClick = { onShareDocumentClick(doc) },
                 onLockToggleClick = { onLockToggleDocumentClick(doc) },
                 onDeleteClick = { onDeleteDocumentClick(doc) },
+              )
+            }
+
+            item(key = "__trash_entry__") {
+              Spacer(modifier = Modifier.height(6.dp))
+              TrashEntryCard(
+                trashCount = trashCount,
+                onClick = onOpenTrashClick,
               )
             }
           }
@@ -1110,6 +1133,70 @@ private fun FilesEmptyState(
         Spacer(modifier = Modifier.width(8.dp))
         Text(stringResource(R.string.import_images), style = MaterialTheme.typography.titleMedium)
       }
+    }
+  }
+}
+
+@Composable
+private fun TrashEntryCard(
+  trashCount: Int,
+  onClick: () -> Unit,
+) {
+  Surface(
+    onClick = onClick,
+    shape = RoundedCornerShape(20.dp),
+    color = MaterialTheme.colorScheme.surface,
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.42f)),
+    modifier = Modifier.fillMaxWidth().testTag("files_trash_entry_card"),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      Icon(
+        imageVector = Icons.Outlined.DeleteOutline,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+      Column(
+        modifier = Modifier.weight(1f),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+      ) {
+        Text(
+          text = stringResource(R.string.trash_title),
+          style = MaterialTheme.typography.titleSmall,
+          fontWeight = FontWeight.Bold,
+          color = MaterialTheme.colorScheme.onSurface,
+        )
+        Text(
+          text = stringResource(R.string.trash_entry_subtitle),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+      if (trashCount > 0) {
+        Surface(
+          shape = RoundedCornerShape(999.dp),
+          color = MaterialTheme.colorScheme.primaryContainer,
+          modifier = Modifier.testTag("files_trash_count_badge"),
+        ) {
+          Text(
+            text = trashCount.toString(),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+          )
+        }
+      }
+      Icon(
+        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
     }
   }
 }

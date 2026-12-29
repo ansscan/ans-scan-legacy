@@ -65,9 +65,9 @@
     <string name="selected_count">تم تحديد %1$d</string>
     <string name="select_all">تحديد الكل</string>
     <string name="clear_selection">إلغاء التحديد</string>
-    <string name="batch_delete_title">حذف المستندات المحددة؟</string>
-    <string name="batch_delete_message">سيتم حذف %1$d مستندات وجميع صفحاتها نهائياً من الجهاز. لا يمكن التراجع عن هذا الإجراء.</string>
-    <string name="batch_deleted_message">تم حذف %1$d مستندات</string>
+    <string name="batch_delete_title">نقل المستندات لسلة المحذوفات؟</string>
+    <string name="batch_delete_message">سيتم نقل %1$d مستندات إلى سلة المحذوفات والاحتفاظ بها لمدة 30 يوماً قبل الحذف النهائي.</string>
+    <string name="batch_deleted_message">تم نقل %1$d مستندات إلى سلة المحذوفات</string>
     <string name="batch_moved_message">تم نقل %1$d مستندات</string>
     <string name="batch_share_empty">تعذّر تجهيز ملفات PDF للمشاركة</string>
 
@@ -187,8 +187,8 @@
     <string name="name_cannot_be_empty">الرجاء إدخال اسم صالح</string>
 
     <!-- Confirmations -->
-    <string name="confirm_delete_document_title">حذف المستند؟</string>
-    <string name="confirm_delete_document_message">سيتم حذف «%1$s» وجميع صفحاته نهائياً من الجهاز. لا يمكن التراجع عن هذا الإجراء.</string>
+    <string name="confirm_delete_document_title">نقل المستند لسلة المحذوفات؟</string>
+    <string name="confirm_delete_document_message">سيتم نقل «%1$s» إلى سلة المحذوفات لمدة 30 يوماً ويمكنك استرجاعه في أي وقت قبل الحذف النهائي.</string>
     <string name="confirm_delete_page_title">حذف هذه الصفحة؟</string>
     <string name="confirm_delete_page_message">سيتم إزالة الصفحة رقم %1$d من المستند. لا يمكن التراجع عن هذا الإجراء.</string>
     <string name="confirm_delete_folder_title">حذف المجلد؟</string>
@@ -209,7 +209,7 @@
     <string name="export_error_generic">تعذّر التصدير. يرجى المحاولة مرة أخرى.</string>
     <string name="share_error_no_app">لا يوجد تطبيق متاح للمشاركة</string>
     <string name="exports_cleared_message">تم تنظيف ملفات التصدير المؤقتة</string>
-    <string name="document_deleted_message">تم حذف المستند</string>
+    <string name="document_deleted_message">تم نقل المستند إلى سلة المحذوفات</string>
     <string name="folder_deleted_message">تم حذف المجلد</string>
     <string name="document_moved_message">تم نقل المستند</string>
     <string name="working_indicator">جارٍ المعالجة…</string>
@@ -671,4 +671,81 @@
     <string name="overlay_target_images_hint">سيتم حرق الترقيم والختم على صور الصفحات نفسها مع إمكانية التراجع لاحقاً.</string>
     <string name="print_action">طباعة</string>
     <string name="print_error_generic">تعذّر فتح خدمة الطباعة على هذا الجهاز</string>
+
+    <!-- Encrypted Backup & Restore («نسخة احتياطية») -->
+    <string name="backup_title">نسخة احتياطية</string>
+    <string name="backup_card_desc">احفظ نسخة مشفرة محلياً من المكتبة والتوقيعات والقاموس</string>
+    <string name="backup_last_date_format">آخر نسخة ناجحة: %1$s</string>
+    <string name="backup_never_created">لم يتم إنشاء نسخة احتياطية بعد</string>
+    <string name="backup_local_only_note">التطبيق لا يرفع أي شيء للإنترنت — احتفظ بملف النسخة الاحتياطية وكلمة السر بنفسك.</string>
+    <string name="backup_create_title">إنشاء نسخة</string>
+    <string name="backup_create_desc">ملف واحد مشفّر بكلمة سر (AES-256-GCM) يحتوي المستندات والصفحات والنصوص المستخرجة والتوقيعات والمجلدات وقاموس التفتيش.</string>
+    <string name="backup_create_button">إنشاء نسخة</string>
+    <string name="backup_restore_title">استرجاع من نسخة</string>
+    <string name="backup_restore_desc">اختر ملف نسخة احتياطية بصيغة .ansbak وأدخل كلمة السر لمعاينة محتوياته قبل الدمج أو الاستبدال.</string>
+    <string name="backup_restore_button">استرجاع من نسخة</string>
+    <string name="backup_password_dialog_title">كلمة سر النسخة الاحتياطية</string>
+    <string name="backup_password_min_length_error">كلمة السر لازم تكون ٦ حروف على الأقل</string>
+    <string name="backup_password_mismatch_error">كلمتا السر غير متطابقتين</string>
+    <string name="backup_password_never_stored_note">كلمة السر لا تُحفظ في التطبيق ولا يمكن استرجاع النسخة بدونها.</string>
+    <string name="backup_restore_password_title">فك تشفير النسخة</string>
+    <string name="backup_restore_password_hint">أدخل كلمة السر التي استُخدمت عند إنشاء هذه النسخة الاحتياطية</string>
+    <string name="backup_restore_unlock_button">معاينة المحتويات</string>
+    <string name="backup_progress_creating">جارٍ إنشاء وتشفير النسخة الاحتياطية…</string>
+    <string name="backup_progress_inspecting">جارٍ التحقق وفك تشفير النسخة…</string>
+    <string name="backup_progress_restoring">جارٍ استرجاع البيانات…</string>
+    <string name="backup_success_title">تم إنشاء النسخة الاحتياطية</string>
+    <string name="backup_saved_downloads">تم حفظ الملف في مجلد التنزيلات (Downloads/Ans scan)</string>
+    <string name="backup_saved_saf_prompt">اختر مكان حفظ ملف النسخة الاحتياطية على الجهاز</string>
+    <string name="backup_saved_saf_success">تم حفظ النسخة الاحتياطية في المكان الذي اخترته</string>
+    <string name="backup_saved_saf_cancelled">تم إلغاء الحفظ في التخزين الخارجي، لكن الملف جاهز للمشاركة</string>
+    <string name="backup_share_button">مشاركة النسخة</string>
+    <string name="backup_share_chooser">مشاركة النسخة الاحتياطية</string>
+    <string name="backup_cancelled_message">تم إلغاء العملية</string>
+    <string name="backup_error_empty_library">المكتبة فارغة — لا توجد بيانات لنسخها احتياطياً</string>
+    <string name="backup_error_wrong_format">هذا الملف ليس نسخة احتياطية صالحة من Ans scan أو الإصدار غير مدعوم</string>
+    <string name="backup_error_wrong_password">كلمة السر غلط أو الملف تالف — لم يتم تغيير أي بيانات</string>
+    <string name="backup_error_io">تعذّر إتمام العملية بسبب خطأ في القراءة أو الكتابة</string>
+    <string name="backup_preview_title">معاينة النسخة الاحتياطية</string>
+    <string name="backup_preview_date_label">تاريخ النسخة</string>
+    <string name="backup_preview_docs_label">المستندات</string>
+    <string name="backup_preview_pages_label">الصفحات</string>
+    <string name="backup_preview_trash_label">في سلة المحذوفات</string>
+    <string name="backup_preview_signatures_label">التوقيعات</string>
+    <string name="backup_preview_dict_label">مصطلحات القاموس</string>
+    <string name="backup_restore_merge_button">دمج</string>
+    <string name="backup_restore_replace_button">استبدال كل شيء</string>
+    <string name="backup_replace_confirm_title">استبدال كل البيانات الحالية؟</string>
+    <string name="backup_replace_confirm_message">سيتم مسح جميع المستندات والمجلدات والتوقيعات وسلة المحذوفات الحالية واستبدالها بمحتويات النسخة الاحتياطية فقط. لا يمكن التراجع عن هذا الإجراء.</string>
+    <string name="backup_replace_confirm_button">نعم، استبدل الكل</string>
+    <string name="backup_merge_done">تم دمج محتويات النسخة الاحتياطية بنجاح</string>
+    <string name="backup_replace_done">تم استبدال المكتبة بمحتويات النسخة الاحتياطية بنجاح</string>
+    <string name="backup_restore_failed">تعذّر استرجاع البيانات من النسخة الاحتياطية</string>
+
+    <!-- 30-Day Trash («سلة المحذوفات») -->
+    <string name="trash_title">سلة المحذوفات</string>
+    <string name="trash_entry_subtitle">العناصر المحذوفة تُحفظ لمدة 30 يوماً قبل الحذف النهائي</string>
+    <string name="trash_retention_note">يتم حذف المستندات الموجودة في سلة المحذوفات نهائياً وتلقائياً بعد مرور 30 يوماً من تاريخ حذفها.</string>
+    <string name="trash_empty_title">سلة المحذوفات فارغة</string>
+    <string name="trash_empty_subtitle">أي مستند تحذفه سيظهر هنا لمدة 30 يوماً قبل حذفه نهائياً.</string>
+    <string name="trash_deleted_date_format">تاريخ الحذف: %1$s</string>
+    <string name="trash_days_remaining_format">متبقي %1$d يوم قبل الحذف النهائي</string>
+    <string name="trash_last_day_remaining">سيتم الحذف النهائي خلال أقل من يوم</string>
+    <string name="trash_restore_button">استرجاع</string>
+    <string name="trash_permanent_delete_button">حذف نهائي</string>
+    <string name="trash_restored_message">تم استرجاع المستند إلى المكتبة</string>
+    <string name="trash_permanent_deleted_message">تم حذف المستند نهائياً</string>
+    <string name="trash_purged_auto_message">تم تنظيف %1$d مستندات قديمة من سلة المحذوفات</string>
+    <string name="confirm_permanent_delete_title">حذف نهائي؟</string>
+    <string name="confirm_permanent_delete_message">سيتم حذف «%1$s» وجميع صفحاته نهائياً من الجهاز. لا يمكن التراجع عن هذا الإجراء.</string>
+    <string name="storage_trash_size_label">سلة المحذوفات</string>
+
+    <!-- Biometric Unlock («قفل بالبصمة») -->
+    <string name="biometric_unlock_button">افتح بالبصمة</string>
+    <string name="biometric_prompt_title">فتح المستند المقفول</string>
+    <string name="biometric_prompt_subtitle">استخدم بصمتك أو الوجه لفتح «%1$s»</string>
+    <string name="biometric_prompt_negative">استخدام كلمة السر</string>
+    <string name="biometric_setting_title">افتح المستندات المقفولة بالبصمة</string>
+    <string name="biometric_setting_desc">تبقى كلمة السر متاحة دائماً كخيار بديل ولا تُحفظ في التطبيق</string>
+    <string name="biometric_failed_generic">تعذّر التحقق بالبصمة، يمكنك استخدام كلمة السر</string>
 </resources>

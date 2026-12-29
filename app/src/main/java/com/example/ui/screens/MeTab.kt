@@ -19,8 +19,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.CloudQueue
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Shield
@@ -38,6 +40,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -65,7 +68,12 @@ fun MeTab(
   hasApiKey: Boolean,
   dictionaryEnabled: Boolean,
   dictionaryTermsCount: Int,
+  lastBackupEpochMs: Long,
+  biometricEnrolled: Boolean,
+  biometricEnabled: Boolean,
   onOpenDictionaryClick: () -> Unit,
+  onOpenBackupClick: () -> Unit,
+  onBiometricToggle: (Boolean) -> Unit,
   onSaveApiKey: (String) -> Unit,
   onDeleteApiKeyRequest: () -> Unit,
   onOpenAiStudioLink: () -> Unit,
@@ -194,6 +202,121 @@ fun MeTab(
               contentDescription = null,
               tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+          }
+        }
+      }
+
+      // Encrypted Backup & Restore («نسخة احتياطية») navigation card
+      item {
+        Surface(
+          onClick = onOpenBackupClick,
+          shape = RoundedCornerShape(20.dp),
+          color = MaterialTheme.colorScheme.surface,
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.42f)),
+          modifier = Modifier.fillMaxWidth().testTag("me_backup_card"),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Outlined.Backup,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.primary,
+            )
+            Column(
+              modifier = Modifier.weight(1f),
+              verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+              Text(
+                text = stringResource(R.string.backup_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+              )
+              Text(
+                text = stringResource(R.string.backup_card_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+              Text(
+                text =
+                  if (lastBackupEpochMs > 0L) {
+                    stringResource(
+                      R.string.backup_last_date_format,
+                      ArabicUtils.formatArabicDate(lastBackupEpochMs),
+                    )
+                  } else {
+                    stringResource(R.string.backup_never_created)
+                  },
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color =
+                  if (lastBackupEpochMs > 0L) MaterialTheme.colorScheme.primary
+                  else MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            Icon(
+              imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+        }
+      }
+
+      // Biometric unlock toggle (shown only when device has biometric enrolled)
+      if (biometricEnrolled) {
+        item {
+          Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.42f)),
+            modifier = Modifier.fillMaxWidth().testTag("me_biometric_card"),
+          ) {
+            Column(
+              modifier = Modifier.fillMaxWidth().padding(18.dp),
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Outlined.Fingerprint,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary,
+                )
+                Column(
+                  modifier = Modifier.weight(1f),
+                  verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                  Text(
+                    text = stringResource(R.string.biometric_setting_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                  )
+                  Text(
+                    text = stringResource(R.string.biometric_setting_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+                Switch(
+                  checked = biometricEnabled,
+                  onCheckedChange = onBiometricToggle,
+                  modifier = Modifier.testTag("me_biometric_switch"),
+                )
+              }
+              Text(
+                text = stringResource(R.string.lock_honest_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
           }
         }
       }
@@ -397,6 +520,14 @@ fun MeTab(
             MeStatRow(
               stringResource(R.string.storage_exports_size_label),
               ArabicUtils.formatFileSize(context, stats.exportsBytes),
+            )
+            MeStatRow(
+              stringResource(R.string.storage_trash_size_label),
+              if (stats.trashCount > 0) {
+                "${ArabicUtils.formatFileSize(context, stats.trashBytes)} (${stats.trashCount})"
+              } else {
+                ArabicUtils.formatFileSize(context, stats.trashBytes)
+              },
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
             MeStatRow(

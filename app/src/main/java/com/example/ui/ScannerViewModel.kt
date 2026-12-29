@@ -6,7 +6,16 @@ import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
+import com.example.data.BackupArchiveManager
+import com.example.data.BackupCreateOutcome
+import com.example.data.BackupFailureReason
+import com.example.data.BackupInspectOutcome
+import com.example.data.BackupPreferences
+import com.example.data.BackupPreviewSummary
+import com.example.data.BackupRestoreMode
 import com.example.data.BarcodeHistoryRepository
+import com.example.data.BiometricPreferences
+import com.example.data.BiometricUnlockHelper
 import com.example.data.DocumentLockHelper
 import com.example.data.DocumentRepository
 import com.example.data.ExportOverlayPreferences
@@ -50,6 +59,7 @@ import com.example.model.StorageStats
 import com.example.model.TranslatePageResult
 import com.example.model.TranslateRunResult
 import com.example.model.TranslateTargetLanguage
+import com.example.model.TrashedDocument
 import com.example.util.ArabicUtils
 import java.io.File
 import java.util.UUID
@@ -84,7 +94,23 @@ sealed interface AppScreen {
   data object QrResult : AppScreen
   data object IdCardComposer : AppScreen
   data class BookSplit(val spreadDocId: String, val spreadFileName: String) : AppScreen
+  data object Backup : AppScreen
+  data object Trash : AppScreen
 }
+
+data class BackupUiState(
+  val isRunning: Boolean = false,
+  val statusText: String = "",
+  val progress: Float = 0f,
+  val errorText: String? = null,
+  val pendingRestoreUri: Uri? = null,
+  val restorePasswordError: String? = null,
+  val previewSummary: BackupPreviewSummary? = null,
+  val lastCreatedFilePath: String? = null,
+  val lastCreatedDisplayName: String? = null,
+  val lastCreatedSizeBytes: Long = 0L,
+  val savedToPublicDownloads: Boolean = false,
+)
 
 data class FtsOcrProgressState(
   val isRunning: Boolean = false,
@@ -206,6 +232,11 @@ data class ScannerAppState(
   val lockAttempts: Map<String, LockAttemptState> = emptyMap(),
   val barcodeHistory: List<BarcodeScanRecord> = emptyList(),
   val activeBarcodeRecord: BarcodeScanRecord? = null,
+  val trashedDocuments: List<TrashedDocument> = emptyList(),
+  val lastBackupEpochMs: Long = 0L,
+  val biometricEnrolled: Boolean = false,
+  val biometricEnabled: Boolean = true,
+  val backupState: BackupUiState = BackupUiState(),
 ) {
   fun isEffectivelyLocked(doc: ScannedDocument): Boolean =
     doc.isLocked && doc.id !in sessionUnlockedDocIds
@@ -255,6 +286,8 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
   private val ocrPreferences = OcrPreferences(appContext)
   private val dictionaryPreferences = InspectionDictionaryPreferences(appContext)
   private val overlayPreferences = ExportOverlayPreferences(appContext)
+  private val backupPreferences = BackupPreferences(appContext)
+  private val biometricPreferences = BiometricPreferences(appContext)
   private val tesseractEngine = TesseractOcrEngine(appContext)
   private var ocrJob: Job? = null
   private var reviewOcrJob: Job? = null
@@ -262,7 +295,9 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
   private var translateJob: Job? = null
   private var longImageJob: Job? = null
   private var officeExportJob: Job? = null
+  private var backupJob: Job? = null
   private val longImageCancelled = AtomicBoolean(false)
+  private val backupCancelled = AtomicBoolean(false)
 
   private val _state =
     MutableStateFlow(
@@ -271,6 +306,9 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         dictEnabled = dictionaryPreferences.isEnabled(),
         dictTerms = dictionaryPreferences.getTerms(),
         overlaySettings = overlayPreferences.load(),
+        lastBackupEpochMs = backupPreferences.getLastBackupEpochMs(),
+        biometricEnrolled = BiometricUnlockHelper.isBiometricEnrolled(appContext),
+        biometricEnabled = biometricPreferences.isEnabled(),
       )
     )
   val state: StateFlow<ScannerAppState> = _state.asStateFlow()
@@ -290,21 +328,35 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
   init {
     viewModelScope.launch {
       repository.cleanupStaleStaging()
+      val (keptTrash, purgedCount) = repository.purgeExpiredTrash()
       val library = repository.loadLibrary()
       val sigs = signatureRepository.loadSignatures()
       val sigBytes = signatureRepository.computeSignaturesBytes()
       val history = barcodeHistoryRepository.loadHistory()
-      val stats = repository.computeStorageStats(library.documents, sigs.size, sigBytes)
+      val stats =
+        repository.computeStorageStats(
+          documents = library.documents,
+          signaturesCount = sigs.size,
+          signaturesBytes = sigBytes,
+          trashCount = keptTrash.size,
+        )
       _state.update {
         it.copy(
           isLoadingLibrary = false,
           documents = library.documents,
           folders = library.folders,
+          trashedDocuments = keptTrash,
           savedSignatures = sigs,
           barcodeHistory = history,
           storageStats = stats,
           hasGeminiApiKey = ocrPreferences.hasApiKey(),
+          lastBackupEpochMs = backupPreferences.getLastBackupEpochMs(),
+          biometricEnrolled = BiometricUnlockHelper.isBiometricEnrolled(appContext),
+          biometricEnabled = biometricPreferences.isEnabled(),
         )
+      }
+      if (purgedCount > 0) {
+        emitSnackbar(appContext.getString(R.string.trash_purged_auto_message, purgedCount))
       }
     }
   }
@@ -315,6 +367,8 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     ftsOcrJob?.cancel()
     translateJob?.cancel()
     officeExportJob?.cancel()
+    backupCancelled.set(true)
+    backupJob?.cancel()
     longImageCancelled.set(true)
     longImageJob?.cancel()
     tesseractEngine.release()
@@ -323,11 +377,22 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
 
   fun pageFile(docId: String, fileName: String): File = repository.pageFile(docId, fileName)
 
+  fun trashPageFile(docId: String, fileName: String): File = repository.trashPageFile(docId, fileName)
+
   fun signatureFile(fileName: String): File = signatureRepository.signatureFile(fileName)
 
-  private suspend fun computeFullStorageStats(docs: List<ScannedDocument>): StorageStats {
+  private suspend fun computeFullStorageStats(
+    docs: List<ScannedDocument>,
+    trashCountOverride: Int? = null,
+    sigsCountOverride: Int? = null,
+  ): StorageStats {
     val sigBytes = signatureRepository.computeSignaturesBytes()
-    return repository.computeStorageStats(docs, _state.value.savedSignatures.size, sigBytes)
+    return repository.computeStorageStats(
+      documents = docs,
+      signaturesCount = sigsCountOverride ?: _state.value.savedSignatures.size,
+      signaturesBytes = sigBytes,
+      trashCount = trashCountOverride ?: _state.value.trashedDocuments.size,
+    )
   }
 
   fun selectTab(tab: MainTab) {
@@ -335,6 +400,9 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
       it.copy(
         currentTab = tab,
         selectedDocIds = if (tab != MainTab.FILES) emptySet() else it.selectedDocIds,
+        biometricEnrolled =
+          if (tab == MainTab.ME) BiometricUnlockHelper.isBiometricEnrolled(appContext)
+          else it.biometricEnrolled,
       )
     }
     if (tab == MainTab.ME) {
@@ -417,14 +485,20 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     }
     viewModelScope.launch {
       _state.update { it.copy(isBusy = true) }
-      ids.forEach { repository.deleteDocumentFiles(it) }
+      val now = System.currentTimeMillis()
+      val newlyTrashed = selectedDocs.map { doc -> repository.moveDocumentToTrash(doc, now) }
+      val updatedTrash =
+        (newlyTrashed + _state.value.trashedDocuments.filterNot { it.document.id in ids })
+          .sortedByDescending { it.deletedAtEpochMs }
+      repository.saveTrash(updatedTrash)
       val updatedDocs = _state.value.documents.filterNot { it.id in ids }
       repository.saveLibrary(LibraryData(documents = updatedDocs, folders = _state.value.folders))
-      val stats = computeFullStorageStats(updatedDocs)
+      val stats = computeFullStorageStats(updatedDocs, trashCountOverride = updatedTrash.size)
       _state.update {
         it.copy(
           isBusy = false,
           documents = updatedDocs,
+          trashedDocuments = updatedTrash,
           selectedDocIds = emptySet(),
           sessionUnlockedDocIds = it.sessionUnlockedDocIds - ids,
           storageStats = stats,
@@ -654,14 +728,27 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
   private fun deleteDocumentInternal(docId: String) {
     viewModelScope.launch {
       _state.update { it.copy(isBusy = true) }
+      val targetDoc = _state.value.documents.firstOrNull { it.id == docId }
       val updatedDocs = _state.value.documents.filterNot { it.id == docId }
-      repository.deleteDocumentFiles(docId)
+      val updatedTrash =
+        if (targetDoc != null) {
+          val trashed = repository.moveDocumentToTrash(targetDoc)
+          val list =
+            (listOf(trashed) + _state.value.trashedDocuments.filterNot { it.document.id == docId })
+              .sortedByDescending { it.deletedAtEpochMs }
+          repository.saveTrash(list)
+          list
+        } else {
+          repository.deleteDocumentFiles(docId)
+          _state.value.trashedDocuments
+        }
       repository.saveLibrary(LibraryData(documents = updatedDocs, folders = _state.value.folders))
-      val stats = computeFullStorageStats(updatedDocs)
+      val stats = computeFullStorageStats(updatedDocs, trashCountOverride = updatedTrash.size)
       _state.update { current ->
         current.copy(
           isBusy = false,
           documents = updatedDocs,
+          trashedDocuments = updatedTrash,
           selectedDocIds = current.selectedDocIds - docId,
           sessionUnlockedDocIds = current.sessionUnlockedDocIds - docId,
           lockAttempts = current.lockAttempts - docId,
@@ -832,6 +919,8 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
           if (success) R.string.office_saved_downloads_word else R.string.office_save_downloads_error
         OfficeExportFormat.EXCEL.mimeType ->
           if (success) R.string.office_saved_downloads_excel else R.string.office_save_downloads_error
+        BackupArchiveManager.MIME_TYPE ->
+          if (success) R.string.backup_saved_saf_success else R.string.backup_saved_saf_cancelled
         else -> if (success) R.string.saved_to_downloads_success else R.string.saved_to_downloads_error
       }
     emitSnackbar(appContext.getString(msgRes))
@@ -4237,6 +4326,407 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
   fun removeDictionaryTerm(term: String) {
     dictionaryPreferences.removeTerm(term)
     _state.update { it.copy(dictTerms = dictionaryPreferences.getTerms()) }
+  }
+
+  // endregion
+
+  // region Biometric unlock («قفل بالبصمة»)
+
+  fun setBiometricUnlockEnabled(enabled: Boolean) {
+    biometricPreferences.setEnabled(enabled)
+    _state.update { it.copy(biometricEnabled = enabled) }
+  }
+
+  fun unlockDocumentWithBiometric(doc: ScannedDocument, initialPageIndex: Int) {
+    val now = System.currentTimeMillis()
+    val currentAttempt = _state.value.lockAttempts[doc.id] ?: LockAttemptState()
+    if (now < currentAttempt.lockoutUntilEpochMs) return
+    _state.update { current ->
+      val latestDoc = current.documents.firstOrNull { it.id == doc.id } ?: doc
+      current.copy(
+        lockBusy = false,
+        lockPrompt = null,
+        lockErrorText = null,
+        lockAttempts = current.lockAttempts - doc.id,
+        sessionUnlockedDocIds = current.sessionUnlockedDocIds + doc.id,
+        activeDraft = ActiveDraft(document = latestDoc, isNewDocument = false, hasUnsavedChanges = false),
+        screen = AppScreen.DocumentViewer(
+          initialPageIndex.coerceIn(0, (latestDoc.pages.size - 1).coerceAtLeast(0))
+        ),
+      )
+    }
+  }
+
+  // endregion
+
+  // region 30-Day Trash («سلة المحذوفات»)
+
+  fun openTrashScreen() {
+    _state.update { it.copy(selectedDocIds = emptySet(), screen = AppScreen.Trash) }
+  }
+
+  fun closeTrashScreen() {
+    _state.update { it.copy(screen = AppScreen.MainTabs) }
+  }
+
+  fun restoreTrashedDocument(docId: String) {
+    viewModelScope.launch {
+      _state.update { it.copy(isBusy = true) }
+      val restoredDoc = repository.restoreDocumentFromTrash(docId)
+      if (restoredDoc != null) {
+        val currentState = _state.value
+        val updatedFolders =
+          if (!restoredDoc.folder.isNullOrBlank() && currentState.folders.none { it == restoredDoc.folder }) {
+            currentState.folders + restoredDoc.folder
+          } else {
+            currentState.folders
+          }
+        val updatedDocs =
+          (listOf(restoredDoc) + currentState.documents.filterNot { it.id == docId })
+            .sortedByDescending { it.createdAt }
+        val updatedTrash = currentState.trashedDocuments.filterNot { it.document.id == docId }
+        repository.saveLibrary(LibraryData(documents = updatedDocs, folders = updatedFolders))
+        val stats = computeFullStorageStats(updatedDocs, trashCountOverride = updatedTrash.size)
+        _state.update {
+          it.copy(
+            isBusy = false,
+            documents = updatedDocs,
+            folders = updatedFolders,
+            trashedDocuments = updatedTrash,
+            // Restored locked documents stay locked until authenticated again.
+            sessionUnlockedDocIds = it.sessionUnlockedDocIds - docId,
+            storageStats = stats,
+          )
+        }
+        emitSnackbar(appContext.getString(R.string.trash_restored_message))
+      } else {
+        _state.update { it.copy(isBusy = false) }
+      }
+    }
+  }
+
+  fun permanentlyDeleteTrashedDocument(docId: String) {
+    viewModelScope.launch {
+      _state.update { it.copy(isBusy = true) }
+      repository.permanentlyDeleteFromTrash(docId)
+      val updatedTrash = _state.value.trashedDocuments.filterNot { it.document.id == docId }
+      val stats = computeFullStorageStats(_state.value.documents, trashCountOverride = updatedTrash.size)
+      _state.update {
+        it.copy(
+          isBusy = false,
+          trashedDocuments = updatedTrash,
+          storageStats = stats,
+        )
+      }
+      emitSnackbar(appContext.getString(R.string.trash_permanent_deleted_message))
+    }
+  }
+
+  // endregion
+
+  // region Encrypted Backup & Restore («نسخة احتياطية»)
+
+  fun openBackupScreen() {
+    _state.update {
+      it.copy(
+        backupState = it.backupState.copy(errorText = null, restorePasswordError = null),
+        screen = AppScreen.Backup,
+      )
+    }
+  }
+
+  fun closeBackupScreen() {
+    val staging = _state.value.backupState.previewSummary?.stagingDirPath
+    BackupArchiveManager.discardStaging(staging)
+    _state.update {
+      it.copy(
+        backupState = BackupUiState(),
+        screen = AppScreen.MainTabs,
+      )
+    }
+  }
+
+  fun createEncryptedBackup(password: String) {
+    if (_state.value.backupState.isRunning) return
+    backupCancelled.set(false)
+    val snapshot = _state.value
+    backupJob =
+      viewModelScope.launch {
+        _state.update {
+          it.copy(
+            backupState = BackupUiState(
+              isRunning = true,
+              statusText = appContext.getString(R.string.backup_progress_creating),
+              progress = 0.02f,
+            )
+          )
+        }
+        val outcome =
+          BackupArchiveManager.createEncryptedBackup(
+            context = appContext,
+            password = password,
+            dictEnabled = snapshot.dictEnabled,
+            dictTerms = snapshot.dictTerms,
+            isCancelled = { backupCancelled.get() },
+            onProgress = { fraction ->
+              _state.update { current ->
+                current.copy(backupState = current.backupState.copy(progress = fraction))
+              }
+            },
+          )
+        when (outcome) {
+          is BackupCreateOutcome.Success -> {
+            backupPreferences.setLastBackupEpochMs(outcome.createdAtEpochMs)
+            val stats = computeFullStorageStats(_state.value.documents)
+            _state.update {
+              it.copy(
+                lastBackupEpochMs = outcome.createdAtEpochMs,
+                storageStats = stats,
+                backupState = BackupUiState(
+                  lastCreatedFilePath = outcome.file.absolutePath,
+                  lastCreatedDisplayName = outcome.displayName,
+                  lastCreatedSizeBytes = outcome.fileSizeBytes,
+                  savedToPublicDownloads = outcome.downloadsUri != null,
+                ),
+              )
+            }
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+              _safSaveEvents.emit(
+                SafSaveRequest(
+                  sourceFilePath = outcome.file.absolutePath,
+                  suggestedFileName = outcome.displayName,
+                  mimeType = BackupArchiveManager.MIME_TYPE,
+                )
+              )
+            }
+            emitSnackbar(
+              message = appContext.getString(R.string.backup_success_title),
+              sharePayload = PendingShare.BackupArchive(outcome.file.absolutePath, outcome.displayName),
+            )
+          }
+          is BackupCreateOutcome.Failure -> {
+            val msgRes =
+              when (outcome.reason) {
+                BackupFailureReason.CANCELLED -> R.string.backup_cancelled_message
+                BackupFailureReason.EMPTY_LIBRARY -> R.string.backup_error_empty_library
+                BackupFailureReason.WRONG_FILE_FORMAT -> R.string.backup_error_wrong_format
+                BackupFailureReason.WRONG_PASSWORD_OR_CORRUPT -> R.string.backup_error_wrong_password
+                BackupFailureReason.IO_ERROR -> R.string.backup_error_io
+              }
+            _state.update {
+              it.copy(
+                backupState = BackupUiState(
+                  errorText =
+                    if (outcome.reason == BackupFailureReason.CANCELLED) null
+                    else appContext.getString(msgRes)
+                )
+              )
+            }
+            if (outcome.reason == BackupFailureReason.CANCELLED) {
+              emitSnackbar(appContext.getString(msgRes))
+            }
+          }
+        }
+      }
+  }
+
+  fun onBackupFileSelected(uri: Uri) {
+    val prevStaging = _state.value.backupState.previewSummary?.stagingDirPath
+    BackupArchiveManager.discardStaging(prevStaging)
+    _state.update {
+      it.copy(
+        backupState = it.backupState.copy(
+          pendingRestoreUri = uri,
+          restorePasswordError = null,
+          errorText = null,
+          previewSummary = null,
+        )
+      )
+    }
+  }
+
+  fun dismissRestorePasswordPrompt() {
+    _state.update {
+      it.copy(
+        backupState = it.backupState.copy(
+          pendingRestoreUri = null,
+          restorePasswordError = null,
+        )
+      )
+    }
+  }
+
+  fun inspectSelectedBackup(password: String) {
+    val uri = _state.value.backupState.pendingRestoreUri ?: return
+    if (_state.value.backupState.isRunning) return
+    backupCancelled.set(false)
+    backupJob =
+      viewModelScope.launch {
+        _state.update {
+          it.copy(
+            backupState = it.backupState.copy(
+              isRunning = true,
+              statusText = appContext.getString(R.string.backup_progress_inspecting),
+              progress = 0.04f,
+              restorePasswordError = null,
+              errorText = null,
+            )
+          )
+        }
+        val outcome =
+          BackupArchiveManager.inspectEncryptedBackup(
+            context = appContext,
+            sourceUri = uri,
+            password = password,
+            isCancelled = { backupCancelled.get() },
+            onProgress = { fraction ->
+              _state.update { current ->
+                current.copy(backupState = current.backupState.copy(progress = fraction))
+              }
+            },
+          )
+        when (outcome) {
+          is BackupInspectOutcome.Success -> {
+            _state.update {
+              it.copy(
+                backupState = it.backupState.copy(
+                  isRunning = false,
+                  progress = 0f,
+                  statusText = "",
+                  pendingRestoreUri = null,
+                  restorePasswordError = null,
+                  previewSummary = outcome.summary,
+                )
+              )
+            }
+          }
+          is BackupInspectOutcome.Failure -> {
+            val msgRes =
+              when (outcome.reason) {
+                BackupFailureReason.CANCELLED -> R.string.backup_cancelled_message
+                BackupFailureReason.WRONG_FILE_FORMAT -> R.string.backup_error_wrong_format
+                BackupFailureReason.WRONG_PASSWORD_OR_CORRUPT -> R.string.backup_error_wrong_password
+                BackupFailureReason.IO_ERROR -> R.string.backup_error_io
+                BackupFailureReason.EMPTY_LIBRARY -> R.string.backup_error_empty_library
+              }
+            val msg = appContext.getString(msgRes)
+            _state.update {
+              it.copy(
+                backupState = it.backupState.copy(
+                  isRunning = false,
+                  progress = 0f,
+                  statusText = "",
+                  pendingRestoreUri =
+                    if (outcome.reason == BackupFailureReason.WRONG_PASSWORD_OR_CORRUPT) uri
+                    else null,
+                  restorePasswordError =
+                    if (outcome.reason == BackupFailureReason.WRONG_PASSWORD_OR_CORRUPT) msg
+                    else null,
+                  errorText =
+                    if (
+                      outcome.reason == BackupFailureReason.CANCELLED ||
+                        outcome.reason == BackupFailureReason.WRONG_PASSWORD_OR_CORRUPT
+                    ) null
+                    else msg,
+                )
+              )
+            }
+            if (outcome.reason == BackupFailureReason.CANCELLED) {
+              emitSnackbar(msg)
+            }
+          }
+        }
+      }
+  }
+
+  fun applyBackupRestore(mode: BackupRestoreMode) {
+    val summary = _state.value.backupState.previewSummary ?: return
+    if (_state.value.backupState.isRunning) return
+    viewModelScope.launch {
+      _state.update {
+        it.copy(
+          backupState = it.backupState.copy(
+            isRunning = true,
+            statusText = appContext.getString(R.string.backup_progress_restoring),
+            progress = 0.5f,
+            errorText = null,
+          )
+        )
+      }
+      val ok =
+        BackupArchiveManager.applyRestoreFromStaging(
+          context = appContext,
+          stagingDirPath = summary.stagingDirPath,
+          mode = mode,
+          dictionaryPreferences = dictionaryPreferences,
+        )
+      if (ok) {
+        val library = repository.loadLibrary()
+        val trash = repository.loadTrash()
+        val sigs = signatureRepository.loadSignatures()
+        val sigBytes = signatureRepository.computeSignaturesBytes()
+        val stats =
+          repository.computeStorageStats(
+            documents = library.documents,
+            signaturesCount = sigs.size,
+            signaturesBytes = sigBytes,
+            trashCount = trash.size,
+          )
+        _state.update {
+          it.copy(
+            documents = library.documents,
+            folders = library.folders,
+            trashedDocuments = trash,
+            savedSignatures = sigs,
+            dictEnabled = dictionaryPreferences.isEnabled(),
+            dictTerms = dictionaryPreferences.getTerms(),
+            storageStats = stats,
+            selectedDocIds = emptySet(),
+            sessionUnlockedDocIds =
+              if (mode == BackupRestoreMode.REPLACE_ALL) emptySet()
+              else it.sessionUnlockedDocIds,
+            backupState = BackupUiState(),
+          )
+        }
+        emitSnackbar(
+          appContext.getString(
+            if (mode == BackupRestoreMode.MERGE) R.string.backup_merge_done
+            else R.string.backup_replace_done
+          )
+        )
+      } else {
+        _state.update {
+          it.copy(
+            backupState = BackupUiState(
+              errorText = appContext.getString(R.string.backup_restore_failed)
+            )
+          )
+        }
+      }
+    }
+  }
+
+  fun dismissBackupPreview() {
+    val staging = _state.value.backupState.previewSummary?.stagingDirPath
+    BackupArchiveManager.discardStaging(staging)
+    _state.update {
+      it.copy(backupState = it.backupState.copy(previewSummary = null))
+    }
+  }
+
+  fun cancelBackupOperation() {
+    backupCancelled.set(true)
+    backupJob?.cancel()
+  }
+
+  fun dismissBackupError() {
+    _state.update { it.copy(backupState = it.backupState.copy(errorText = null)) }
+  }
+
+  fun shareCreatedBackup(filePath: String, displayName: String) {
+    viewModelScope.launch {
+      _directShareEvents.emit(PendingShare.BackupArchive(filePath, displayName))
+    }
   }
 
   // endregion
