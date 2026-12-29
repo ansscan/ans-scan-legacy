@@ -219,6 +219,21 @@ class DocumentRepository(private val context: Context) {
       val preOverlayFilter =
         preOverlayFilterKey?.takeIf { it.isNotBlank() }?.let { ScanFilter.fromKey(it) }
       val hasExportOverlay = pageObj.optBoolean("hasExportOverlay", false)
+      val preFlattenFileName =
+        if (pageObj.isNull("preFlattenFileName")) null
+        else pageObj.optString("preFlattenFileName").takeIf { it.isNotBlank() }
+      val preFlattenRotation =
+        ImageProcessor.normalizeRotation(pageObj.optInt("preFlattenRotationDegrees", 0))
+      val preFlattenFilterKey =
+        if (pageObj.isNull("preFlattenFilterOverride")) null
+        else pageObj.optString("preFlattenFilterOverride")
+      val preFlattenFilter =
+        preFlattenFilterKey?.takeIf { it.isNotBlank() }?.let { ScanFilter.fromKey(it) }
+      val isFlattened = pageObj.optBoolean("isFlattened", false)
+      val hasGlareWarning = pageObj.optBoolean("hasGlareWarning", false)
+      val preAutoRotateDegrees =
+        if (!pageObj.has("preAutoRotateDegrees") || pageObj.isNull("preAutoRotateDegrees")) null
+        else ImageProcessor.normalizeRotation(pageObj.optInt("preAutoRotateDegrees", 0))
 
       if (File(docFolder, fileName).exists()) {
         val validBackup = originalFileName?.takeIf { File(docFolder, it).exists() }
@@ -227,6 +242,7 @@ class DocumentRepository(private val context: Context) {
         val validPreRestoreBackup = preRestoreFileName?.takeIf { File(docFolder, it).exists() }
         val validPreEraseBackup = preEraseFileName?.takeIf { File(docFolder, it).exists() }
         val validPreOverlayBackup = preOverlayFileName?.takeIf { File(docFolder, it).exists() }
+        val validPreFlattenBackup = preFlattenFileName?.takeIf { File(docFolder, it).exists() }
         pages.add(
           ScannedPage(
             id = pageId,
@@ -262,6 +278,12 @@ class DocumentRepository(private val context: Context) {
             preOverlayRotationDegrees = if (validPreOverlayBackup != null) preOverlayRotation else 0,
             preOverlayFilterOverride = if (validPreOverlayBackup != null) preOverlayFilter else null,
             hasExportOverlay = hasExportOverlay,
+            preFlattenFileName = validPreFlattenBackup,
+            preFlattenRotationDegrees = if (validPreFlattenBackup != null) preFlattenRotation else 0,
+            preFlattenFilterOverride = if (validPreFlattenBackup != null) preFlattenFilter else null,
+            isFlattened = isFlattened,
+            hasGlareWarning = hasGlareWarning,
+            preAutoRotateDegrees = preAutoRotateDegrees,
           )
         )
       }
@@ -335,6 +357,12 @@ class DocumentRepository(private val context: Context) {
       pageObj.put("preOverlayRotationDegrees", ImageProcessor.normalizeRotation(page.preOverlayRotationDegrees))
       pageObj.put("preOverlayFilterOverride", page.preOverlayFilterOverride?.name ?: JSONObject.NULL)
       pageObj.put("hasExportOverlay", page.hasExportOverlay)
+      pageObj.put("preFlattenFileName", page.preFlattenFileName ?: JSONObject.NULL)
+      pageObj.put("preFlattenRotationDegrees", ImageProcessor.normalizeRotation(page.preFlattenRotationDegrees))
+      pageObj.put("preFlattenFilterOverride", page.preFlattenFilterOverride?.name ?: JSONObject.NULL)
+      pageObj.put("isFlattened", page.isFlattened)
+      pageObj.put("hasGlareWarning", page.hasGlareWarning)
+      pageObj.put("preAutoRotateDegrees", page.preAutoRotateDegrees ?: JSONObject.NULL)
       pagesArray.put(pageObj)
     }
     docObj.put("pages", pagesArray)
@@ -500,7 +528,8 @@ class DocumentRepository(private val context: Context) {
             }
           }
           if (destFile.exists() && destFile.length() > 0L) {
-            imported.add(ScannedPage(id = pageId, fileName = fileName))
+            val glareDetected = GlareDetector.hasGlare(destFile, 0)
+            imported.add(ScannedPage(id = pageId, fileName = fileName, hasGlareWarning = glareDetected))
           } else {
             destFile.delete()
           }
@@ -532,6 +561,7 @@ class DocumentRepository(private val context: Context) {
         page.preRestoreFileName?.let { keptFileNames.add(it) }
         page.preEraseFileName?.let { keptFileNames.add(it) }
         page.preOverlayFileName?.let { keptFileNames.add(it) }
+        page.preFlattenFileName?.let { keptFileNames.add(it) }
 
         listOfNotNull(
           page.fileName,
@@ -541,6 +571,7 @@ class DocumentRepository(private val context: Context) {
           page.preRestoreFileName,
           page.preEraseFileName,
           page.preOverlayFileName,
+          page.preFlattenFileName,
         ).forEach { fName ->
           val dest = File(finalDir, fName)
           val srcStaged = File(stagedDir, fName)
@@ -779,6 +810,48 @@ class DocumentRepository(private val context: Context) {
           outputFile = outFile,
         )
       status to (if (status == 1) outName else null)
+    }
+
+  suspend fun saveFlattenedPage(
+    docId: String,
+    sourceFileName: String,
+    sourceRotationDegrees: Int,
+    effectiveFilter: ScanFilter,
+  ): Pair<FlattenOutcome, String?> =
+    withContext(Dispatchers.IO) {
+      val srcFile = pageFile(docId, sourceFileName)
+      if (!srcFile.exists()) return@withContext FlattenOutcome.Error to null
+      val targetDir = File(stagingDir, docId).apply { mkdirs() }
+      val outName = "flattened_${UUID.randomUUID()}.jpg"
+      val outFile = File(targetDir, outName)
+      val outcome =
+        IlluminationFlattener.flattenToFile(
+          sourceFile = srcFile,
+          rotationDegrees = sourceRotationDegrees,
+          filter = effectiveFilter,
+          outputFile = outFile,
+        )
+      outcome to (if (outcome == FlattenOutcome.Success) outName else null)
+    }
+
+  suspend fun importPdfPagesToDoc(
+    targetDocId: String,
+    uri: Uri,
+    isStagedDraft: Boolean,
+    maxPagesToImport: Int,
+    isCancelled: () -> Boolean,
+    onProgress: (current: Int, total: Int) -> Unit,
+  ): PdfImportOutcome =
+    withContext(Dispatchers.IO) {
+      val targetDir = File(if (isStagedDraft) stagingDir else documentsDir, targetDocId)
+      PdfPageImporter.importPagesToDir(
+        context = context,
+        uri = uri,
+        outputDir = targetDir,
+        maxPagesToImport = maxPagesToImport,
+        isCancelled = isCancelled,
+        onProgress = onProgress,
+      )
     }
 
   suspend fun composeIdCardToStagedPage(

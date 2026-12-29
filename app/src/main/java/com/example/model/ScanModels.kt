@@ -148,6 +148,12 @@ data class ScannedPage(
   val preOverlayRotationDegrees: Int = 0,
   val preOverlayFilterOverride: ScanFilter? = null,
   val hasExportOverlay: Boolean = false,
+  val preFlattenFileName: String? = null,
+  val preFlattenRotationDegrees: Int = 0,
+  val preFlattenFilterOverride: ScanFilter? = null,
+  val isFlattened: Boolean = false,
+  val hasGlareWarning: Boolean = false,
+  val preAutoRotateDegrees: Int? = null,
 ) {
   val hasPreviousExtractedText: Boolean
     get() = previousExtractedText != null
@@ -169,6 +175,12 @@ data class ScannedPage(
 
   val hasPreEraseBackup: Boolean
     get() = !preEraseFileName.isNullOrBlank()
+
+  val hasPreFlattenBackup: Boolean
+    get() = !preFlattenFileName.isNullOrBlank()
+
+  val hasAutoRotateUndo: Boolean
+    get() = preAutoRotateDegrees != null
 
   fun effectiveFilter(documentFilter: ScanFilter): ScanFilter = filterOverride ?: documentFilter
 }
@@ -327,6 +339,17 @@ enum class ScanLaunchMode {
   ID_CARD_BACK,
   WHITEBOARD,
   BOOK_SPREAD,
+  RETAKE_PAGE,
+}
+
+enum class AfterScanAction(@param:StringRes val labelRes: Int) {
+  OPEN_REVIEW(R.string.after_scan_open_review),
+  CONTINUE_SCANNING(R.string.after_scan_continue_scanning);
+
+  companion object {
+    fun fromKey(key: String?): AfterScanAction =
+      entries.firstOrNull { it.name.equals(key, ignoreCase = true) } ?: OPEN_REVIEW
+  }
 }
 
 /**

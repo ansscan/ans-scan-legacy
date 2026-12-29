@@ -748,4 +748,60 @@
     <string name="biometric_setting_title">افتح المستندات المقفولة بالبصمة</string>
     <string name="biometric_setting_desc">تبقى كلمة السر متاحة دائماً كخيار بديل ولا تُحفظ في التطبيق</string>
     <string name="biometric_failed_generic">تعذّر التحقق بالبصمة، يمكنك استخدام كلمة السر</string>
+
+    <!-- 1) Illumination Flattening («توحيد إضاءة الصفحة») -->
+    <string name="tool_flatten_illumination">توحيد إضاءة الصفحة</string>
+    <string name="tool_flatten_illumination_desc">إزالة اختلاف الإضاءة والظلال لتصبح خلفية الورقة بيضاء متساوية مع بقاء الحبر داكناً</string>
+    <string name="flatten_action_menu">توحيد إضاءة الصفحة</string>
+    <string name="flatten_applied_message">تم توحيد إضاءة الصفحة بنجاح</string>
+    <string name="flatten_already_even">الصفحة إضاءتها متساوية أصلاً</string>
+    <string name="flatten_error">تعذّر توحيد إضاءة الصفحة</string>
+    <string name="flatten_page_badge">إضاءة موحّدة</string>
+    <string name="flatten_undo_action">تراجع عن توحيد الإضاءة</string>
+    <string name="flatten_restored_message">تم التراجع عن توحيد الإضاءة واستعادة الصورة السابقة</string>
+    <string name="flatten_no_document">لا توجد مستندات بعد لتوحيد إضاءتها</string>
+    <string name="flatten_progress_title">جارٍ توحيد إضاءة الصفحة…</string>
+
+    <!-- 2) Glare Warning («تحذير الوهج») -->
+    <string name="glare_warning_banner">فيه وهج على الصفحة — جرّب تصوّرها تاني بعيد عن اللمبة</string>
+    <string name="glare_retake_button">إعادة تصوير</string>
+    <string name="glare_thumb_badge_cd">تحذير وهج على هذه الصفحة</string>
+    <string name="glare_retake_replaced">تم استبدال الصفحة بنجاح</string>
+
+    <!-- 3) Auto Orientation («اتجاه الصفحة») -->
+    <string name="auto_rotate_action">صحّح الاتجاه</string>
+    <string name="auto_rotate_progress_title">جارٍ فحص اتجاه الصفحة…</string>
+    <string name="auto_rotate_progress_format">اختبار الزاوية %1$d من %2$d</string>
+    <string name="auto_rotate_applied">تم تصحيح اتجاه الصفحة تلقائياً</string>
+    <string name="auto_rotate_already_correct">الصفحة اتجاهها سليم</string>
+    <string name="auto_rotate_cancelled">تم إلغاء فحص الاتجاه</string>
+    <string name="auto_rotate_error">تعذّر فحص اتجاه الصفحة</string>
+    <string name="auto_rotate_undo_action">تراجع عن تصحيح الاتجاه</string>
+    <string name="auto_rotate_restored">تم التراجع عن تصحيح الاتجاه</string>
+    <string name="auto_rotate_badge">تم تصحيح الاتجاه</string>
+
+    <!-- 4) Import PDF as Pages («PDF كصفحات») -->
+    <string name="tool_import_pdf_pages">PDF كصفحات</string>
+    <string name="tool_import_pdf_pages_desc">استورد صفحات ملف PDF موجود داخل مستند جديد أو مفتوح للتعديل والاستخراج</string>
+    <string name="add_pages_pdf">استيراد PDF كصفحات</string>
+    <string name="pdf_import_preview_title">استيراد PDF كصفحات</string>
+    <string name="pdf_import_preview_count">يحتوي الملف على %1$d صفحة</string>
+    <string name="pdf_import_preview_capped">سيتم استيراد أول %1$d صفحة فقط بسبب الحد الأقصى للمستند (%2$d صفحة)</string>
+    <string name="pdf_import_confirm_button">استيراد %1$d صفحة</string>
+    <string name="pdf_import_progress_title">جارٍ تحويل صفحات PDF…</string>
+    <string name="pdf_import_progress_format">صفحة %1$d من %2$d</string>
+    <string name="pdf_import_success">تم استيراد %1$d صفحة من ملف PDF</string>
+    <string name="pdf_import_cancelled">تم إلغاء الاستيراد ولم تُحفظ أي صفحات غير مكتملة</string>
+    <string name="pdf_import_error_password">ملف PDF محمي بكلمة سر ولا يمكن فتحه</string>
+    <string name="pdf_import_error_unreadable">تعذّر قراءة ملف PDF أو أن الملف تالف</string>
+    <string name="pdf_import_error_limit">المستند وصل للحد الأقصى (%1$d صفحة)</string>
+    <string name="pdf_import_default_name">مستورد PDF</string>
+
+    <!-- 5) Rapid Batch Capture («كمّل مسح») -->
+    <string name="continue_scan_button">كمّل مسح</string>
+    <string name="review_done_button">تم</string>
+    <string name="after_scan_setting_title">بعد المسح</string>
+    <string name="after_scan_setting_desc">اختر ماذا يحدث تلقائياً فور انتهاء جلسة المسح</string>
+    <string name="after_scan_open_review">افتح المراجعة</string>
+    <string name="after_scan_continue_scanning">كمّل مسح على طول</string>
 </resources>

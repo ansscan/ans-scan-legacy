@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -58,6 +59,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.model.AfterScanAction
 import com.example.model.StorageStats
 import com.example.util.ArabicUtils
 
@@ -71,9 +73,11 @@ fun MeTab(
   lastBackupEpochMs: Long,
   biometricEnrolled: Boolean,
   biometricEnabled: Boolean,
+  afterScanAction: AfterScanAction,
   onOpenDictionaryClick: () -> Unit,
   onOpenBackupClick: () -> Unit,
   onBiometricToggle: (Boolean) -> Unit,
+  onAfterScanActionChange: (AfterScanAction) -> Unit,
   onSaveApiKey: (String) -> Unit,
   onDeleteApiKeyRequest: () -> Unit,
   onOpenAiStudioLink: () -> Unit,
@@ -316,6 +320,71 @@ fun MeTab(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
+            }
+          }
+        }
+      }
+
+      // After-scan behavior setting («بعد المسح»)
+      item {
+        Surface(
+          shape = RoundedCornerShape(20.dp),
+          color = MaterialTheme.colorScheme.surface,
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.42f)),
+          modifier = Modifier.fillMaxWidth().testTag("me_after_scan_card"),
+        ) {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.DocumentScanner,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+              )
+              Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                  text = stringResource(R.string.after_scan_setting_title),
+                  style = MaterialTheme.typography.titleMedium,
+                  fontWeight = FontWeight.Bold,
+                  color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                  text = stringResource(R.string.after_scan_setting_desc),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              AfterScanAction.entries.forEach { option ->
+                val selected = afterScanAction == option
+                FilterChip(
+                  selected = selected,
+                  onClick = { onAfterScanActionChange(option) },
+                  label = {
+                    Text(
+                      text = stringResource(option.labelRes),
+                      maxLines = 1,
+                    )
+                  },
+                  modifier =
+                    Modifier.weight(1f).testTag(
+                      if (option == AfterScanAction.OPEN_REVIEW) {
+                        "me_after_scan_open_review"
+                      } else {
+                        "me_after_scan_continue"
+                      }
+                    ),
+                )
+              }
             }
           }
         }

@@ -59,12 +59,17 @@ import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material.icons.outlined.TextSnippet
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material.icons.outlined.ViewAgenda
+import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -127,6 +132,7 @@ fun DocumentViewerScreen(
   onRenameClick: () -> Unit,
   onAddPagesCameraClick: () -> Unit,
   onImportImagesClick: () -> Unit,
+  onImportPdfPagesClick: () -> Unit,
   onSelectPage: (Int) -> Unit,
   onApplyDocumentFilter: (ScanFilter) -> Unit,
   onApplyPageFilter: (Int, ScanFilter?) -> Unit,
@@ -141,6 +147,13 @@ fun DocumentViewerScreen(
   onOcrClick: (Int) -> Unit,
   onReviewTextClick: (Int) -> Unit,
   onTranslateClick: (Int) -> Unit,
+  onFlattenIlluminationClick: (Int) -> Unit,
+  onUndoFlattenClick: (Int) -> Unit,
+  onAutoFixOrientationClick: (Int) -> Unit,
+  onUndoAutoRotateClick: (Int) -> Unit,
+  onRetakePageClick: (Int) -> Unit,
+  showReviewBatchBar: Boolean,
+  onContinueScanClick: () -> Unit,
   onRestoreEnhanceClick: (Int) -> Unit,
   onUndoRestoreRequest: (Int) -> Unit,
   onSmartEraseClick: (Int) -> Unit,
@@ -293,6 +306,16 @@ fun DocumentViewerScreen(
                 },
               )
               DropdownMenuItem(
+                text = { Text(stringResource(R.string.add_pages_pdf)) },
+                leadingIcon = { Icon(Icons.Outlined.UploadFile, contentDescription = null) },
+                enabled = canAddMore,
+                onClick = {
+                  showOverflowMenu = false
+                  onImportPdfPagesClick()
+                },
+                modifier = Modifier.testTag("viewer_menu_import_pdf"),
+              )
+              DropdownMenuItem(
                 text = { Text(stringResource(R.string.viewer_action_ocr)) },
                 leadingIcon = { Icon(Icons.Outlined.TextSnippet, contentDescription = null) },
                 enabled = currentPage != null,
@@ -321,6 +344,48 @@ fun DocumentViewerScreen(
                 },
                 modifier = Modifier.testTag("viewer_menu_translate"),
               )
+              DropdownMenuItem(
+                text = { Text(stringResource(R.string.flatten_action_menu)) },
+                leadingIcon = { Icon(Icons.Outlined.WbSunny, contentDescription = null) },
+                enabled = currentPage != null,
+                onClick = {
+                  showOverflowMenu = false
+                  onFlattenIlluminationClick(safeIndex)
+                },
+                modifier = Modifier.testTag("viewer_menu_flatten"),
+              )
+              if (currentPage != null && currentPage.isFlattened && currentPage.hasPreFlattenBackup) {
+                DropdownMenuItem(
+                  text = { Text(stringResource(R.string.flatten_undo_action)) },
+                  leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = null) },
+                  onClick = {
+                    showOverflowMenu = false
+                    onUndoFlattenClick(safeIndex)
+                  },
+                  modifier = Modifier.testTag("viewer_menu_undo_flatten"),
+                )
+              }
+              DropdownMenuItem(
+                text = { Text(stringResource(R.string.auto_rotate_action)) },
+                leadingIcon = { Icon(Icons.Rounded.ScreenRotation, contentDescription = null) },
+                enabled = currentPage != null,
+                onClick = {
+                  showOverflowMenu = false
+                  onAutoFixOrientationClick(safeIndex)
+                },
+                modifier = Modifier.testTag("viewer_menu_auto_rotate"),
+              )
+              if (currentPage != null && currentPage.hasAutoRotateUndo) {
+                DropdownMenuItem(
+                  text = { Text(stringResource(R.string.auto_rotate_undo_action)) },
+                  leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = null) },
+                  onClick = {
+                    showOverflowMenu = false
+                    onUndoAutoRotateClick(safeIndex)
+                  },
+                  modifier = Modifier.testTag("viewer_menu_undo_auto_rotate"),
+                )
+              }
               DropdownMenuItem(
                 text = { Text(stringResource(R.string.tool_restore_enhance)) },
                 leadingIcon = { Icon(Icons.Outlined.AutoFixHigh, contentDescription = null) },
@@ -726,6 +791,26 @@ fun DocumentViewerScreen(
                         }
                       }
                     }
+                    if (page.hasGlareWarning) {
+                      Surface(
+                        shape = CircleShape,
+                        color = Color(0xFFF59E0B),
+                        modifier =
+                          Modifier.align(Alignment.BottomEnd)
+                            .padding(3.dp)
+                            .size(16.dp)
+                            .testTag("thumb_glare_badge_${index + 1}"),
+                      ) {
+                        Box(contentAlignment = Alignment.Center) {
+                          Icon(
+                            imageVector = Icons.Outlined.WarningAmber,
+                            contentDescription = stringResource(R.string.glare_thumb_badge_cd),
+                            tint = Color(0xFF1F1600),
+                            modifier = Modifier.size(11.dp),
+                          )
+                        }
+                      }
+                    }
                     if (!page.label.isNullOrBlank()) {
                       Surface(
                         color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.92f),
@@ -744,6 +829,41 @@ fun DocumentViewerScreen(
                     }
                   }
                 }
+              }
+            }
+          }
+
+          // Rapid batch scan action bar («كمّل مسح» next to «تم»)
+          AnimatedVisibility(
+            visible = showReviewBatchBar && doc.pages.isNotEmpty(),
+            enter = expandVertically(),
+            exit = shrinkVertically(),
+          ) {
+            Row(
+              modifier =
+                Modifier.fillMaxWidth()
+                  .background(Color(0xFF171A1D))
+                  .padding(horizontal = 12.dp, vertical = 8.dp)
+                  .testTag("viewer_review_batch_bar"),
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              FilledTonalButton(
+                onClick = onContinueScanClick,
+                enabled = canAddMore,
+                modifier = Modifier.weight(1f).testTag("viewer_review_continue_scan_button"),
+              ) {
+                Icon(Icons.Rounded.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(stringResource(R.string.continue_scan_button), maxLines = 1)
+              }
+              Button(
+                onClick = onSaveLibraryClick,
+                modifier = Modifier.weight(1f).testTag("viewer_review_done_button"),
+              ) {
+                Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(stringResource(R.string.review_done_button), maxLines = 1)
               }
             }
           }
@@ -809,6 +929,132 @@ fun DocumentViewerScreen(
     Column(
       modifier = Modifier.fillMaxSize().padding(innerPadding).background(viewerBg),
     ) {
+      // Glare warning banner (warning only — never blocks)
+      if (currentPage != null && currentPage.hasGlareWarning) {
+        Surface(
+          color = Color(0xFF3A2807),
+          modifier = Modifier.fillMaxWidth().testTag("viewer_glare_warning_banner"),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Outlined.WarningAmber,
+              contentDescription = null,
+              tint = Color(0xFFFBBF24),
+              modifier = Modifier.size(18.dp),
+            )
+            Text(
+              text = stringResource(R.string.glare_warning_banner),
+              style = MaterialTheme.typography.labelMedium,
+              color = Color(0xFFFEF3C7),
+              modifier = Modifier.weight(1f),
+            )
+            TextButton(
+              onClick = { onRetakePageClick(safeIndex) },
+              modifier = Modifier.testTag("viewer_glare_retake_button"),
+            ) {
+              Text(
+                text = stringResource(R.string.glare_retake_button),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFFFBBF24),
+              )
+            }
+          }
+        }
+      }
+
+      // Illumination flattening undo banner
+      if (currentPage != null && currentPage.isFlattened && currentPage.hasPreFlattenBackup) {
+        Surface(
+          color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+          modifier = Modifier.fillMaxWidth().testTag("viewer_flattened_indicator"),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Outlined.WbSunny,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(15.dp),
+              )
+              Text(
+                text = stringResource(R.string.flatten_page_badge),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+              )
+            }
+            TextButton(
+              onClick = { onUndoFlattenClick(safeIndex) },
+              modifier = Modifier.testTag("viewer_undo_flatten_button"),
+            ) {
+              Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = null, modifier = Modifier.size(15.dp))
+              Spacer(Modifier.width(4.dp))
+              Text(
+                text = stringResource(R.string.restore_undo_action),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+              )
+            }
+          }
+        }
+      }
+
+      // Auto-orientation undo banner
+      if (currentPage != null && currentPage.hasAutoRotateUndo) {
+        Surface(
+          color = MaterialTheme.colorScheme.surfaceVariant,
+          modifier = Modifier.fillMaxWidth().testTag("viewer_auto_rotate_indicator"),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.ScreenRotation,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(15.dp),
+              )
+              Text(
+                text = stringResource(R.string.auto_rotate_badge),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+              )
+            }
+            TextButton(
+              onClick = { onUndoAutoRotateClick(safeIndex) },
+              modifier = Modifier.testTag("viewer_undo_auto_rotate_button"),
+            ) {
+              Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = null, modifier = Modifier.size(15.dp))
+              Spacer(Modifier.width(4.dp))
+              Text(
+                text = stringResource(R.string.restore_undo_action),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+              )
+            }
+          }
+        }
+      }
+
       // Small signed status line under the viewer toolbar for signed pages
       if (currentPage != null && currentPage.isSigned) {
         Surface(
@@ -1187,6 +1433,22 @@ fun DocumentViewerScreen(
         ) {
           Icon(Icons.Outlined.PhotoLibrary, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
           Text(stringResource(R.string.add_pages_gallery), style = MaterialTheme.typography.bodyLarge)
+        }
+        Row(
+          modifier =
+            Modifier.fillMaxWidth()
+              .height(58.dp)
+              .clickable {
+                showAddSheet = false
+                onImportPdfPagesClick()
+              }
+              .padding(horizontal = 20.dp)
+              .testTag("viewer_add_sheet_pdf"),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+          Icon(Icons.Outlined.UploadFile, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+          Text(stringResource(R.string.add_pages_pdf), style = MaterialTheme.typography.bodyLarge)
         }
       }
     }

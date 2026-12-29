@@ -57,12 +57,15 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.SelectAll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
@@ -71,6 +74,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -210,6 +214,8 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
   var activeDialog by remember { mutableStateOf<ActiveDialog?>(null) }
   var dialogError by remember { mutableStateOf<String?>(null) }
   var pendingScanMode by remember { mutableStateOf(ScanLaunchMode.NEW_DOCUMENT) }
+  var pendingScanWasAutoContinue by remember { mutableStateOf(false) }
+  var pendingPdfTargetOpenDoc by remember { mutableStateOf(false) }
   var pendingIdCardPickSide by remember { mutableStateOf(IdCardSide.FRONT) }
   var pendingSafRequest by remember { mutableStateOf<SafSaveRequest?>(null) }
 
@@ -346,11 +352,28 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
     }
   }
 
+  // System file picker for importing an existing PDF as pages (zero extra permissions)
+  val pdfImportPickerLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+      if (uri != null) {
+        viewModel.onPdfPickedForImport(uri, targetOpenDocument = pendingPdfTargetOpenDoc)
+      }
+    }
+
+  val startPdfImportPicker: (Boolean) -> Unit = { targetOpenDoc ->
+    pendingPdfTargetOpenDoc = targetOpenDoc
+    pdfImportPickerLauncher.launch(arrayOf("application/pdf"))
+  }
+
   // ML Kit Document Scanner launcher
   val scannerLauncher =
     rememberLauncherForActivityResult(
       contract = ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
+      val wasAuto = pendingScanWasAutoContinue
+      pendingScanWasAutoContinue = false
       when (result.resultCode) {
         Activity.RESULT_OK -> {
           val scanResult = GmsDocumentScanningResult.fromActivityResultIntent(result.data)
@@ -362,9 +385,10 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
             ScanLaunchMode.ID_CARD_BACK -> uris.firstOrNull()?.let(viewModel::setIdCardBack)
             ScanLaunchMode.WHITEBOARD -> viewModel.onWhiteboardScanCompleted(uris)
             ScanLaunchMode.BOOK_SPREAD -> uris.firstOrNull()?.let(viewModel::onBookSpreadCaptured)
+            ScanLaunchMode.RETAKE_PAGE -> viewModel.onRetakePageScanCompleted(uris)
           }
         }
-        Activity.RESULT_CANCELED -> viewModel.onScanCancelled()
+        Activity.RESULT_CANCELED -> viewModel.onScanCancelled(wasAutoContinue = wasAuto)
         else -> viewModel.onScanError(null)
       }
     }
@@ -408,7 +432,8 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
           }
           ScanLaunchMode.ID_CARD_FRONT,
           ScanLaunchMode.ID_CARD_BACK,
-          ScanLaunchMode.BOOK_SPREAD -> 1
+          ScanLaunchMode.BOOK_SPREAD,
+          ScanLaunchMode.RETAKE_PAGE -> 1
         }
       if (pageLimit == 0) {
         viewModel.notifyPageLimitReached()
@@ -434,6 +459,14 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
             viewModel.onScanError(e.localizedMessage)
           }
       }
+    }
+  }
+
+  // Rapid batch capture auto-continue («كمّل مسح على طول»)
+  LaunchedEffect(viewModel) {
+    viewModel.continueScanEvents.collect {
+      pendingScanWasAutoContinue = true
+      startScanner(ScanLaunchMode.APPEND_TO_DRAFT)
     }
   }
 
@@ -728,11 +761,13 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
                   hasGeminiApiKey = state.hasGeminiApiKey,
                   onScanClick = { startScanner(ScanLaunchMode.NEW_DOCUMENT) },
                   onImportImagesClick = { startImageImport(ScanLaunchMode.NEW_DOCUMENT) },
+                  onImportPdfPagesClick = { startPdfImportPicker(false) },
                   onFullTextSearchClick = viewModel::openFullTextSearchFromTools,
                   onQrScannerClick = startQrScanner,
                   onWhiteboardClick = { activeDialog = ActiveDialog.WhiteboardInstruction },
                   onBookModeClick = { startScanner(ScanLaunchMode.BOOK_SPREAD) },
                   onIdCardClick = viewModel::openIdCardComposer,
+                  onFlattenIlluminationClick = viewModel::openFlattenForLatestDocument,
                   onRestoreEnhanceClick = viewModel::openRestoreEnhanceForLatestDocument,
                   onTranslateClick = {
                     if (state.hasGeminiApiKey) {
@@ -761,9 +796,11 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
                   lastBackupEpochMs = state.lastBackupEpochMs,
                   biometricEnrolled = state.biometricEnrolled,
                   biometricEnabled = state.biometricEnabled,
+                  afterScanAction = state.afterScanAction,
                   onOpenDictionaryClick = viewModel::openInspectionDictionary,
                   onOpenBackupClick = viewModel::openBackupScreen,
                   onBiometricToggle = viewModel::setBiometricUnlockEnabled,
+                  onAfterScanActionChange = viewModel::setAfterScanAction,
                   onSaveApiKey = viewModel::saveGeminiApiKey,
                   onDeleteApiKeyRequest = { activeDialog = ActiveDialog.ConfirmDeleteApiKey },
                   onOpenAiStudioLink = {
@@ -814,6 +851,7 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
             },
             onAddPagesCameraClick = { startScanner(ScanLaunchMode.APPEND_TO_DRAFT) },
             onImportImagesClick = { startImageImport(ScanLaunchMode.APPEND_TO_DRAFT) },
+            onImportPdfPagesClick = { startPdfImportPicker(true) },
             onSelectPage = viewModel::selectViewerPage,
             onApplyDocumentFilter = viewModel::applyFilterToDocument,
             onApplyPageFilter = viewModel::applyFilterToPage,
@@ -835,6 +873,19 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
               } else {
                 activeDialog = ActiveDialog.TranslateNeedsKey
               }
+            },
+            onFlattenIlluminationClick = viewModel::flattenPage,
+            onUndoFlattenClick = viewModel::undoFlattenPage,
+            onAutoFixOrientationClick = viewModel::autoFixPageOrientation,
+            onUndoAutoRotateClick = viewModel::undoAutoRotatePage,
+            onRetakePageClick = { idx ->
+              viewModel.prepareRetakePage(idx)
+              startScanner(ScanLaunchMode.RETAKE_PAGE)
+            },
+            showReviewBatchBar = state.showReviewBatchBar,
+            onContinueScanClick = {
+              pendingScanWasAutoContinue = false
+              startScanner(ScanLaunchMode.APPEND_TO_DRAFT)
             },
             onRestoreEnhanceClick = viewModel::openRestoreEnhanceForPage,
             onUndoRestoreRequest = { idx -> activeDialog = ActiveDialog.ConfirmUndoRestore(idx) },
@@ -1255,6 +1306,134 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
       currentPage = state.longImageProgress.currentPage,
       totalPages = state.longImageProgress.totalPages,
       onCancel = viewModel::cancelLongImageExport,
+    )
+  }
+
+  // Illumination flattening busy dialog
+  if (state.isFlatteningPage) {
+    AlertDialog(
+      onDismissRequest = {},
+      title = { Text(stringResource(R.string.flatten_progress_title)) },
+      text = {
+        Box(modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+          CircularProgressIndicator()
+        }
+      },
+      confirmButton = {},
+      modifier = Modifier.testTag("flatten_progress_dialog"),
+    )
+  }
+
+  // Auto-orientation progress dialog
+  if (state.orientationFixProgress.isRunning) {
+    AlertDialog(
+      onDismissRequest = {},
+      title = { Text(stringResource(R.string.auto_rotate_progress_title)) },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Text(
+            stringResource(
+              R.string.auto_rotate_progress_format,
+              state.orientationFixProgress.step,
+              state.orientationFixProgress.totalSteps,
+            )
+          )
+          LinearProgressIndicator(
+            progress = {
+              state.orientationFixProgress.step.toFloat() /
+                state.orientationFixProgress.totalSteps.coerceAtLeast(1).toFloat()
+            },
+            modifier = Modifier.fillMaxWidth(),
+          )
+        }
+      },
+      confirmButton = {},
+      dismissButton = {
+        TextButton(
+          onClick = viewModel::cancelOrientationFix,
+          modifier = Modifier.testTag("auto_rotate_cancel_button"),
+        ) {
+          Text(stringResource(R.string.cancel))
+        }
+      },
+      modifier = Modifier.testTag("auto_rotate_progress_dialog"),
+    )
+  }
+
+  // PDF import page count preview dialog (before importing)
+  state.pdfImportPreview?.let { preview ->
+    AlertDialog(
+      onDismissRequest = viewModel::dismissPdfImportPreview,
+      title = { Text(stringResource(R.string.pdf_import_preview_title)) },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text(stringResource(R.string.pdf_import_preview_count, preview.totalPagesInPdf))
+          if (preview.willImportCount < preview.totalPagesInPdf) {
+            Text(
+              text = stringResource(
+                R.string.pdf_import_preview_capped,
+                preview.willImportCount,
+                MAX_DOCUMENT_PAGES,
+              ),
+              color = MaterialTheme.colorScheme.secondary,
+              style = MaterialTheme.typography.bodySmall,
+            )
+          }
+        }
+      },
+      confirmButton = {
+        Button(
+          onClick = viewModel::confirmPdfImport,
+          modifier = Modifier.testTag("pdf_import_confirm_button"),
+        ) {
+          Text(stringResource(R.string.pdf_import_confirm_button, preview.willImportCount))
+        }
+      },
+      dismissButton = {
+        TextButton(
+          onClick = viewModel::dismissPdfImportPreview,
+          modifier = Modifier.testTag("pdf_import_preview_cancel_button"),
+        ) {
+          Text(stringResource(R.string.cancel))
+        }
+      },
+      modifier = Modifier.testTag("pdf_import_preview_dialog"),
+    )
+  }
+
+  // PDF import progress dialog with cancel
+  if (state.pdfImportProgress.isRunning) {
+    AlertDialog(
+      onDismissRequest = {},
+      title = { Text(stringResource(R.string.pdf_import_progress_title)) },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Text(
+            stringResource(
+              R.string.pdf_import_progress_format,
+              state.pdfImportProgress.currentPage,
+              state.pdfImportProgress.totalPages,
+            )
+          )
+          LinearProgressIndicator(
+            progress = {
+              state.pdfImportProgress.currentPage.toFloat() /
+                state.pdfImportProgress.totalPages.coerceAtLeast(1).toFloat()
+            },
+            modifier = Modifier.fillMaxWidth(),
+          )
+        }
+      },
+      confirmButton = {},
+      dismissButton = {
+        TextButton(
+          onClick = viewModel::cancelPdfImport,
+          modifier = Modifier.testTag("pdf_import_cancel_button"),
+        ) {
+          Text(stringResource(R.string.cancel))
+        }
+      },
+      modifier = Modifier.testTag("pdf_import_progress_dialog"),
     )
   }
 

@@ -20,6 +20,7 @@ import com.example.data.DocumentLockHelper
 import com.example.data.DocumentRepository
 import com.example.data.ExportOverlayPreferences
 import com.example.data.ExportOverlaySettings
+import com.example.data.FlattenOutcome
 import com.example.data.GeminiOcrEngine
 import com.example.data.GeminiTranslateEngine
 import com.example.data.ImageProcessor
@@ -31,11 +32,19 @@ import com.example.data.LongImageFailureKind
 import com.example.data.OcrFailureException
 import com.example.data.OcrPreferences
 import com.example.data.OfficePageText
+import com.example.data.OrientationDetector
+import com.example.data.OrientationFixOutcome
 import com.example.data.OverlayApplyTarget
+import com.example.data.PdfImportErrorKind
+import com.example.data.PdfImportOutcome
+import com.example.data.PdfInspectOutcome
+import com.example.data.PdfPageImporter
+import com.example.data.ScanBehaviorPreferences
 import com.example.data.SignatureRepository
 import com.example.data.SignatureStroke
 import com.example.data.TesseractOcrEngine
 import com.example.data.TranslateFailureException
+import com.example.model.AfterScanAction
 import com.example.model.BarcodeScanRecord
 import com.example.model.CropQuad
 import com.example.model.EraseStroke
@@ -182,6 +191,25 @@ data class OfficeExportProgressState(
   val totalPages: Int = 0,
 )
 
+data class OrientationFixProgressState(
+  val isRunning: Boolean = false,
+  val step: Int = 0,
+  val totalSteps: Int = 4,
+)
+
+data class PdfImportPreviewState(
+  val uri: Uri,
+  val totalPagesInPdf: Int,
+  val willImportCount: Int,
+  val targetOpenDocument: Boolean,
+)
+
+data class PdfImportProgressState(
+  val isRunning: Boolean = false,
+  val currentPage: Int = 0,
+  val totalPages: Int = 0,
+)
+
 data class LockAttemptState(
   val failedAttempts: Int = 0,
   val lockoutUntilEpochMs: Long = 0L,
@@ -237,6 +265,13 @@ data class ScannerAppState(
   val biometricEnrolled: Boolean = false,
   val biometricEnabled: Boolean = true,
   val backupState: BackupUiState = BackupUiState(),
+  val afterScanAction: AfterScanAction = AfterScanAction.OPEN_REVIEW,
+  val showReviewBatchBar: Boolean = false,
+  val retakePageIndex: Int? = null,
+  val isFlatteningPage: Boolean = false,
+  val orientationFixProgress: OrientationFixProgressState = OrientationFixProgressState(),
+  val pdfImportPreview: PdfImportPreviewState? = null,
+  val pdfImportProgress: PdfImportProgressState = PdfImportProgressState(),
 ) {
   fun isEffectivelyLocked(doc: ScannedDocument): Boolean =
     doc.isLocked && doc.id !in sessionUnlockedDocIds
@@ -288,6 +323,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
   private val overlayPreferences = ExportOverlayPreferences(appContext)
   private val backupPreferences = BackupPreferences(appContext)
   private val biometricPreferences = BiometricPreferences(appContext)
+  private val scanBehaviorPreferences = ScanBehaviorPreferences(appContext)
   private val tesseractEngine = TesseractOcrEngine(appContext)
   private var ocrJob: Job? = null
   private var reviewOcrJob: Job? = null
@@ -296,8 +332,12 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
   private var longImageJob: Job? = null
   private var officeExportJob: Job? = null
   private var backupJob: Job? = null
+  private var orientationFixJob: Job? = null
+  private var pdfImportJob: Job? = null
   private val longImageCancelled = AtomicBoolean(false)
   private val backupCancelled = AtomicBoolean(false)
+  private val orientationFixCancelled = AtomicBoolean(false)
+  private val pdfImportCancelled = AtomicBoolean(false)
 
   private val _state =
     MutableStateFlow(
@@ -309,6 +349,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         lastBackupEpochMs = backupPreferences.getLastBackupEpochMs(),
         biometricEnrolled = BiometricUnlockHelper.isBiometricEnrolled(appContext),
         biometricEnabled = biometricPreferences.isEnabled(),
+        afterScanAction = scanBehaviorPreferences.getAfterScanAction(),
       )
     )
   val state: StateFlow<ScannerAppState> = _state.asStateFlow()
@@ -324,6 +365,9 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
 
   private val _printPdfEvents = MutableSharedFlow<PrintPdfRequest>(extraBufferCapacity = 2)
   val printPdfEvents: SharedFlow<PrintPdfRequest> = _printPdfEvents.asSharedFlow()
+
+  private val _continueScanEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 2)
+  val continueScanEvents: SharedFlow<Unit> = _continueScanEvents.asSharedFlow()
 
   init {
     viewModelScope.launch {
@@ -371,6 +415,10 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     backupJob?.cancel()
     longImageCancelled.set(true)
     longImageJob?.cancel()
+    orientationFixCancelled.set(true)
+    orientationFixJob?.cancel()
+    pdfImportCancelled.set(true)
+    pdfImportJob?.cancel()
     tesseractEngine.release()
     super.onCleared()
   }
@@ -1024,7 +1072,11 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
           isBusy = false,
           activeDraft = ActiveDraft(document = draftDoc, isNewDocument = true, hasUnsavedChanges = true),
           screen = AppScreen.DocumentViewer(0),
+          showReviewBatchBar = true,
         )
+      }
+      if (_state.value.afterScanAction == AfterScanAction.CONTINUE_SCANNING && pages.size < MAX_DOCUMENT_PAGES) {
+        _continueScanEvents.tryEmit(Unit)
       }
     }
   }
@@ -1198,12 +1250,23 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
           isBusy = false,
           activeDraft = currentDraft.copy(document = updatedDoc, hasUnsavedChanges = true),
           screen = AppScreen.DocumentViewer(updatedPages.lastIndex),
+          showReviewBatchBar = true,
         )
+      }
+      val updatedCount = _state.value.activeDraft?.document?.pageCount ?: 0
+      if (_state.value.afterScanAction == AfterScanAction.CONTINUE_SCANNING && updatedCount < MAX_DOCUMENT_PAGES) {
+        _continueScanEvents.tryEmit(Unit)
       }
     }
   }
 
-  fun onScanCancelled() {
+  fun onScanCancelled(wasAutoContinue: Boolean = false) {
+    if (wasAutoContinue && _state.value.activeDraft != null) {
+      // User finished rapid batch scanning; stay on review screen with captured pages
+      _state.update { it.copy(showReviewBatchBar = true) }
+      return
+    }
+    _state.update { it.copy(retakePageIndex = null) }
     emitSnackbar(appContext.getString(R.string.scan_cancelled))
   }
 
@@ -1458,6 +1521,8 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
           activeDraft = null,
           screen = AppScreen.MainTabs,
           sessionUnlockedDocIds = emptySet(),
+          showReviewBatchBar = false,
+          retakePageIndex = null,
         )
       }
       emitSnackbar(appContext.getString(R.string.document_saved_message))
@@ -1475,6 +1540,8 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
           activeDraft = null,
           screen = AppScreen.MainTabs,
           sessionUnlockedDocIds = emptySet(),
+          showReviewBatchBar = false,
+          retakePageIndex = null,
         )
       }
     }
@@ -4727,6 +4794,424 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     viewModelScope.launch {
       _directShareEvents.emit(PendingShare.BackupArchive(filePath, displayName))
     }
+  }
+
+  // endregion
+
+  // region Capture Improvements (Flattening, Glare Retake, Auto-Orientation, PDF Import, Rapid Batch)
+
+  fun setAfterScanAction(action: AfterScanAction) {
+    scanBehaviorPreferences.setAfterScanAction(action)
+    _state.update { it.copy(afterScanAction = action) }
+  }
+
+  fun prepareRetakePage(pageIndex: Int) {
+    _state.update { it.copy(retakePageIndex = pageIndex) }
+  }
+
+  fun onRetakePageScanCompleted(uris: List<Uri>) {
+    val draft = _state.value.activeDraft
+    val idx = _state.value.retakePageIndex
+    _state.update { it.copy(retakePageIndex = null) }
+    if (draft == null || idx == null || idx !in draft.document.pages.indices) {
+      if (uris.isNotEmpty()) onAppendScanCompleted(uris)
+      return
+    }
+    if (uris.isEmpty()) {
+      emitSnackbar(appContext.getString(R.string.scan_no_pages))
+      return
+    }
+    viewModelScope.launch {
+      _state.update { it.copy(isBusy = true) }
+      val imported =
+        repository.importScannedUris(
+          targetDocId = draft.document.id,
+          uris = listOf(uris.first()),
+          isStagedDraft = true,
+        )
+      val replacement = imported.firstOrNull()
+      if (replacement == null) {
+        _state.update { it.copy(isBusy = false) }
+        emitSnackbar(appContext.getString(R.string.scan_error_generic))
+        return@launch
+      }
+      _state.update { current ->
+        val curDraft = current.activeDraft ?: return@update current.copy(isBusy = false)
+        if (idx !in curDraft.document.pages.indices) return@update current.copy(isBusy = false)
+        val mutable = curDraft.document.pages.toMutableList()
+        val oldLabel = mutable[idx].label
+        mutable[idx] = replacement.copy(label = oldLabel)
+        current.copy(
+          isBusy = false,
+          activeDraft = curDraft.copy(
+            document = curDraft.document.copy(pages = mutable),
+            hasUnsavedChanges = true,
+          ),
+          screen = AppScreen.DocumentViewer(idx),
+        )
+      }
+      emitSnackbar(appContext.getString(R.string.glare_retake_replaced))
+    }
+  }
+
+  fun openFlattenForLatestDocument() {
+    val latestDoc = _state.value.documents.maxByOrNull { it.createdAt }
+    if (latestDoc == null || latestDoc.pages.isEmpty()) {
+      emitSnackbar(appContext.getString(R.string.flatten_no_document))
+      return
+    }
+    if (_state.value.isEffectivelyLocked(latestDoc)) {
+      emitSnackbar(appContext.getString(R.string.doc_locked_blocked_action))
+      return
+    }
+    _state.update {
+      it.copy(
+        activeDraft = ActiveDraft(document = latestDoc, isNewDocument = false, hasUnsavedChanges = false),
+        screen = AppScreen.DocumentViewer(0),
+      )
+    }
+    flattenPage(0)
+  }
+
+  fun flattenPage(pageIndex: Int) {
+    val draft = _state.value.activeDraft ?: return
+    val page = draft.document.pages.getOrNull(pageIndex) ?: return
+    if (_state.value.isFlatteningPage) return
+
+    viewModelScope.launch {
+      _state.update { it.copy(isFlatteningPage = true) }
+      val effectiveFilter = page.effectiveFilter(draft.document.filter)
+      val (outcome, newFileName) =
+        repository.saveFlattenedPage(
+          docId = draft.document.id,
+          sourceFileName = page.fileName,
+          sourceRotationDegrees = page.rotationDegrees,
+          effectiveFilter = effectiveFilter,
+        )
+      when (outcome) {
+        FlattenOutcome.AlreadyEven -> {
+          _state.update { it.copy(isFlatteningPage = false) }
+          emitSnackbar(appContext.getString(R.string.flatten_already_even))
+        }
+        FlattenOutcome.Error -> {
+          _state.update { it.copy(isFlatteningPage = false) }
+          emitSnackbar(appContext.getString(R.string.flatten_error))
+        }
+        FlattenOutcome.Success -> {
+          if (newFileName == null) {
+            _state.update { it.copy(isFlatteningPage = false) }
+            emitSnackbar(appContext.getString(R.string.flatten_error))
+            return@launch
+          }
+          _state.update { current ->
+            val curDraft = current.activeDraft ?: return@update current.copy(isFlatteningPage = false)
+            if (pageIndex !in curDraft.document.pages.indices) {
+              return@update current.copy(isFlatteningPage = false)
+            }
+            val mutable = curDraft.document.pages.toMutableList()
+            val target = mutable[pageIndex]
+            mutable[pageIndex] =
+              target.copy(
+                fileName = newFileName,
+                rotationDegrees = 0,
+                filterOverride = ScanFilter.ORIGINAL,
+                preFlattenFileName = if (target.hasPreFlattenBackup) target.preFlattenFileName else target.fileName,
+                preFlattenRotationDegrees = if (target.hasPreFlattenBackup) target.preFlattenRotationDegrees else target.rotationDegrees,
+                preFlattenFilterOverride = if (target.hasPreFlattenBackup) target.preFlattenFilterOverride else target.filterOverride,
+                isFlattened = true,
+              )
+            current.copy(
+              isFlatteningPage = false,
+              activeDraft = curDraft.copy(
+                document = curDraft.document.copy(pages = mutable),
+                hasUnsavedChanges = true,
+              ),
+            )
+          }
+          emitSnackbar(appContext.getString(R.string.flatten_applied_message))
+        }
+      }
+    }
+  }
+
+  fun undoFlattenPage(pageIndex: Int) {
+    _state.update { current ->
+      val curDraft = current.activeDraft ?: return@update current
+      val page = curDraft.document.pages.getOrNull(pageIndex) ?: return@update current
+      val backupName = page.preFlattenFileName ?: return@update current
+      val mutable = curDraft.document.pages.toMutableList()
+      mutable[pageIndex] =
+        page.copy(
+          fileName = backupName,
+          rotationDegrees = page.preFlattenRotationDegrees,
+          filterOverride = page.preFlattenFilterOverride,
+          preFlattenFileName = null,
+          preFlattenRotationDegrees = 0,
+          preFlattenFilterOverride = null,
+          isFlattened = false,
+        )
+      current.copy(
+        activeDraft = curDraft.copy(
+          document = curDraft.document.copy(pages = mutable),
+          hasUnsavedChanges = true,
+        ),
+      )
+    }
+    emitSnackbar(appContext.getString(R.string.flatten_restored_message))
+  }
+
+  fun autoFixPageOrientation(pageIndex: Int) {
+    val draft = _state.value.activeDraft ?: return
+    val page = draft.document.pages.getOrNull(pageIndex) ?: return
+    if (_state.value.orientationFixProgress.isRunning) return
+
+    orientationFixCancelled.set(false)
+    orientationFixJob?.cancel()
+    orientationFixJob =
+      viewModelScope.launch {
+        _state.update {
+          it.copy(orientationFixProgress = OrientationFixProgressState(isRunning = true, step = 1, totalSteps = 4))
+        }
+        val file = repository.pageFile(draft.document.id, page.fileName)
+        val outcome =
+          withContext(Dispatchers.Default) {
+            try {
+              tesseractEngine.prepare()
+            } catch (_: Exception) {
+              return@withContext OrientationFixOutcome.Error
+            }
+            OrientationDetector.detectBestRotation(
+              file = file,
+              currentRotationDegrees = page.rotationDegrees,
+              filter = page.effectiveFilter(draft.document.filter),
+              engine = tesseractEngine,
+              isCancelled = { orientationFixCancelled.get() },
+              onProgress = { step, total ->
+                _state.update { st ->
+                  st.copy(
+                    orientationFixProgress = OrientationFixProgressState(
+                      isRunning = true,
+                      step = step,
+                      totalSteps = total,
+                    )
+                  )
+                }
+              },
+            )
+          }
+        _state.update { it.copy(orientationFixProgress = OrientationFixProgressState()) }
+        when (outcome) {
+          is OrientationFixOutcome.Cancelled ->
+            emitSnackbar(appContext.getString(R.string.auto_rotate_cancelled))
+          is OrientationFixOutcome.Error ->
+            emitSnackbar(appContext.getString(R.string.auto_rotate_error))
+          is OrientationFixOutcome.AlreadyCorrect ->
+            emitSnackbar(appContext.getString(R.string.auto_rotate_already_correct))
+          is OrientationFixOutcome.RotateTo -> {
+            _state.update { current ->
+              val curDraft = current.activeDraft ?: return@update current
+              if (pageIndex !in curDraft.document.pages.indices) return@update current
+              val mutable = curDraft.document.pages.toMutableList()
+              val target = mutable[pageIndex]
+              mutable[pageIndex] =
+                target.copy(
+                  preAutoRotateDegrees = target.rotationDegrees,
+                  rotationDegrees = outcome.newAbsoluteRotation,
+                )
+              current.copy(
+                activeDraft = curDraft.copy(
+                  document = curDraft.document.copy(pages = mutable),
+                  hasUnsavedChanges = true,
+                ),
+              )
+            }
+            emitSnackbar(appContext.getString(R.string.auto_rotate_applied))
+          }
+        }
+      }
+  }
+
+  fun cancelOrientationFix() {
+    orientationFixCancelled.set(true)
+    tesseractEngine.cancel()
+    orientationFixJob?.cancel()
+    _state.update { it.copy(orientationFixProgress = OrientationFixProgressState()) }
+  }
+
+  fun undoAutoRotatePage(pageIndex: Int) {
+    _state.update { current ->
+      val curDraft = current.activeDraft ?: return@update current
+      val page = curDraft.document.pages.getOrNull(pageIndex) ?: return@update current
+      val prevDegrees = page.preAutoRotateDegrees ?: return@update current
+      val mutable = curDraft.document.pages.toMutableList()
+      mutable[pageIndex] =
+        page.copy(
+          rotationDegrees = prevDegrees,
+          preAutoRotateDegrees = null,
+        )
+      current.copy(
+        activeDraft = curDraft.copy(
+          document = curDraft.document.copy(pages = mutable),
+          hasUnsavedChanges = true,
+        ),
+      )
+    }
+    emitSnackbar(appContext.getString(R.string.auto_rotate_restored))
+  }
+
+  fun onPdfPickedForImport(uri: Uri, targetOpenDocument: Boolean) {
+    viewModelScope.launch {
+      _state.update { it.copy(isBusy = true) }
+      val outcome =
+        withContext(Dispatchers.IO) {
+          PdfPageImporter.inspectPdfPageCount(appContext, uri)
+        }
+      _state.update { it.copy(isBusy = false) }
+      when (outcome) {
+        is PdfInspectOutcome.Failure -> {
+          val msgRes =
+            if (outcome.kind == PdfImportErrorKind.PASSWORD_PROTECTED) {
+              R.string.pdf_import_error_password
+            } else {
+              R.string.pdf_import_error_unreadable
+            }
+          emitSnackbar(appContext.getString(msgRes))
+        }
+        is PdfInspectOutcome.Success -> {
+          val existingCount =
+            if (targetOpenDocument) _state.value.activeDraft?.document?.pageCount ?: 0 else 0
+          val remaining = (MAX_DOCUMENT_PAGES - existingCount).coerceAtLeast(0)
+          if (remaining == 0) {
+            emitSnackbar(appContext.getString(R.string.pdf_import_error_limit, MAX_DOCUMENT_PAGES))
+            return@launch
+          }
+          val willImport = minOf(outcome.pageCount, remaining)
+          _state.update {
+            it.copy(
+              pdfImportPreview =
+                PdfImportPreviewState(
+                  uri = uri,
+                  totalPagesInPdf = outcome.pageCount,
+                  willImportCount = willImport,
+                  targetOpenDocument = targetOpenDocument,
+                )
+            )
+          }
+        }
+      }
+    }
+  }
+
+  fun dismissPdfImportPreview() {
+    _state.update { it.copy(pdfImportPreview = null) }
+  }
+
+  fun confirmPdfImport() {
+    val preview = _state.value.pdfImportPreview ?: return
+    _state.update { it.copy(pdfImportPreview = null) }
+    pdfImportCancelled.set(false)
+    pdfImportJob?.cancel()
+
+    val existingDraft = if (preview.targetOpenDocument) _state.value.activeDraft else null
+    val docId = existingDraft?.document?.id ?: UUID.randomUUID().toString()
+    val isAppending = existingDraft != null
+
+    pdfImportJob =
+      viewModelScope.launch {
+        _state.update {
+          it.copy(
+            pdfImportProgress =
+              PdfImportProgressState(
+                isRunning = true,
+                currentPage = 1,
+                totalPages = preview.willImportCount,
+              )
+          )
+        }
+        val outcome =
+          repository.importPdfPagesToDoc(
+            targetDocId = docId,
+            uri = preview.uri,
+            isStagedDraft = true,
+            maxPagesToImport = preview.willImportCount,
+            isCancelled = { pdfImportCancelled.get() },
+            onProgress = { cur, total ->
+              _state.update { st ->
+                st.copy(
+                  pdfImportProgress =
+                    PdfImportProgressState(isRunning = true, currentPage = cur, totalPages = total)
+                )
+              }
+            },
+          )
+        _state.update { it.copy(pdfImportProgress = PdfImportProgressState()) }
+
+        when (outcome) {
+          is PdfImportOutcome.Cancelled -> {
+            if (!isAppending) {
+              repository.discardStagedDraft(docId)
+            }
+            emitSnackbar(appContext.getString(R.string.pdf_import_cancelled))
+          }
+          is PdfImportOutcome.Failure -> {
+            if (!isAppending) {
+              repository.discardStagedDraft(docId)
+            }
+            val msgRes =
+              if (outcome.kind == PdfImportErrorKind.PASSWORD_PROTECTED) {
+                R.string.pdf_import_error_password
+              } else {
+                R.string.pdf_import_error_unreadable
+              }
+            emitSnackbar(appContext.getString(msgRes))
+          }
+          is PdfImportOutcome.Success -> {
+            if (outcome.pages.isEmpty()) {
+              emitSnackbar(appContext.getString(R.string.pdf_import_error_unreadable))
+              return@launch
+            }
+            if (isAppending && existingDraft != null) {
+              _state.update { current ->
+                val curDraft = current.activeDraft ?: return@update current
+                val updatedPages = curDraft.document.pages + outcome.pages
+                current.copy(
+                  activeDraft = curDraft.copy(
+                    document = curDraft.document.copy(pages = updatedPages),
+                    hasUnsavedChanges = true,
+                  ),
+                  screen = AppScreen.DocumentViewer(updatedPages.lastIndex),
+                )
+              }
+            } else {
+              val now = System.currentTimeMillis()
+              val docName =
+                "${appContext.getString(R.string.pdf_import_default_name)} - ${ArabicUtils.formatArabicDate(now)}"
+              val newDoc =
+                ScannedDocument(
+                  id = docId,
+                  name = docName,
+                  folder = if (_state.value.currentTab == MainTab.FILES) _state.value.selectedFolder else null,
+                  createdAt = now,
+                  filter = ScanFilter.ORIGINAL,
+                  pages = outcome.pages,
+                )
+              _state.update {
+                it.copy(
+                  activeDraft = ActiveDraft(document = newDoc, isNewDocument = true, hasUnsavedChanges = true),
+                  screen = AppScreen.DocumentViewer(0),
+                  showReviewBatchBar = false,
+                )
+              }
+            }
+            emitSnackbar(appContext.getString(R.string.pdf_import_success, outcome.pages.size))
+          }
+        }
+      }
+  }
+
+  fun cancelPdfImport() {
+    pdfImportCancelled.set(true)
+    pdfImportJob?.cancel()
   }
 
   // endregion

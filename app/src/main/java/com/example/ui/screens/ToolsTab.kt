@@ -27,6 +27,8 @@ import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.outlined.Tv
+import androidx.compose.material.icons.outlined.WbSunny
+import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -48,11 +50,13 @@ fun ToolsTab(
   hasGeminiApiKey: Boolean,
   onScanClick: () -> Unit,
   onImportImagesClick: () -> Unit,
+  onImportPdfPagesClick: () -> Unit,
   onFullTextSearchClick: () -> Unit,
   onQrScannerClick: () -> Unit,
   onWhiteboardClick: () -> Unit,
   onBookModeClick: () -> Unit,
   onIdCardClick: () -> Unit,
+  onFlattenIlluminationClick: () -> Unit,
   onRestoreEnhanceClick: () -> Unit,
   onTranslateClick: () -> Unit,
   onSignatureClick: () -> Unit,
@@ -94,6 +98,17 @@ fun ToolsTab(
           bgColor = Color(0x2460A5FA),
           onClick = onImportImagesClick,
           tag = "tools_import_card",
+        )
+      }
+      item {
+        ToolRowCard(
+          icon = Icons.Outlined.UploadFile,
+          title = stringResource(R.string.tool_import_pdf_pages),
+          description = stringResource(R.string.tool_import_pdf_pages_desc),
+          tint = Color(0xFF38BDF8),
+          bgColor = Color(0x2438BDF8),
+          onClick = onImportPdfPagesClick,
+          tag = "tools_import_pdf_card",
         )
       }
       item {
@@ -149,6 +164,17 @@ fun ToolsTab(
           bgColor = Color(0x24A78BFA),
           onClick = onIdCardClick,
           tag = "tools_id_card",
+        )
+      }
+      item {
+        ToolRowCard(
+          icon = Icons.Outlined.WbSunny,
+          title = stringResource(R.string.tool_flatten_illumination),
+          description = stringResource(R.string.tool_flatten_illumination_desc),
+          tint = Color(0xFFFDE047),
+          bgColor = Color(0x24FDE047),
+          onClick = onFlattenIlluminationClick,
+          tag = "tools_flatten_card",
         )
       }
       item {
