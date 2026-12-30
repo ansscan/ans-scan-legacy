@@ -207,7 +207,7 @@
     <string name="pdf_saved_message">تم حفظ ملف PDF بنجاح</string>
     <string name="jpg_saved_message">تم حفظ %1$d صورة JPG بنجاح</string>
     <string name="export_error_generic">تعذّر التصدير. يرجى المحاولة مرة أخرى.</string>
-    <string name="share_error_no_app">لا يوجد تطبيق متاح للمشاركة</string>
+    <string name="share_error_no_app">لا يوجد تطبيق على الجهاز يقدر يستقبل الملف ده للمشاركة</string>
     <string name="exports_cleared_message">تم تنظيف ملفات التصدير المؤقتة</string>
     <string name="document_deleted_message">تم نقل المستند إلى سلة المحذوفات</string>
     <string name="folder_deleted_message">تم حذف المجلد</string>
@@ -1292,6 +1292,40 @@
     <string name="page_note_saved_snackbar">تم حفظ الملاحظة على الصفحة</string>
     <string name="page_note_removed_snackbar">تم مسح الملاحظة من الصفحة</string>
     <string name="page_note_badge">عليه ملاحظة</string>
+
+    <!-- Batch: Share straight out, System Picker (Save in...), Print, Word with Images -->
+    <string name="share_direct_section_title">مشاركة مباشرة</string>
+    <string name="share_direct_pdf_chip">PDF</string>
+    <string name="share_direct_single_jpg_chip">JPG</string>
+    <string name="share_direct_multi_jpg_chip">عدة صور</string>
+    <string name="share_as_single_jpg">مشاركة كصورة JPG</string>
+    <string name="share_as_multiple_images">مشاركة كعدة صور (%1$d)</string>
+    <string name="share_single_page_jpg_chooser">مشاركة صفحة JPG</string>
+
+    <string name="save_as_action">احفظ في…</string>
+    <string name="save_as_dialog_title">احفظ في المكان اللي تختاره</string>
+    <string name="save_as_dialog_subtitle">اختر صيغة الحفظ، وهيفتحلك منتقي النظام تختار منه المجلد أو اسم الملف بنفسك.</string>
+    <string name="save_as_single_pdf">ملف PDF واحد (تختار مكانه واسمه)</string>
+    <string name="save_as_single_jpg">صورة JPG للصفحة الحالية / الأولى</string>
+    <string name="save_as_folder_jpgs">كل الصفحات كصور JPG في مجلد (%1$d)</string>
+    <string name="save_as_folder_pdfs">كل صفحة كـPDF منفصل في مجلد (%1$d)</string>
+    <string name="save_as_cancelled">تم إلغاء الحفظ — لم يتم حفظ أي ملف</string>
+    <string name="save_as_single_success">تم الحفظ باسم «%1$s» في: %2$s</string>
+    <string name="save_as_folder_success">تم حفظ %1$d ملفات في المجلد: %2$s</string>
+    <string name="save_as_folder_partial">تم حفظ %1$d من أصل %2$d ملفات في المجلد: %3$s</string>
+    <string name="save_as_error">تعذّر حفظ الملف في المكان المختار</string>
+    <string name="save_as_location_chosen_fallback">المكان الذي اخترته</string>
+    <string name="save_as_internal_storage">التخزين الداخلي</string>
+
+    <string name="print_service_unavailable">خدمة الطباعة غير متاحة على هذا الجهاز</string>
+
+    <string name="export_to_word_images">Word بالصور</string>
+    <string name="export_to_word_images_subtitle">يضع كل صفحة كصورة لحفظ الشكل — غير قابل للبحث أو التعديل كنص</string>
+    <string name="viewer_menu_word_images_desc">غير قابل للبحث أو التعديل كنص</string>
+    <string name="office_export_progress_word_images">جارٍ تجهيز ملف Word بالصور…</string>
+    <string name="office_export_page_image_progress">جارٍ تجهيز صورة الصفحة %1$d من %2$d…</string>
+    <string name="office_result_word_images_title">ملف Word بالصور جاهز</string>
+    <string name="office_result_word_images_note">كل صفحة محفوظة كصورة عشان تحافظ على الشكل الأصلي — الملف ده مينفعش تبحث جواه أو تعدل الكلام اللي جواه كنص.</string>
 </resources>
 
 

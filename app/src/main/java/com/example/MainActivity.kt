@@ -1,6 +1,7 @@
 package com.example
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -117,11 +118,13 @@ import com.example.data.BiometricUnlockHelper
 import com.example.data.FolderPathHelper
 import com.example.data.PdfPrintHelper
 import com.example.model.FolderTemplate
+import com.example.model.SaveAsTreeRequest
 import com.example.model.TrashedDocument
 import com.example.ui.AppScreen
 import com.example.ui.LockAttemptState
 import com.example.ui.LockPromptState
 import com.example.ui.SafSaveRequest
+import com.example.ui.ScannerAppState
 import com.example.ui.ScannerViewModel
 import com.example.ui.components.ChooseFolderDialog
 import com.example.ui.components.CompressProgressDialog
@@ -137,6 +140,7 @@ import com.example.ui.components.LongImageResultSheet
 import com.example.ui.components.OfficeExportProgressDialog
 import com.example.ui.components.OfficeExportResultSheet
 import com.example.ui.components.PasswordVerifyDialog
+import com.example.ui.components.SaveAsChooserDialog
 import com.example.ui.components.SetDocumentLockDialog
 import com.example.ui.components.ShareExportSheet
 import com.example.ui.components.TextInputDialog
@@ -275,6 +279,8 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
   var pendingPdfTargetOpenDoc by remember { mutableStateOf(false) }
   var pendingIdCardPickSide by remember { mutableStateOf(IdCardSide.FRONT) }
   var pendingSafRequest by remember { mutableStateOf<SafSaveRequest?>(null) }
+  var pendingSaveAsSingleRequest by remember { mutableStateOf<SafSaveRequest?>(null) }
+  var pendingSaveAsTreeRequest by remember { mutableStateOf<SaveAsTreeRequest?>(null) }
 
   val shareLabel = stringResource(R.string.share)
 
@@ -402,18 +408,80 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
     }
   }
 
+  val saveAsPdfLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { destUri ->
+      val req = pendingSaveAsSingleRequest
+      pendingSaveAsSingleRequest = null
+      viewModel.onSaveAsSinglePickerResult(destUri, req)
+    }
+
+  val saveAsJpgLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.CreateDocument("image/jpeg")
+    ) { destUri ->
+      val req = pendingSaveAsSingleRequest
+      pendingSaveAsSingleRequest = null
+      viewModel.onSaveAsSinglePickerResult(destUri, req)
+    }
+
+  val saveAsDocxLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.CreateDocument(OfficeExportFormat.WORD.mimeType)
+    ) { destUri ->
+      val req = pendingSaveAsSingleRequest
+      pendingSaveAsSingleRequest = null
+      viewModel.onSaveAsSinglePickerResult(destUri, req)
+    }
+
+  val saveAsXlsxLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.CreateDocument(OfficeExportFormat.EXCEL.mimeType)
+    ) { destUri ->
+      val req = pendingSaveAsSingleRequest
+      pendingSaveAsSingleRequest = null
+      viewModel.onSaveAsSinglePickerResult(destUri, req)
+    }
+
+  val saveAsFolderTreeLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+      val req = pendingSaveAsTreeRequest
+      pendingSaveAsTreeRequest = null
+      viewModel.onSaveAsTreePickerResult(treeUri, req)
+    }
+
+  LaunchedEffect(viewModel) {
+    viewModel.saveAsSingleEvents.collect { request ->
+      pendingSaveAsSingleRequest = request
+      when (request.mimeType) {
+        "image/jpeg" -> saveAsJpgLauncher.launch(request.suggestedFileName)
+        OfficeExportFormat.WORD.mimeType -> saveAsDocxLauncher.launch(request.suggestedFileName)
+        OfficeExportFormat.EXCEL.mimeType -> saveAsXlsxLauncher.launch(request.suggestedFileName)
+        else -> saveAsPdfLauncher.launch(request.suggestedFileName)
+      }
+    }
+  }
+
+  LaunchedEffect(viewModel) {
+    viewModel.saveAsTreeEvents.collect { request ->
+      pendingSaveAsTreeRequest = request
+      saveAsFolderTreeLauncher.launch(null)
+    }
+  }
+
   LaunchedEffect(viewModel) {
     viewModel.printPdfEvents.collect { req ->
-      val started =
-        PdfPrintHelper.printPdf(
+      val outcome =
+        PdfPrintHelper.startPrint(
           context = context,
           pdfFile = File(req.filePath),
           jobName = req.jobName,
           pageCount = req.pageCount,
         )
-      if (!started) {
-        viewModel.notifyPrintFailed()
-      }
+      viewModel.notifyPrintOutcome(outcome)
     }
   }
 
@@ -622,7 +690,90 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
   }
 
   Box(modifier = Modifier.fillMaxSize()) {
-    when (val screen = state.screen) {
+    AnsScanScreenRouter(
+      state = state,
+      viewModel = viewModel,
+      context = context,
+      snackbarHostState = snackbarHostState,
+      startScanner = startScanner,
+      startImageImport = startImageImport,
+      startPdfImportPicker = startPdfImportPicker,
+      startQrScanner = startQrScanner,
+      pickIdCardSide = pickIdCardSide,
+      onLaunchBackupPicker = { openBackupPickerLauncher.launch(arrayOf("*/*")) },
+      onResetAutoContinue = { pendingScanWasAutoContinue = false },
+      onOpenDialog = { dialog ->
+        dialogError = null
+        activeDialog = dialog
+      },
+      onTriggerSaveDraft = ::triggerSaveDraft,
+    )
+
+    // Subtle blocking overlay during PDF/JPG export, ID card composition, or disk copy
+    AnimatedVisibility(visible = state.isBusy, enter = fadeIn(), exit = fadeOut()) {
+      Box(
+        modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)),
+        contentAlignment = Alignment.Center,
+      ) {
+        Surface(
+          shape = RoundedCornerShape(18.dp),
+          color = MaterialTheme.colorScheme.surface,
+          tonalElevation = 6.dp,
+        ) {
+          Column(
+            modifier = Modifier.padding(horizontal = 28.dp, vertical = 22.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            CircularProgressIndicator(modifier = Modifier.size(34.dp), strokeWidth = 3.dp)
+            Text(
+              text = stringResource(R.string.working_indicator),
+              style = MaterialTheme.typography.titleSmall,
+            )
+          }
+        }
+      }
+    }
+  }
+
+  AnsScanOverlayDialogs(
+    context = context,
+    state = state,
+    viewModel = viewModel,
+  )
+
+  AnsScanActiveDialogHost(
+    activeDialog = activeDialog,
+    dialogError = dialogError,
+    state = state,
+    viewModel = viewModel,
+    onDismiss = {
+      dialogError = null
+      activeDialog = null
+    },
+    onDialogError = { dialogError = it },
+    onStartScanner = startScanner,
+  )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AnsScanScreenRouter(
+  state: ScannerAppState,
+  viewModel: ScannerViewModel,
+  context: Context,
+  snackbarHostState: SnackbarHostState,
+  startScanner: (ScanLaunchMode) -> Unit,
+  startImageImport: (ScanLaunchMode) -> Unit,
+  startPdfImportPicker: (Boolean) -> Unit,
+  startQrScanner: () -> Unit,
+  pickIdCardSide: (IdCardSide) -> Unit,
+  onLaunchBackupPicker: () -> Unit,
+  onResetAutoContinue: () -> Unit,
+  onOpenDialog: (ActiveDialog) -> Unit,
+  onTriggerSaveDraft: (shareAfter: Boolean, buildPdfFirst: Boolean) -> Unit,
+) {
+  when (val screen = state.screen) {
       AppScreen.MainTabs -> {
         val inSelection = state.currentTab == MainTab.FILES && state.isSelectionMode
         val showFilesFab =
@@ -746,16 +897,16 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
                   val lockedCount = viewModel.countLockedInSelection()
                   val totalCount = state.selectedDocIds.size
                   if (lockedCount > 0 && lockedCount < totalCount) {
-                    activeDialog = ActiveDialog.ConfirmZipLockedSelection(lockedCount)
+                    onOpenDialog(ActiveDialog.ConfirmZipLockedSelection(lockedCount))
                   } else {
                     viewModel.exportSelectedAsZip(skipLocked = false)
                   }
                 },
                 onCaseBundleClick = { viewModel.openCaseBundle(state.selectedDocIds.toList()) },
-                onMoveClick = { activeDialog = ActiveDialog.BatchMoveSelected },
+                onMoveClick = { onOpenDialog(ActiveDialog.BatchMoveSelected) },
                 onArchiveClick = viewModel::batchArchiveSelected,
                 onLockClick = viewModel::requestBatchLockSelected,
-                onDeleteClick = { activeDialog = ActiveDialog.ConfirmBatchDelete },
+                onDeleteClick = { onOpenDialog(ActiveDialog.ConfirmBatchDelete) },
               )
             } else {
               AnsBottomNavBar(
@@ -776,16 +927,13 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
                   onScanClick = { startScanner(ScanLaunchMode.NEW_DOCUMENT) },
                   onImportImagesClick = { startImageImport(ScanLaunchMode.NEW_DOCUMENT) },
                   onQrScannerClick = startQrScanner,
-                  onWhiteboardClick = { activeDialog = ActiveDialog.WhiteboardInstruction },
+                  onWhiteboardClick = { onOpenDialog(ActiveDialog.WhiteboardInstruction) },
                   onBookModeClick = { startScanner(ScanLaunchMode.BOOK_SPREAD) },
                   onIdCardClick = viewModel::openIdCardComposer,
                   onSignatureClick = viewModel::openSignaturePadFromLibrary,
                   onDateStampClick = viewModel::openDateStampForLatestDocument,
                   onPdfToolsClick = viewModel::openPdfToolsForLatestDocument,
-                  onNewFolderClick = {
-                    dialogError = null
-                    activeDialog = ActiveDialog.CreateFolder
-                  },
+                  onNewFolderClick = { onOpenDialog(ActiveDialog.CreateFolder) },
                   onRedactionClick = viewModel::openRedactionForLatestDocument,
                   onCaseBundleClick = { viewModel.openCaseBundle() },
                   onReceiptClick = viewModel::openReceiptStandalone,
@@ -800,18 +948,17 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
                   onDocumentClick = viewModel::openDocument,
                   onRenameDocumentClick = { doc ->
                     if (viewModel.ensureUnlockedForAction(doc)) {
-                      dialogError = null
-                      activeDialog = ActiveDialog.RenameDocument(doc)
+                      onOpenDialog(ActiveDialog.RenameDocument(doc))
                     }
                   },
                   onTagsDocumentClick = { doc ->
                     if (viewModel.ensureUnlockedForAction(doc)) {
-                      activeDialog = ActiveDialog.EditDocumentTags(doc)
+                      onOpenDialog(ActiveDialog.EditDocumentTags(doc))
                     }
                   },
                   onMoveDocumentClick = { doc ->
                     if (viewModel.ensureUnlockedForAction(doc)) {
-                      activeDialog = ActiveDialog.MoveDocument(doc)
+                      onOpenDialog(ActiveDialog.MoveDocument(doc))
                     }
                   },
                   onArchiveDocumentClick = { doc ->
@@ -823,7 +970,7 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
                   onLockToggleDocumentClick = viewModel::requestLockOrUnlockDocument,
                   onDeleteDocumentClick = { doc ->
                     if (viewModel.ensureUnlockedForAction(doc)) {
-                      activeDialog = ActiveDialog.ConfirmDeleteDocument(doc)
+                      onOpenDialog(ActiveDialog.ConfirmDeleteDocument(doc))
                     }
                   },
                 )
@@ -838,43 +985,33 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
                   onReadUnreadPagesClick = viewModel::readUnreadPagesForSearch,
                   onCancelFtsOcrClick = viewModel::cancelFtsBatchOcr,
                   onSelectFolder = viewModel::selectFolder,
-                  onCreateFolderClick = {
-                    dialogError = null
-                    activeDialog = ActiveDialog.CreateFolder
-                  },
-                  onCreateSubfolderClick = { parent ->
-                    dialogError = null
-                    activeDialog = ActiveDialog.CreateSubfolder(parent)
-                  },
+                  onCreateFolderClick = { onOpenDialog(ActiveDialog.CreateFolder) },
+                  onCreateSubfolderClick = { parent -> onOpenDialog(ActiveDialog.CreateSubfolder(parent)) },
                   onApplyTemplateInFolderClick = { parent ->
                     if (state.folderTemplates.isEmpty()) {
                       viewModel.openFolderTemplatesScreen()
                     } else {
-                      activeDialog = ActiveDialog.ApplyTemplateInFolder(parent)
+                      onOpenDialog(ActiveDialog.ApplyTemplateInFolder(parent))
                     }
                   },
                   onSaveFolderSubtreeTemplateClick = { folder ->
-                    dialogError = null
-                    activeDialog = ActiveDialog.SaveFolderSubtreeTemplate(folder)
+                    onOpenDialog(ActiveDialog.SaveFolderSubtreeTemplate(folder))
                   },
-                  onRenameFolderClick = { folder ->
-                    dialogError = null
-                    activeDialog = ActiveDialog.RenameFolder(folder)
-                  },
+                  onRenameFolderClick = { folder -> onOpenDialog(ActiveDialog.RenameFolder(folder)) },
                   onArchiveFolderClick = { folder ->
-                    activeDialog = ActiveDialog.ConfirmArchiveFolder(folder)
+                    onOpenDialog(ActiveDialog.ConfirmArchiveFolder(folder))
                   },
                   onExportFolderZipClick = { folder ->
                     val total = viewModel.countDocsInFolder(folder)
                     val locked = viewModel.countLockedInFolder(folder)
                     if (locked > 0 && locked < total) {
-                      activeDialog = ActiveDialog.ConfirmZipLockedFolder(folder, locked)
+                      onOpenDialog(ActiveDialog.ConfirmZipLockedFolder(folder, locked))
                     } else {
                       viewModel.exportFolderAsZip(folder, skipLocked = false)
                     }
                   },
                   onDeleteFolderClick = { folder ->
-                    activeDialog = ActiveDialog.ConfirmDeleteFolder(folder)
+                    onOpenDialog(ActiveDialog.ConfirmDeleteFolder(folder))
                   },
                   onSelectTagFilter = viewModel::selectTagFilter,
                   onOpenTagsManagerClick = viewModel::openTagsScreen,
@@ -885,18 +1022,17 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
                   onToggleSelection = viewModel::toggleDocumentSelection,
                   onRenameDocumentClick = { doc ->
                     if (viewModel.ensureUnlockedForAction(doc)) {
-                      dialogError = null
-                      activeDialog = ActiveDialog.RenameDocument(doc)
+                      onOpenDialog(ActiveDialog.RenameDocument(doc))
                     }
                   },
                   onTagsDocumentClick = { doc ->
                     if (viewModel.ensureUnlockedForAction(doc)) {
-                      activeDialog = ActiveDialog.EditDocumentTags(doc)
+                      onOpenDialog(ActiveDialog.EditDocumentTags(doc))
                     }
                   },
                   onMoveDocumentClick = { doc ->
                     if (viewModel.ensureUnlockedForAction(doc)) {
-                      activeDialog = ActiveDialog.MoveDocument(doc)
+                      onOpenDialog(ActiveDialog.MoveDocument(doc))
                     }
                   },
                   onArchiveDocumentClick = { doc ->
@@ -908,7 +1044,7 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
                   onLockToggleDocumentClick = viewModel::requestLockOrUnlockDocument,
                   onDeleteDocumentClick = { doc ->
                     if (viewModel.ensureUnlockedForAction(doc)) {
-                      activeDialog = ActiveDialog.ConfirmDeleteDocument(doc)
+                      onOpenDialog(ActiveDialog.ConfirmDeleteDocument(doc))
                     }
                   },
                   archivedCount = state.archivedBadgeCount,
@@ -926,7 +1062,7 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
                   onImportPdfPagesClick = { startPdfImportPicker(false) },
                   onFullTextSearchClick = viewModel::openFullTextSearchFromTools,
                   onQrScannerClick = startQrScanner,
-                  onWhiteboardClick = { activeDialog = ActiveDialog.WhiteboardInstruction },
+                  onWhiteboardClick = { onOpenDialog(ActiveDialog.WhiteboardInstruction) },
                   onBookModeClick = { startScanner(ScanLaunchMode.BOOK_SPREAD) },
                   onIdCardClick = viewModel::openIdCardComposer,
                   onFlattenIlluminationClick = viewModel::openFlattenForLatestDocument,
@@ -935,16 +1071,13 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
                     if (state.hasGeminiApiKey) {
                       viewModel.openTranslateForLatestDocument()
                     } else {
-                      activeDialog = ActiveDialog.TranslateNeedsKey
+                      onOpenDialog(ActiveDialog.TranslateNeedsKey)
                     }
                   },
                   onSignatureClick = viewModel::openSignaturePadFromLibrary,
                   onDateStampClick = viewModel::openDateStampForLatestDocument,
                   onPdfToolsClick = viewModel::openPdfToolsForLatestDocument,
-                  onNewFolderClick = {
-                    dialogError = null
-                    activeDialog = ActiveDialog.CreateFolder
-                  },
+                  onNewFolderClick = { onOpenDialog(ActiveDialog.CreateFolder) },
                   onRedactionClick = viewModel::openRedactionForLatestDocument,
                   onCaseBundleClick = { viewModel.openCaseBundle() },
                   onReceiptClick = viewModel::openReceiptStandalone,
@@ -981,7 +1114,7 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
                   onAutoNamingModeChange = viewModel::setAutoNamingMode,
                   onAutoNamingDefaultTypeChange = viewModel::setAutoNamingDefaultType,
                   onSaveApiKey = viewModel::saveGeminiApiKey,
-                  onDeleteApiKeyRequest = { activeDialog = ActiveDialog.ConfirmDeleteApiKey },
+                  onDeleteApiKeyRequest = { onOpenDialog(ActiveDialog.ConfirmDeleteApiKey) },
                   onOpenAiStudioLink = {
                     val launched =
                       try {
@@ -999,7 +1132,7 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
                       ).show()
                     }
                   },
-                  onClearExportsRequest = { activeDialog = ActiveDialog.ConfirmClearExports },
+                  onClearExportsRequest = { onOpenDialog(ActiveDialog.ConfirmClearExports) },
                 )
               }
             }
@@ -1017,7 +1150,7 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
             pageFileProvider = viewModel::pageFile,
             onBackClick = {
               if (draft.isNewDocument && draft.hasUnsavedChanges && draft.document.pages.isNotEmpty()) {
-                activeDialog = ActiveDialog.ConfirmDiscardDraft
+                onOpenDialog(ActiveDialog.ConfirmDiscardDraft)
               } else if (!draft.isNewDocument && draft.hasUnsavedChanges) {
                 viewModel.saveActiveDraftAndExit()
               } else {
@@ -1025,8 +1158,7 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
               }
             },
             onRenameClick = {
-              dialogError = null
-              activeDialog = ActiveDialog.EditDraftName(draft.document.name)
+              onOpenDialog(ActiveDialog.EditDraftName(draft.document.name))
             },
             onAddPagesCameraClick = { startScanner(ScanLaunchMode.APPEND_TO_DRAFT) },
             onImportImagesClick = { startImageImport(ScanLaunchMode.APPEND_TO_DRAFT) },
@@ -1039,18 +1171,18 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
             onMoveRightInRtl = { idx -> viewModel.movePage(idx, -1) },
             onMoveLeftInRtl = { idx -> viewModel.movePage(idx, +1) },
             onCropClick = viewModel::openCropScreen,
-            onDeletePageRequest = { idx -> activeDialog = ActiveDialog.ConfirmDeletePage(idx) },
+            onDeletePageRequest = { idx -> onOpenDialog(ActiveDialog.ConfirmDeletePage(idx)) },
             onDeleteDocumentRequest = {
-              activeDialog = ActiveDialog.ConfirmDeleteDocument(draft.document)
+              onOpenDialog(ActiveDialog.ConfirmDeleteDocument(draft.document))
             },
-            onSaveLibraryClick = { triggerSaveDraft(shareAfter = false, buildPdfFirst = false) },
+            onSaveLibraryClick = { onTriggerSaveDraft(false, false) },
             onOcrClick = viewModel::openOcrScreen,
             onReviewTextClick = viewModel::openOcrReview,
             onTranslateClick = { idx ->
               if (state.hasGeminiApiKey) {
                 viewModel.openTranslateForPage(idx)
               } else {
-                activeDialog = ActiveDialog.TranslateNeedsKey
+                onOpenDialog(ActiveDialog.TranslateNeedsKey)
               }
             },
             onFlattenIlluminationClick = viewModel::flattenPage,
@@ -1063,27 +1195,29 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
             },
             showReviewBatchBar = state.showReviewBatchBar,
             onContinueScanClick = {
-              pendingScanWasAutoContinue = false
+              onResetAutoContinue()
               startScanner(ScanLaunchMode.APPEND_TO_DRAFT)
             },
             onRestoreEnhanceClick = viewModel::openRestoreEnhanceForPage,
-            onUndoRestoreRequest = { idx -> activeDialog = ActiveDialog.ConfirmUndoRestore(idx) },
+            onUndoRestoreRequest = { idx -> onOpenDialog(ActiveDialog.ConfirmUndoRestore(idx)) },
             onSmartEraseClick = viewModel::openSmartEraseForPage,
-            onUndoEraseRequest = { idx -> activeDialog = ActiveDialog.ConfirmUndoErase(idx) },
+            onUndoEraseRequest = { idx -> onOpenDialog(ActiveDialog.ConfirmUndoErase(idx)) },
             onSignatureClick = viewModel::openSignaturePadForPage,
-            onUndoSignatureRequest = { idx -> activeDialog = ActiveDialog.ConfirmUndoSignature(idx) },
+            onUndoSignatureRequest = { idx -> onOpenDialog(ActiveDialog.ConfirmUndoSignature(idx)) },
             onDateStampClick = viewModel::openDateStampForPage,
-            onUndoDateStampRequest = { idx -> activeDialog = ActiveDialog.ConfirmUndoDateStamp(idx) },
+            onUndoDateStampRequest = { idx -> onOpenDialog(ActiveDialog.ConfirmUndoDateStamp(idx)) },
             onOverlaySheetClick = { viewModel.openOverlaySheet(draft.document) },
-            onUndoOverlaysRequest = { activeDialog = ActiveDialog.ConfirmUndoOverlays },
+            onUndoOverlaysRequest = { onOpenDialog(ActiveDialog.ConfirmUndoOverlays) },
             onPrintClick = { viewModel.printDocument(draft.document) },
+            onSaveAsClick = { viewModel.openSaveAsDialogForActiveDraft(screen.pageIndex) },
             onExportLongImageClick = viewModel::exportActiveDraftAsLongImage,
             onExportToWordClick = { viewModel.exportActiveDraftToOffice(OfficeExportFormat.WORD) },
+            onExportToWordImagesClick = { viewModel.exportActiveDraftToOffice(OfficeExportFormat.WORD_IMAGES) },
             onExportToExcelClick = { viewModel.exportActiveDraftToOffice(OfficeExportFormat.EXCEL) },
             onLockToggleClick = { viewModel.requestLockOrUnlockDocument(draft.document) },
             onTagsClick = {
               if (viewModel.ensureUnlockedForAction(draft.document)) {
-                activeDialog = ActiveDialog.EditDocumentTags(draft.document)
+                onOpenDialog(ActiveDialog.EditDocumentTags(draft.document))
               }
             },
             onArchiveClick = {
@@ -1097,8 +1231,8 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
             onUndoTextStampClick = viewModel::undoTextStampOnPage,
             onPageNoteClick = viewModel::openPageNoteForPage,
             onCompressToSizeClick = { viewModel.openCompressToSizeDialog(draft.document) },
-            onShareClick = { triggerSaveDraft(shareAfter = true, buildPdfFirst = false) },
-            onSavePdfClick = { triggerSaveDraft(shareAfter = true, buildPdfFirst = true) },
+            onShareClick = { onTriggerSaveDraft(true, false) },
+            onSavePdfClick = { onTriggerSaveDraft(true, true) },
           )
         }
       }
@@ -1112,7 +1246,7 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
             pageFile = viewModel.pageFile(draft.document.id, targetPage.fileName),
             onBackClick = { viewModel.closeCropScreen(screen.pageIndex) },
             onRestoreOriginalRequest = {
-              activeDialog = ActiveDialog.ConfirmRestoreOriginal(screen.pageIndex)
+              onOpenDialog(ActiveDialog.ConfirmRestoreOriginal(screen.pageIndex))
             },
             onApplyCrop = { quad, rotation ->
               viewModel.applyPerspectiveCrop(screen.pageIndex, quad, rotation)
@@ -1173,7 +1307,7 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
             onSaveCorrection = { edited -> viewModel.saveOcrReviewEdit(screen.pageIndex, edited) },
             onUndoCorrection = { viewModel.undoOcrReviewEdit(screen.pageIndex) },
             onRequestReread = {
-              activeDialog = ActiveDialog.ConfirmRereadReviewPage(screen.pageIndex)
+              onOpenDialog(ActiveDialog.ConfirmRereadReviewPage(screen.pageIndex))
             },
             onCopyText = { text ->
               val clipboard =
@@ -1273,7 +1407,7 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
             viewModel.selectSavedSignature(screen.pageIndex, sig)
           },
           onDeleteSignatureRequest = { sig ->
-            activeDialog = ActiveDialog.ConfirmDeleteSignature(sig)
+            onOpenDialog(ActiveDialog.ConfirmDeleteSignature(sig))
           },
           onSignLatestDocumentClick = viewModel::openSignaturePadForLatestDocument,
         )
@@ -1353,7 +1487,7 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
             }
           },
           onShareClick = viewModel::shareBarcodeValue,
-          onClearHistoryRequest = { activeDialog = ActiveDialog.ConfirmClearBarcodeHistory },
+          onClearHistoryRequest = { onOpenDialog(ActiveDialog.ConfirmClearBarcodeHistory) },
         )
       }
 
@@ -1392,7 +1526,7 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
           lastBackupEpochMs = state.lastBackupEpochMs,
           onBackClick = viewModel::closeBackupScreen,
           onCreateBackupSubmit = viewModel::createEncryptedBackup,
-          onPickRestoreFileClick = { openBackupPickerLauncher.launch(arrayOf("*/*")) },
+          onPickRestoreFileClick = onLaunchBackupPicker,
           onSubmitRestorePassword = viewModel::inspectSelectedBackup,
           onDismissRestorePassword = viewModel::dismissRestorePasswordPrompt,
           onApplyRestore = viewModel::applyBackupRestore,
@@ -1410,7 +1544,7 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
           onBackClick = viewModel::closeTrashScreen,
           onRestoreClick = { item -> viewModel.restoreTrashedDocument(item.document.id) },
           onPermanentDeleteRequest = { item ->
-            activeDialog = ActiveDialog.ConfirmPermanentDeleteTrash(item)
+            onOpenDialog(ActiveDialog.ConfirmPermanentDeleteTrash(item))
           },
         )
       }
@@ -1679,34 +1813,14 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
         }
       }
     }
+}
 
-    // Subtle blocking overlay during PDF/JPG export, ID card composition, or disk copy
-    AnimatedVisibility(visible = state.isBusy, enter = fadeIn(), exit = fadeOut()) {
-      Box(
-        modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)),
-        contentAlignment = Alignment.Center,
-      ) {
-        Surface(
-          shape = RoundedCornerShape(18.dp),
-          color = MaterialTheme.colorScheme.surface,
-          tonalElevation = 6.dp,
-        ) {
-          Column(
-            modifier = Modifier.padding(horizontal = 28.dp, vertical = 22.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-          ) {
-            CircularProgressIndicator(modifier = Modifier.size(34.dp), strokeWidth = 3.dp)
-            Text(
-              text = stringResource(R.string.working_indicator),
-              style = MaterialTheme.typography.titleSmall,
-            )
-          }
-        }
-      }
-    }
-  }
-
+@Composable
+private fun AnsScanOverlayDialogs(
+  context: Context,
+  state: ScannerAppState,
+  viewModel: ScannerViewModel,
+) {
   // Share & Export Bottom Sheet
   state.shareSheetDocument?.let { shareDoc ->
     ShareExportSheet(
@@ -1714,15 +1828,29 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
       pageFileProvider = viewModel::pageFile,
       onDismiss = viewModel::dismissShareSheet,
       onShareAsPdf = { viewModel.shareDocumentAsPdf(shareDoc) },
+      onShareAsSingleJpg = { viewModel.shareSinglePageAsJpeg(shareDoc, 0) },
+      onShareAsImages = { viewModel.shareDocumentAsImages(shareDoc) },
+      onSaveAsClick = { viewModel.openSaveAsDialog(shareDoc, 0) },
       onOpenOverlaySheet = { viewModel.openOverlaySheet(shareDoc) },
       onPrintClick = { viewModel.printDocument(shareDoc) },
-      onShareAsImages = { viewModel.shareDocumentAsImages(shareDoc) },
       onExportSeparatePdfs = { viewModel.exportDocumentSeparatePdfsAndShare(shareDoc) },
       onSaveToDownloads = { viewModel.saveDocumentPdfToDownloads(shareDoc) },
       onExportLongImage = { viewModel.exportDocumentLongImage(shareDoc) },
       onExportToWord = { viewModel.exportDocumentToOffice(shareDoc, OfficeExportFormat.WORD) },
+      onExportToWordImages = { viewModel.exportDocumentToOffice(shareDoc, OfficeExportFormat.WORD_IMAGES) },
       onExportToExcel = { viewModel.exportDocumentToOffice(shareDoc, OfficeExportFormat.EXCEL) },
       onCompressToSize = { viewModel.openCompressToSizeDialog(shareDoc) },
+    )
+  }
+
+  // System Picker («احفظ في…») choice dialog
+  state.saveAsTargetDocument?.let { saveDoc ->
+    SaveAsChooserDialog(
+      document = saveDoc,
+      onDismiss = viewModel::dismissSaveAsDialog,
+      onSelectMode = { mode ->
+        viewModel.executeSaveAs(saveDoc, state.saveAsTargetPageIndex, mode)
+      },
     )
   }
 
@@ -1925,6 +2053,7 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
       onDismiss = viewModel::dismissOfficeExportResult,
       onShare = { viewModel.shareOfficeExportResult(officeResult) },
       onSaveToDownloads = { viewModel.saveOfficeExportToDownloads(officeResult) },
+      onSaveAs = { viewModel.saveOfficeExportWithSystemPicker(officeResult) },
     )
   }
 
@@ -2152,7 +2281,18 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
 
     null -> Unit
   }
+}
 
+@Composable
+private fun AnsScanActiveDialogHost(
+  activeDialog: ActiveDialog?,
+  dialogError: String?,
+  state: ScannerAppState,
+  viewModel: ScannerViewModel,
+  onDismiss: () -> Unit,
+  onDialogError: (String?) -> Unit,
+  onStartScanner: (ScanLaunchMode) -> Unit,
+) {
   // Dialogs
   when (val dialog = activeDialog) {
     ActiveDialog.CreateFolder -> {
@@ -2163,16 +2303,16 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
         confirmLabel = stringResource(R.string.create),
         errorText = dialogError,
         onDismiss = {
-          dialogError = null
-          activeDialog = null
+          onDialogError(null)
+          onDismiss()
         },
         onConfirm = { name ->
           val err = viewModel.createFolder(name)
           if (err == null) {
-            dialogError = null
-            activeDialog = null
+            onDialogError(null)
+            onDismiss()
           } else {
-            dialogError = err
+            onDialogError(err)
           }
         },
       )
@@ -2186,16 +2326,16 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
         confirmLabel = stringResource(R.string.save),
         errorText = dialogError,
         onDismiss = {
-          dialogError = null
-          activeDialog = null
+          onDialogError(null)
+          onDismiss()
         },
         onConfirm = { newName ->
           val err = viewModel.renameFolder(dialog.oldName, newName)
           if (err == null) {
-            dialogError = null
-            activeDialog = null
+            onDialogError(null)
+            onDismiss()
           } else {
-            dialogError = err
+            onDialogError(err)
           }
         },
       )
@@ -2206,10 +2346,10 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
         title = stringResource(R.string.confirm_delete_folder_title),
         message = stringResource(R.string.confirm_delete_folder_message, dialog.folderName),
         confirmLabel = stringResource(R.string.delete),
-        onDismiss = { activeDialog = null },
+        onDismiss = { onDismiss() },
         onConfirm = {
           viewModel.deleteFolder(dialog.folderName)
-          activeDialog = null
+          onDismiss()
         },
       )
     }
@@ -2222,12 +2362,12 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
         confirmLabel = stringResource(R.string.save),
         errorText = dialogError,
         onDismiss = {
-          dialogError = null
-          activeDialog = null
+          onDialogError(null)
+          onDismiss()
         },
         onConfirm = { newName ->
           viewModel.renameDocument(dialog.doc.id, newName)
-          activeDialog = null
+          onDismiss()
         },
       )
     }
@@ -2238,10 +2378,10 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
         label = stringResource(R.string.document_name_hint),
         initialValue = dialog.currentName,
         confirmLabel = stringResource(R.string.save),
-        onDismiss = { activeDialog = null },
+        onDismiss = { onDismiss() },
         onConfirm = { newName ->
           viewModel.updateDraftName(newName)
-          activeDialog = null
+          onDismiss()
         },
       )
     }
@@ -2250,10 +2390,10 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
       ChooseFolderDialog(
         folders = state.folders,
         currentFolder = dialog.doc.folder,
-        onDismiss = { activeDialog = null },
+        onDismiss = { onDismiss() },
         onSelectFolder = { target ->
           viewModel.moveDocumentToFolder(dialog.doc.id, target)
-          activeDialog = null
+          onDismiss()
         },
       )
     }
@@ -2262,10 +2402,10 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
       ChooseFolderDialog(
         folders = state.folders,
         currentFolder = null,
-        onDismiss = { activeDialog = null },
+        onDismiss = { onDismiss() },
         onSelectFolder = { target ->
           viewModel.batchMoveSelectedToFolder(target)
-          activeDialog = null
+          onDismiss()
         },
       )
     }
@@ -2275,9 +2415,9 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
         title = stringResource(R.string.batch_delete_title),
         message = stringResource(R.string.batch_delete_message, state.selectedDocIds.size),
         confirmLabel = stringResource(R.string.delete),
-        onDismiss = { activeDialog = null },
+        onDismiss = { onDismiss() },
         onConfirm = {
-          activeDialog = null
+          onDismiss()
           viewModel.batchDeleteSelected()
         },
       )
@@ -2288,9 +2428,9 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
         title = stringResource(R.string.confirm_delete_document_title),
         message = stringResource(R.string.confirm_delete_document_message, dialog.doc.name),
         confirmLabel = stringResource(R.string.delete),
-        onDismiss = { activeDialog = null },
+        onDismiss = { onDismiss() },
         onConfirm = {
-          activeDialog = null
+          onDismiss()
           viewModel.deleteDocument(dialog.doc.id)
         },
       )
@@ -2301,9 +2441,9 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
         title = stringResource(R.string.confirm_delete_page_title),
         message = stringResource(R.string.confirm_delete_page_message, dialog.pageIndex + 1),
         confirmLabel = stringResource(R.string.delete),
-        onDismiss = { activeDialog = null },
+        onDismiss = { onDismiss() },
         onConfirm = {
-          activeDialog = null
+          onDismiss()
           viewModel.deletePage(dialog.pageIndex)
         },
       )
@@ -2315,9 +2455,9 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
         message = stringResource(R.string.confirm_restore_original_message),
         confirmLabel = stringResource(R.string.crop_restore_original),
         isDestructive = false,
-        onDismiss = { activeDialog = null },
+        onDismiss = { onDismiss() },
         onConfirm = {
-          activeDialog = null
+          onDismiss()
           viewModel.restoreOriginalPage(dialog.pageIndex)
         },
       )
@@ -2328,9 +2468,9 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
         title = stringResource(R.string.confirm_discard_scan_title),
         message = stringResource(R.string.confirm_discard_scan_message),
         confirmLabel = stringResource(R.string.discard),
-        onDismiss = { activeDialog = null },
+        onDismiss = { onDismiss() },
         onConfirm = {
-          activeDialog = null
+          onDismiss()
           viewModel.discardActiveDraft()
         },
       )
@@ -2341,9 +2481,9 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
         title = stringResource(R.string.confirm_clear_exports_title),
         message = stringResource(R.string.confirm_clear_exports_message),
         confirmLabel = stringResource(R.string.delete),
-        onDismiss = { activeDialog = null },
+        onDismiss = { onDismiss() },
         onConfirm = {
-          activeDialog = null
+          onDismiss()
           viewModel.clearExports()
         },
       )
@@ -2354,9 +2494,9 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
         title = stringResource(R.string.confirm_delete_key_title),
         message = stringResource(R.string.confirm_delete_key_message),
         confirmLabel = stringResource(R.string.delete),
-        onDismiss = { activeDialog = null },
+        onDismiss = { onDismiss() },
         onConfirm = {
-          activeDialog = null
+          onDismiss()
           viewModel.deleteGeminiApiKey()
         },
       )
@@ -2368,9 +2508,9 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
         message = stringResource(R.string.confirm_undo_signature_message),
         confirmLabel = stringResource(R.string.signature_undo_action),
         isDestructive = false,
-        onDismiss = { activeDialog = null },
+        onDismiss = { onDismiss() },
         onConfirm = {
-          activeDialog = null
+          onDismiss()
           viewModel.undoSignatureOnPage(dialog.pageIndex)
         },
       )
@@ -2381,9 +2521,9 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
         title = stringResource(R.string.confirm_delete_signature_title),
         message = stringResource(R.string.confirm_delete_signature_message),
         confirmLabel = stringResource(R.string.delete),
-        onDismiss = { activeDialog = null },
+        onDismiss = { onDismiss() },
         onConfirm = {
-          activeDialog = null
+          onDismiss()
           viewModel.deleteSavedSignature(dialog.signature.id)
         },
       )
@@ -2395,9 +2535,9 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
         message = stringResource(R.string.confirm_undo_stamp_message),
         confirmLabel = stringResource(R.string.stamp_undo_action),
         isDestructive = false,
-        onDismiss = { activeDialog = null },
+        onDismiss = { onDismiss() },
         onConfirm = {
-          activeDialog = null
+          onDismiss()
           viewModel.undoDateStampOnPage(dialog.pageIndex)
         },
       )
@@ -2409,9 +2549,9 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
         message = stringResource(R.string.overlay_confirm_undo_message),
         confirmLabel = stringResource(R.string.overlay_undo_action),
         isDestructive = false,
-        onDismiss = { activeDialog = null },
+        onDismiss = { onDismiss() },
         onConfirm = {
-          activeDialog = null
+          onDismiss()
           viewModel.undoOverlaysOnActiveDraft()
         },
       )
@@ -2423,9 +2563,9 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
         message = stringResource(R.string.confirm_undo_restore_message),
         confirmLabel = stringResource(R.string.restore_undo_full_action),
         isDestructive = false,
-        onDismiss = { activeDialog = null },
+        onDismiss = { onDismiss() },
         onConfirm = {
-          activeDialog = null
+          onDismiss()
           viewModel.undoRestoreOnPage(dialog.pageIndex)
         },
       )
@@ -2437,9 +2577,9 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
         message = stringResource(R.string.confirm_undo_erase_message),
         confirmLabel = stringResource(R.string.erase_undo_action),
         isDestructive = false,
-        onDismiss = { activeDialog = null },
+        onDismiss = { onDismiss() },
         onConfirm = {
-          activeDialog = null
+          onDismiss()
           viewModel.undoSmartEraseOnPage(dialog.pageIndex)
         },
       )
@@ -2451,9 +2591,9 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
         message = stringResource(R.string.translate_needs_key_dialog_message),
         confirmLabel = stringResource(R.string.translate_go_to_settings),
         isDestructive = false,
-        onDismiss = { activeDialog = null },
+        onDismiss = { onDismiss() },
         onConfirm = {
-          activeDialog = null
+          onDismiss()
           viewModel.openKeySettingsFromTranslate()
         },
       )
@@ -2464,9 +2604,9 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
         title = stringResource(R.string.qr_clear_history_title),
         message = stringResource(R.string.qr_clear_history_message),
         confirmLabel = stringResource(R.string.qr_clear_history),
-        onDismiss = { activeDialog = null },
+        onDismiss = { onDismiss() },
         onConfirm = {
-          activeDialog = null
+          onDismiss()
           viewModel.clearBarcodeHistory()
         },
       )
@@ -2478,10 +2618,10 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
         message = stringResource(R.string.whiteboard_dialog_message),
         confirmLabel = stringResource(R.string.whiteboard_start_scan),
         isDestructive = false,
-        onDismiss = { activeDialog = null },
+        onDismiss = { onDismiss() },
         onConfirm = {
-          activeDialog = null
-          startScanner(ScanLaunchMode.WHITEBOARD)
+          onDismiss()
+          onStartScanner(ScanLaunchMode.WHITEBOARD)
         },
       )
     }
@@ -2492,10 +2632,10 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
         message = stringResource(R.string.review_reread_confirm_message),
         confirmLabel = stringResource(R.string.review_reread_button),
         isDestructive = false,
-        onDismiss = { activeDialog = null },
+        onDismiss = { onDismiss() },
         onConfirm = {
           val idx = dialog.pageIndex
-          activeDialog = null
+          onDismiss()
           viewModel.runOcrForReviewPage(idx)
         },
       )
@@ -2507,10 +2647,10 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
         message = stringResource(R.string.confirm_permanent_delete_message, dialog.item.document.name),
         confirmLabel = stringResource(R.string.trash_permanent_delete_button),
         isDestructive = true,
-        onDismiss = { activeDialog = null },
+        onDismiss = { onDismiss() },
         onConfirm = {
           val id = dialog.item.document.id
-          activeDialog = null
+          onDismiss()
           viewModel.permanentlyDeleteTrashedDocument(id)
         },
       )
@@ -2524,16 +2664,16 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
         confirmLabel = stringResource(R.string.create),
         errorText = dialogError,
         onDismiss = {
-          dialogError = null
-          activeDialog = null
+          onDialogError(null)
+          onDismiss()
         },
         onConfirm = { name ->
           val err = viewModel.createFolder(name, parentFolder = dialog.parent)
           if (err == null) {
-            dialogError = null
-            activeDialog = null
+            onDialogError(null)
+            onDismiss()
           } else {
-            dialogError = err
+            onDialogError(err)
           }
         },
       )
@@ -2546,10 +2686,10 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
         message = stringResource(R.string.archive_confirm_folder_message, display),
         confirmLabel = stringResource(R.string.archive_action),
         isDestructive = false,
-        onDismiss = { activeDialog = null },
+        onDismiss = { onDismiss() },
         onConfirm = {
           val path = dialog.folderPath
-          activeDialog = null
+          onDismiss()
           viewModel.archiveFolder(path)
         },
       )
@@ -2560,10 +2700,10 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
         documentName = dialog.doc.name,
         initialTags = dialog.doc.tags,
         allExistingTags = state.allTags.map { it.name },
-        onDismiss = { activeDialog = null },
+        onDismiss = { onDismiss() },
         onSave = { tags ->
           val docId = dialog.doc.id
-          activeDialog = null
+          onDismiss()
           viewModel.updateDocumentTags(docId, tags)
         },
       )
@@ -2578,16 +2718,16 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
         confirmLabel = stringResource(R.string.save),
         errorText = dialogError,
         onDismiss = {
-          dialogError = null
-          activeDialog = null
+          onDialogError(null)
+          onDismiss()
         },
         onConfirm = { name ->
           val err = viewModel.saveCurrentFoldersAsTemplate(name, subtreeRoot = dialog.folderPath)
           if (err == null) {
-            dialogError = null
-            activeDialog = null
+            onDialogError(null)
+            onDismiss()
           } else {
-            dialogError = err
+            onDialogError(err)
           }
         },
       )
@@ -2595,7 +2735,7 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
 
     is ActiveDialog.ApplyTemplateInFolder -> {
       AlertDialog(
-        onDismissRequest = { activeDialog = null },
+        onDismissRequest = { onDismiss() },
         title = { Text(stringResource(R.string.folder_tmpl_apply_inside_action)) },
         text = {
           Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2613,7 +2753,7 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
                   Modifier.fillMaxWidth()
                     .clickable {
                       val parent = dialog.parentFolder
-                      activeDialog = null
+                      onDismiss()
                       viewModel.applyFolderTemplate(tmpl, null, parent)
                     }
                     .testTag("pick_tmpl_for_folder_${tmpl.id}"),
@@ -2649,7 +2789,7 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
           }
         },
         confirmButton = {
-          TextButton(onClick = { activeDialog = null }) {
+          TextButton(onClick = { onDismiss() }) {
             Text(stringResource(R.string.cancel))
           }
         },
@@ -2665,15 +2805,15 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
         confirmLabel = stringResource(R.string.auto_name_save_button),
         errorText = dialogError,
         onDismiss = {
-          dialogError = null
-          activeDialog = null
+          onDialogError(null)
+          onDismiss()
         },
         onConfirm = { chosen ->
           val clean = chosen.trim().ifEmpty { dialog.defaultName }
           val shareAfter = dialog.shareAfter
           val buildPdfFirst = dialog.buildPdfFirst
-          dialogError = null
-          activeDialog = null
+          onDialogError(null)
+          onDismiss()
           if (shareAfter) {
             viewModel.saveActiveDraftAndOpenShareSheet(buildPdfFirst = buildPdfFirst, overrideName = clean)
           } else {
@@ -2686,12 +2826,12 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
     is ActiveDialog.EntityNumberBeforeSave -> {
       EntityNumberNameDialog(
         previewFallback = dialog.fallbackPreview,
-        onDismiss = { activeDialog = null },
+        onDismiss = { onDismiss() },
         onConfirm = { entity, number ->
           val resolved = viewModel.resolveEntityNumberName(entity, number)
           val shareAfter = dialog.shareAfter
           val buildPdfFirst = dialog.buildPdfFirst
-          activeDialog = null
+          onDismiss()
           if (shareAfter) {
             viewModel.saveActiveDraftAndOpenShareSheet(buildPdfFirst = buildPdfFirst, overrideName = resolved)
           } else {
@@ -2706,10 +2846,10 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
         lockedCount = dialog.lockedCount,
         onConfirm = {
           val path = dialog.folderPath
-          activeDialog = null
+          onDismiss()
           viewModel.exportFolderAsZip(path, skipLocked = true)
         },
-        onDismiss = { activeDialog = null },
+        onDismiss = { onDismiss() },
       )
     }
 
@@ -2717,10 +2857,10 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
       ZipLockedSkipDialog(
         lockedCount = dialog.lockedCount,
         onConfirm = {
-          activeDialog = null
+          onDismiss()
           viewModel.exportSelectedAsZip(skipLocked = true)
         },
-        onDismiss = { activeDialog = null },
+        onDismiss = { onDismiss() },
       )
     }
 
@@ -2991,17 +3131,8 @@ private fun launchShareIntent(context: Context, payload: PendingShare): Boolean 
         val file = File(payload.filePath)
         if (!file.exists()) return false
         val uri = FileProvider.getUriForFile(context, authority, file)
-        val intent =
-          Intent(Intent.ACTION_SEND).apply {
-            type = "application/pdf"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_TITLE, payload.displayName)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-          }
-        context.startActivity(
-          Intent.createChooser(intent, context.getString(R.string.share_pdf_chooser))
-        )
-        true
+        val intent = buildSingleSendIntent(context, uri, "application/pdf", payload.displayName)
+        tryStartShareChooser(context, intent, R.string.share_pdf_chooser)
       }
       is PendingShare.PdfList -> {
         val uris =
@@ -3014,24 +3145,11 @@ private fun launchShareIntent(context: Context, payload: PendingShare): Boolean 
         if (uris.isEmpty()) return false
         val intent =
           if (uris.size == 1) {
-            Intent(Intent.ACTION_SEND).apply {
-              type = "application/pdf"
-              putExtra(Intent.EXTRA_STREAM, uris.first())
-              putExtra(Intent.EXTRA_TITLE, payload.displayName)
-              addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
+            buildSingleSendIntent(context, uris.first(), "application/pdf", payload.displayName)
           } else {
-            Intent(Intent.ACTION_SEND_MULTIPLE).apply {
-              type = "application/pdf"
-              putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
-              putExtra(Intent.EXTRA_TITLE, payload.displayName)
-              addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
+            buildMultipleSendIntent(context, uris, "application/pdf", payload.displayName)
           }
-        context.startActivity(
-          Intent.createChooser(intent, context.getString(R.string.share_separate_pdfs_chooser))
-        )
-        true
+        tryStartShareChooser(context, intent, R.string.share_separate_pdfs_chooser)
       }
       is PendingShare.Jpegs -> {
         val uris =
@@ -3044,56 +3162,29 @@ private fun launchShareIntent(context: Context, payload: PendingShare): Boolean 
         if (uris.isEmpty()) return false
         val intent =
           if (uris.size == 1) {
-            Intent(Intent.ACTION_SEND).apply {
-              type = "image/jpeg"
-              putExtra(Intent.EXTRA_STREAM, uris.first())
-              putExtra(Intent.EXTRA_TITLE, payload.displayName)
-              addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
+            buildSingleSendIntent(context, uris.first(), "image/jpeg", payload.displayName)
           } else {
-            Intent(Intent.ACTION_SEND_MULTIPLE).apply {
-              type = "image/jpeg"
-              putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
-              putExtra(Intent.EXTRA_TITLE, payload.displayName)
-              addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
+            buildMultipleSendIntent(context, uris, "image/jpeg", payload.displayName)
           }
-        context.startActivity(
-          Intent.createChooser(intent, context.getString(R.string.share_jpg_chooser))
-        )
-        true
+        tryStartShareChooser(context, intent, R.string.share_jpg_chooser)
       }
       is PendingShare.SingleJpeg -> {
         val file = File(payload.filePath)
         if (!file.exists()) return false
         val uri = FileProvider.getUriForFile(context, authority, file)
-        val intent =
-          Intent(Intent.ACTION_SEND).apply {
-            type = "image/jpeg"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_TITLE, payload.displayName)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-          }
-        context.startActivity(
-          Intent.createChooser(intent, context.getString(R.string.share_single_jpg_chooser))
+        val intent = buildSingleSendIntent(context, uri, "image/jpeg", payload.displayName)
+        tryStartShareChooser(
+          context,
+          intent,
+          payload.chooserTitleRes ?: R.string.share_single_jpg_chooser,
         )
-        true
       }
       is PendingShare.TextFile -> {
         val file = File(payload.filePath)
         if (!file.exists()) return false
         val uri = FileProvider.getUriForFile(context, authority, file)
-        val intent =
-          Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_TITLE, payload.displayName)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-          }
-        context.startActivity(
-          Intent.createChooser(intent, context.getString(R.string.ocr_share_txt_chooser))
-        )
-        true
+        val intent = buildSingleSendIntent(context, uri, "text/plain", payload.displayName)
+        tryStartShareChooser(context, intent, R.string.ocr_share_txt_chooser)
       }
       is PendingShare.PlainText -> {
         val intent =
@@ -3102,62 +3193,89 @@ private fun launchShareIntent(context: Context, payload: PendingShare): Boolean 
             putExtra(Intent.EXTRA_TEXT, payload.text)
             putExtra(Intent.EXTRA_SUBJECT, payload.displayName)
           }
-        context.startActivity(
-          Intent.createChooser(intent, context.getString(R.string.ocr_share_text_chooser))
-        )
-        true
+        tryStartShareChooser(context, intent, R.string.ocr_share_text_chooser)
       }
       is PendingShare.OfficeDocument -> {
         val file = File(payload.filePath)
         if (!file.exists()) return false
         val uri = FileProvider.getUriForFile(context, authority, file)
-        val intent =
-          Intent(Intent.ACTION_SEND).apply {
-            type = payload.mimeType
-            putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_TITLE, payload.displayName)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-          }
+        val intent = buildSingleSendIntent(context, uri, payload.mimeType, payload.displayName)
         val chooserRes =
           if (payload.mimeType == OfficeExportFormat.WORD.mimeType) R.string.share_word_chooser
           else R.string.share_excel_chooser
-        context.startActivity(Intent.createChooser(intent, context.getString(chooserRes)))
-        true
+        tryStartShareChooser(context, intent, chooserRes)
       }
       is PendingShare.BackupArchive -> {
         val file = File(payload.filePath)
         if (!file.exists()) return false
         val uri = FileProvider.getUriForFile(context, authority, file)
         val intent =
-          Intent(Intent.ACTION_SEND).apply {
-            type = BackupArchiveManager.MIME_TYPE
-            putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_TITLE, payload.displayName)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-          }
-        context.startActivity(
-          Intent.createChooser(intent, context.getString(R.string.backup_share_chooser))
-        )
-        true
+          buildSingleSendIntent(context, uri, BackupArchiveManager.MIME_TYPE, payload.displayName)
+        tryStartShareChooser(context, intent, R.string.backup_share_chooser)
       }
       is PendingShare.ZipArchive -> {
         val file = File(payload.filePath)
         if (!file.exists()) return false
         val uri = FileProvider.getUriForFile(context, authority, file)
         val intent =
-          Intent(Intent.ACTION_SEND).apply {
-            type = "application/zip"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_TITLE, "${payload.displayName}.zip")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-          }
-        context.startActivity(
-          Intent.createChooser(intent, context.getString(R.string.share_zip_chooser))
-        )
-        true
+          buildSingleSendIntent(context, uri, "application/zip", "${payload.displayName}.zip")
+        tryStartShareChooser(context, intent, R.string.share_zip_chooser)
       }
     }
   } catch (_: Exception) {
+    false
+  }
+}
+
+private fun buildSingleSendIntent(
+  context: Context,
+  uri: Uri,
+  mimeType: String,
+  title: String,
+): Intent {
+  return Intent(Intent.ACTION_SEND).apply {
+    type = mimeType
+    putExtra(Intent.EXTRA_STREAM, uri)
+    putExtra(Intent.EXTRA_TITLE, title)
+    putExtra(Intent.EXTRA_SUBJECT, title)
+    clipData = ClipData.newUri(context.contentResolver, title, uri)
+    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+  }
+}
+
+private fun buildMultipleSendIntent(
+  context: Context,
+  uris: ArrayList<Uri>,
+  mimeType: String,
+  title: String,
+): Intent {
+  val clip =
+    ClipData.newUri(context.contentResolver, title, uris.first()).apply {
+      uris.drop(1).forEach { u -> addItem(ClipData.Item(u)) }
+    }
+  return Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+    type = mimeType
+    putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+    putExtra(Intent.EXTRA_TITLE, title)
+    putExtra(Intent.EXTRA_SUBJECT, title)
+    clipData = clip
+    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+  }
+}
+
+private fun tryStartShareChooser(
+  context: Context,
+  shareIntent: Intent,
+  chooserTitleRes: Int,
+): Boolean {
+  val receivers = context.packageManager.queryIntentActivities(shareIntent, 0)
+  if (receivers.isEmpty()) return false
+  return try {
+    val chooser = Intent.createChooser(shareIntent, context.getString(chooserTitleRes))
+    chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    context.startActivity(chooser)
+    true
+  } catch (_: ActivityNotFoundException) {
     false
   }
 }

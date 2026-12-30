@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -23,11 +24,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Collections
 import androidx.compose.material.icons.outlined.Compress
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.FormatListNumbered
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.PermMedia
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.TableChart
@@ -65,13 +69,16 @@ fun ShareExportSheet(
   pageFileProvider: (docId: String, fileName: String) -> File,
   onDismiss: () -> Unit,
   onShareAsPdf: () -> Unit,
+  onShareAsSingleJpg: () -> Unit,
+  onShareAsImages: () -> Unit,
+  onSaveAsClick: () -> Unit,
   onOpenOverlaySheet: () -> Unit,
   onPrintClick: () -> Unit,
-  onShareAsImages: () -> Unit,
   onExportSeparatePdfs: () -> Unit,
   onSaveToDownloads: () -> Unit,
   onExportLongImage: () -> Unit,
   onExportToWord: () -> Unit,
+  onExportToWordImages: () -> Unit,
   onExportToExcel: () -> Unit,
   onCompressToSize: () -> Unit,
 ) {
@@ -152,16 +159,22 @@ fun ShareExportSheet(
         }
       }
 
-      Spacer(modifier = Modifier.height(18.dp))
+      Spacer(modifier = Modifier.height(16.dp))
 
-      // Quick system share row for PDF and JPG
+      // Direct share section («مشاركة مباشرة»: PDF / JPG / عدة صور)
+      Text(
+        text = stringResource(R.string.share_direct_section_title),
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+      )
       Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
         QuickShareTile(
           icon = Icons.Outlined.PictureAsPdf,
-          label = stringResource(R.string.share_quick_pdf),
+          label = stringResource(R.string.share_direct_pdf_chip),
           containerColor = MaterialTheme.colorScheme.primaryContainer,
           contentColor = MaterialTheme.colorScheme.primary,
           onClick = onShareAsPdf,
@@ -169,11 +182,19 @@ fun ShareExportSheet(
         )
         QuickShareTile(
           icon = Icons.Outlined.Image,
-          label = stringResource(R.string.share_quick_jpg),
+          label = stringResource(R.string.share_direct_single_jpg_chip),
           containerColor = MaterialTheme.colorScheme.secondaryContainer,
           contentColor = MaterialTheme.colorScheme.secondary,
-          onClick = onShareAsImages,
+          onClick = onShareAsSingleJpg,
           modifier = Modifier.weight(1f).testTag("share_quick_jpg_button"),
+        )
+        QuickShareTile(
+          icon = Icons.Outlined.Collections,
+          label = stringResource(R.string.share_direct_multi_jpg_chip),
+          containerColor = MaterialTheme.colorScheme.surfaceVariant,
+          contentColor = MaterialTheme.colorScheme.onSurface,
+          onClick = onShareAsImages,
+          modifier = Modifier.weight(1.1f).testTag("share_quick_multi_images_button"),
         )
       }
 
@@ -188,10 +209,28 @@ fun ShareExportSheet(
         tag = "share_option_pdf",
       )
       ShareOptionRow(
-        icon = Icons.Outlined.FormatListNumbered,
-        title = stringResource(R.string.overlay_action_title),
-        onClick = onOpenOverlaySheet,
-        tag = "share_option_overlay",
+        icon = Icons.Outlined.Image,
+        title = stringResource(R.string.share_as_single_jpg),
+        onClick = onShareAsSingleJpg,
+        tag = "share_option_single_jpg",
+      )
+      ShareOptionRow(
+        icon = Icons.Outlined.Collections,
+        title = stringResource(R.string.share_as_multiple_images, document.pageCount),
+        onClick = onShareAsImages,
+        tag = "share_option_images",
+      )
+      ShareOptionRow(
+        icon = Icons.Outlined.FolderOpen,
+        title = stringResource(R.string.save_as_action),
+        onClick = onSaveAsClick,
+        tag = "share_option_save_as",
+      )
+      ShareOptionRow(
+        icon = Icons.Outlined.Download,
+        title = stringResource(R.string.save_to_downloads),
+        onClick = onSaveToDownloads,
+        tag = "share_option_downloads",
       )
       ShareOptionRow(
         icon = Icons.Outlined.Print,
@@ -200,22 +239,16 @@ fun ShareExportSheet(
         tag = "share_option_print",
       )
       ShareOptionRow(
-        icon = Icons.Outlined.Image,
-        title = stringResource(R.string.share_as_images),
-        onClick = onShareAsImages,
-        tag = "share_option_images",
+        icon = Icons.Outlined.FormatListNumbered,
+        title = stringResource(R.string.overlay_action_title),
+        onClick = onOpenOverlaySheet,
+        tag = "share_option_overlay",
       )
       ShareOptionRow(
         icon = Icons.Outlined.Description,
         title = stringResource(R.string.export_separate_pdfs),
         onClick = onExportSeparatePdfs,
         tag = "share_option_separate_pdfs",
-      )
-      ShareOptionRow(
-        icon = Icons.Outlined.Download,
-        title = stringResource(R.string.save_to_downloads),
-        onClick = onSaveToDownloads,
-        tag = "share_option_downloads",
       )
       ShareOptionRow(
         icon = Icons.Outlined.ViewAgenda,
@@ -228,6 +261,13 @@ fun ShareExportSheet(
         title = stringResource(R.string.export_to_word),
         onClick = onExportToWord,
         tag = "share_option_word",
+      )
+      ShareOptionRow(
+        icon = Icons.Outlined.PermMedia,
+        title = stringResource(R.string.export_to_word_images),
+        subtitle = stringResource(R.string.export_to_word_images_subtitle),
+        onClick = onExportToWordImages,
+        tag = "share_option_word_images",
       )
       ShareOptionRow(
         icon = Icons.Outlined.Compress,
@@ -256,12 +296,12 @@ private fun QuickShareTile(
 ) {
   Surface(
     onClick = onClick,
-    shape = RoundedCornerShape(16.dp),
-    color = containerColor.copy(alpha = 0.65f),
-    modifier = modifier.height(60.dp),
+    shape = RoundedCornerShape(14.dp),
+    color = containerColor.copy(alpha = 0.72f),
+    modifier = modifier.height(54.dp),
   ) {
     Row(
-      modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+      modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.Center,
     ) {
@@ -269,21 +309,23 @@ private fun QuickShareTile(
         imageVector = icon,
         contentDescription = null,
         tint = contentColor,
-        modifier = Modifier.size(22.dp),
+        modifier = Modifier.size(18.dp),
       )
-      Spacer(modifier = Modifier.width(8.dp))
+      Spacer(modifier = Modifier.width(5.dp))
       Text(
         text = label,
-        style = MaterialTheme.typography.titleMedium,
+        style = MaterialTheme.typography.labelLarge,
         fontWeight = FontWeight.Bold,
         color = contentColor,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
       )
-      Spacer(modifier = Modifier.width(6.dp))
+      Spacer(modifier = Modifier.width(4.dp))
       Icon(
         imageVector = Icons.Rounded.Share,
         contentDescription = null,
         tint = contentColor.copy(alpha = 0.75f),
-        modifier = Modifier.size(16.dp),
+        modifier = Modifier.size(14.dp),
       )
     }
   }
@@ -293,15 +335,16 @@ private fun QuickShareTile(
 private fun ShareOptionRow(
   icon: ImageVector,
   title: String,
+  subtitle: String? = null,
   onClick: () -> Unit,
   tag: String,
 ) {
   Row(
     modifier =
       Modifier.fillMaxWidth()
-        .height(56.dp)
+        .heightIn(min = 56.dp)
         .clickable(onClick = onClick)
-        .padding(horizontal = 20.dp)
+        .padding(horizontal = 20.dp, vertical = if (subtitle != null) 8.dp else 4.dp)
         .testTag(tag),
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -317,12 +360,20 @@ private fun ShareOptionRow(
         modifier = Modifier.size(22.dp),
       )
     }
-    Text(
-      text = title,
-      style = MaterialTheme.typography.bodyLarge,
-      fontWeight = FontWeight.Medium,
-      color = MaterialTheme.colorScheme.onSurface,
-      modifier = Modifier.weight(1f),
-    )
+    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+      Text(
+        text = title,
+        style = MaterialTheme.typography.bodyLarge,
+        fontWeight = FontWeight.Medium,
+        color = MaterialTheme.colorScheme.onSurface,
+      )
+      if (!subtitle.isNullOrBlank()) {
+        Text(
+          text = subtitle,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+    }
   }
 }

@@ -1317,6 +1317,7 @@ class DocumentRepository(private val context: Context) {
               pageHeadingFormatter = pageHeadingFormatter,
               outputFile = outputFile,
             )
+          OfficeExportFormat.WORD_IMAGES -> false
           OfficeExportFormat.EXCEL ->
             OfficeExportGenerator.writeXlsx(
               pages = pagesText,
@@ -1327,6 +1328,63 @@ class DocumentRepository(private val context: Context) {
             )
         }
       if (ok && outputFile.exists() && outputFile.length() > 0L) outputFile else null
+    }
+
+  suspend fun exportWordImagesFile(
+    doc: ScannedDocument,
+    isCancelled: () -> Boolean,
+    onProgress: (currentPage: Int, totalPages: Int) -> Unit,
+  ): File? =
+    withContext(Dispatchers.IO) {
+      if (doc.pages.isEmpty()) return@withContext null
+      exportsDir.mkdirs()
+      val baseName = ArabicUtils.sanitizeFileName(doc.name, "document_${doc.id.take(6)}")
+      val outputFile = uniqueExportFile(exportsDir, "${baseName}_صور", "docx")
+      val imagePages = mutableListOf<OfficePageImage>()
+
+      doc.pages.forEachIndexed { idx, page ->
+        if (isCancelled()) {
+          outputFile.delete()
+          return@withContext null
+        }
+        onProgress(idx + 1, doc.pages.size)
+        val file = pageFile(doc.id, page.fileName)
+        if (!file.exists()) return@forEachIndexed
+        val bitmap =
+          ImageProcessor.loadProcessedBitmap(
+            file = file,
+            rotationDegrees = page.rotationDegrees,
+            filter = page.effectiveFilter(doc.filter),
+            maxDimension = 1654,
+            useCache = false,
+            noteAnnotation = page.noteAnnotation,
+          ) ?: return@forEachIndexed
+        try {
+          val baos = java.io.ByteArrayOutputStream()
+          bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 84, baos)
+          imagePages.add(
+            OfficePageImage(
+              pageNumber = idx + 1,
+              jpegBytes = baos.toByteArray(),
+              widthPx = bitmap.width,
+              heightPx = bitmap.height,
+            )
+          )
+        } finally {
+          bitmap.recycle()
+        }
+      }
+
+      if (imagePages.isEmpty() || isCancelled()) {
+        outputFile.delete()
+        return@withContext null
+      }
+
+      val ok = OfficeExportGenerator.writeImageDocx(pages = imagePages, outputFile = outputFile)
+      if (ok && outputFile.exists() && outputFile.length() > 0L) outputFile else {
+        outputFile.delete()
+        null
+      }
     }
 
   suspend fun saveOfficeFileToDownloads(
@@ -1469,6 +1527,26 @@ class DocumentRepository(private val context: Context) {
           }
         }
       ImageProcessor.exportJpegs(specs, targetDir, baseName)
+    }
+
+  suspend fun exportSinglePageJpeg(doc: ScannedDocument, pageIndex: Int): File? =
+    withContext(Dispatchers.IO) {
+      if (doc.pages.isEmpty()) return@withContext null
+      val safeIdx = pageIndex.coerceIn(0, doc.pages.lastIndex)
+      val page = doc.pages[safeIdx]
+      val srcFile = pageFile(doc.id, page.fileName)
+      if (!srcFile.exists()) return@withContext null
+      exportsDir.mkdirs()
+      val baseName = ArabicUtils.sanitizeFileName(doc.name, "document_${doc.id.take(6)}")
+      val targetDir = uniqueExportDir(exportsDir, "${baseName}_page_jpg")
+      val spec =
+        ExportPageSpec(
+          file = srcFile,
+          rotationDegrees = page.rotationDegrees,
+          filter = page.effectiveFilter(doc.filter),
+          noteAnnotation = page.noteAnnotation,
+        )
+      ImageProcessor.exportJpegs(listOf(spec), targetDir, "${baseName}_p${safeIdx + 1}").firstOrNull()
     }
 
   suspend fun computeStorageStats(

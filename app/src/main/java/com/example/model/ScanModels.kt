@@ -271,7 +271,11 @@ sealed interface PendingShare {
       get() = paths
   }
 
-  data class SingleJpeg(val filePath: String, val displayName: String) : PendingShare {
+  data class SingleJpeg(
+    val filePath: String,
+    val displayName: String,
+    val chooserTitleRes: Int? = null,
+  ) : PendingShare {
     override val filePaths: List<String>
       get() = listOf(filePath)
   }
@@ -314,11 +318,33 @@ enum class OfficeExportFormat(
     extension = "docx",
     mimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   ),
+  WORD_IMAGES(
+    extension = "docx",
+    mimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  ),
   EXCEL(
     extension = "xlsx",
     mimeType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   ),
 }
+
+enum class SaveAsMode {
+  SINGLE_PDF,
+  SINGLE_JPG,
+  FOLDER_JPGS,
+  FOLDER_PDFS,
+}
+
+data class SaveAsTreeFile(
+  val sourceFilePath: String,
+  val fileName: String,
+  val mimeType: String,
+)
+
+data class SaveAsTreeRequest(
+  val files: List<SaveAsTreeFile>,
+  val summaryName: String,
+)
 
 data class OfficeExportResult(
   val format: OfficeExportFormat,

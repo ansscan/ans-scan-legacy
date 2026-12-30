@@ -5,9 +5,18 @@ import java.io.FileOutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
+import kotlin.math.min
+
 data class OfficePageText(
   val pageNumber: Int,
   val text: String,
+)
+
+data class OfficePageImage(
+  val pageNumber: Int,
+  val jpegBytes: ByteArray,
+  val widthPx: Int,
+  val heightPx: Int,
 )
 
 /**
@@ -37,6 +46,49 @@ object OfficeExportGenerator {
         putXml(zip, "word/styles.xml", docxStylesXml())
         putXml(zip, "word/settings.xml", docxSettingsXml())
         putXml(zip, "word/document.xml", docxDocumentXml(documentTitle, pages, pageHeadingFormatter))
+      }
+      if (!tmpFile.exists() || tmpFile.length() == 0L) {
+        tmpFile.delete()
+        return false
+      }
+      if (outputFile.exists()) outputFile.delete()
+      if (!tmpFile.renameTo(outputFile)) {
+        tmpFile.copyTo(outputFile, overwrite = true)
+        tmpFile.delete()
+      }
+      outputFile.exists() && outputFile.length() > 0L
+    } catch (_: Exception) {
+      tmpFile.delete()
+      outputFile.delete()
+      false
+    }
+  }
+
+  /**
+   * Builds a valid OOXML .docx where each scanned page is embedded as a JPEG image sized
+   * cleanly inside an A4 page. Preserves exact page layout; not searchable/editable as text.
+   */
+  fun writeImageDocx(
+    pages: List<OfficePageImage>,
+    outputFile: File,
+  ): Boolean {
+    if (pages.isEmpty()) return false
+    outputFile.parentFile?.mkdirs()
+    val tmpFile = File(outputFile.parentFile, "${outputFile.name}.tmp")
+    return try {
+      ZipOutputStream(FileOutputStream(tmpFile)).use { zip ->
+        putXml(zip, "[Content_Types].xml", docxImageContentTypesXml())
+        putXml(zip, "_rels/.rels", rootRelsFor("word/document.xml"))
+        putXml(zip, "word/_rels/document.xml.rels", docxImageDocumentRelsXml(pages.size))
+        putXml(zip, "word/styles.xml", docxStylesXml())
+        putXml(zip, "word/settings.xml", docxSettingsXml())
+        pages.forEachIndexed { idx, page ->
+          val mediaName = "word/media/page_${idx + 1}.jpg"
+          zip.putNextEntry(ZipEntry(mediaName))
+          zip.write(page.jpegBytes)
+          zip.closeEntry()
+        }
+        putXml(zip, "word/document.xml", docxImageDocumentXml(pages))
       }
       if (!tmpFile.exists() || tmpFile.length() == 0L) {
         tmpFile.delete()
@@ -201,6 +253,133 @@ object OfficeExportGenerator {
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
   <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>
 </Relationships>"""
+
+  private fun docxImageContentTypesXml(): String =
+    """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Default Extension="jpg" ContentType="image/jpeg"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+  <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
+  <Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>
+</Types>"""
+
+  private fun docxImageDocumentRelsXml(imageCount: Int): String {
+    val sb = StringBuilder(512)
+    sb.append(
+      """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>"""
+    )
+    for (i in 1..imageCount) {
+      val rId = "rId${i + 2}"
+      sb.append(
+        """
+  <Relationship Id="$rId" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/page_$i.jpg"/>"""
+      )
+    }
+    sb.append("\n</Relationships>")
+    return sb.toString()
+  }
+
+  private fun docxImageDocumentXml(pages: List<OfficePageImage>): String {
+    // A4 printable area with 567 twips (~10mm) margins: 10772 x 15704 twips.
+    // Convert safely under bounds (1 twip = 635 EMUs).
+    val maxWidthEmu = 6_600_000.0
+    val maxHeightEmu = 9_400_000.0
+    val sb = StringBuilder(4096)
+    sb.append(
+      """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+            xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+            xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+            xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+            xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">
+  <w:body>"""
+    )
+
+    pages.forEachIndexed { idx, page ->
+      val imgW = page.widthPx.coerceAtLeast(1).toDouble()
+      val imgH = page.heightPx.coerceAtLeast(1).toDouble()
+      val scale = min(maxWidthEmu / imgW, maxHeightEmu / imgH)
+      val cx = (imgW * scale).toLong().coerceAtLeast(1L)
+      val cy = (imgH * scale).toLong().coerceAtLeast(1L)
+      val docPrId = idx + 1
+      val relId = "rId${idx + 3}"
+
+      sb.append(
+        """
+    <w:p>
+      <w:pPr>
+        <w:jc w:val="center"/>
+        <w:spacing w:before="0" w:after="0"/>
+      </w:pPr>
+      <w:r>
+        <w:drawing>
+          <wp:inline distT="0" distB="0" distL="0" distR="0">
+            <wp:extent cx="$cx" cy="$cy"/>
+            <wp:effectExtent l="0" t="0" r="0" b="0"/>
+            <wp:docPr id="$docPrId" name="Page $docPrId"/>
+            <wp:cNvGraphicFramePr>
+              <a:graphicFrameLocks xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" noChangeAspect="1"/>
+            </wp:cNvGraphicFramePr>
+            <a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+              <a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">
+                <pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">
+                  <pic:nvPicPr>
+                    <pic:cNvPr id="$docPrId" name="page_$docPrId.jpg"/>
+                    <pic:cNvPicPr/>
+                  </pic:nvPicPr>
+                  <pic:blipFill>
+                    <a:blip r:embed="$relId"/>
+                    <a:stretch>
+                      <a:fillRect/>
+                    </a:stretch>
+                  </pic:blipFill>
+                  <pic:spPr>
+                    <a:xfrm>
+                      <a:off x="0" y="0"/>
+                      <a:ext cx="$cx" cy="$cy"/>
+                    </a:xfrm>
+                    <a:prstGeom prst="rect">
+                      <a:avLst/>
+                    </a:prstGeom>
+                  </pic:spPr>
+                </pic:pic>
+              </a:graphicData>
+            </a:graphic>
+          </wp:inline>
+        </w:drawing>
+      </w:r>
+    </w:p>"""
+      )
+
+      if (idx < pages.lastIndex) {
+        sb.append(
+          """
+    <w:p>
+      <w:r>
+        <w:br w:type="page"/>
+      </w:r>
+    </w:p>"""
+        )
+      }
+    }
+
+    sb.append(
+      """
+    <w:sectPr>
+      <w:bidi/>
+      <w:pgSz w:w="11906" w:h="16838"/>
+      <w:pgMar w:top="567" w:right="567" w:bottom="567" w:left="567" w:header="283" w:footer="283" w:gutter="0"/>
+    </w:sectPr>
+  </w:body>
+</w:document>"""
+    )
+    return sb.toString()
+  }
 
   private fun docxStylesXml(): String =
     """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>

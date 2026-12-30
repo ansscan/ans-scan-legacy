@@ -49,10 +49,12 @@ import com.example.data.PdfImportOutcome
 import com.example.data.PdfInspectOutcome
 import com.example.data.PdfPageImporter
 import com.example.data.PdfSizeCompressor
+import com.example.data.PrintStartOutcome
 import com.example.data.ReceiptRepository
 import com.example.data.ScanBehaviorPreferences
 import com.example.data.SignatureRepository
 import com.example.data.SignatureStroke
+import com.example.data.SystemSaveHelper
 import com.example.data.TesseractOcrEngine
 import com.example.data.TextStampRepository
 import com.example.data.TranslateFailureException
@@ -94,6 +96,9 @@ import com.example.model.ReceiptPlacement
 import com.example.model.ReceiptRecord
 import com.example.model.RedactionBox
 import com.example.model.RestoreEnhanceParams
+import com.example.model.SaveAsMode
+import com.example.model.SaveAsTreeFile
+import com.example.model.SaveAsTreeRequest
 import com.example.model.SavedSignature
 import com.example.model.SavedTextStamp
 import com.example.model.ScanFilter
@@ -362,6 +367,8 @@ data class ScannerAppState(
   val compressResult: CompressPdfResult? = null,
   val mergeSplitProgress: MergeSplitProgressState = MergeSplitProgressState(),
   val mergeSplitResult: MergeSplitResult? = null,
+  val saveAsTargetDocument: ScannedDocument? = null,
+  val saveAsTargetPageIndex: Int = 0,
 ) {
   fun isEffectivelyLocked(doc: ScannedDocument): Boolean =
     doc.isLocked && doc.id !in sessionUnlockedDocIds
@@ -509,6 +516,12 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
 
   private val _safSaveEvents = MutableSharedFlow<SafSaveRequest>(extraBufferCapacity = 2)
   val safSaveEvents: SharedFlow<SafSaveRequest> = _safSaveEvents.asSharedFlow()
+
+  private val _saveAsSingleEvents = MutableSharedFlow<SafSaveRequest>(extraBufferCapacity = 4)
+  val saveAsSingleEvents: SharedFlow<SafSaveRequest> = _saveAsSingleEvents.asSharedFlow()
+
+  private val _saveAsTreeEvents = MutableSharedFlow<SaveAsTreeRequest>(extraBufferCapacity = 4)
+  val saveAsTreeEvents: SharedFlow<SaveAsTreeRequest> = _saveAsTreeEvents.asSharedFlow()
 
   private val _printPdfEvents = MutableSharedFlow<PrintPdfRequest>(extraBufferCapacity = 2)
   val printPdfEvents: SharedFlow<PrintPdfRequest> = _printPdfEvents.asSharedFlow()
@@ -1128,7 +1141,33 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
       val stats = computeFullStorageStats(_state.value.documents)
       _state.update { it.copy(isBusy = false, storageStats = stats) }
       if (files.isNotEmpty()) {
+        recordLastWork(doc.id, doc.name, LastWorkAction.EXPORT, doc.pageCount)
         _directShareEvents.emit(PendingShare.Jpegs(files.map { it.absolutePath }, doc.name))
+      } else {
+        emitSnackbar(appContext.getString(R.string.export_error_generic))
+      }
+    }
+  }
+
+  fun shareSinglePageAsJpeg(doc: ScannedDocument, pageIndex: Int = 0) {
+    if (_state.value.isEffectivelyLocked(doc)) {
+      emitLockedBlockedMessage()
+      return
+    }
+    viewModelScope.launch {
+      _state.update { it.copy(isBusy = true, shareSheetDocument = null) }
+      val file = repository.exportSinglePageJpeg(doc, pageIndex)
+      val stats = computeFullStorageStats(_state.value.documents)
+      _state.update { it.copy(isBusy = false, storageStats = stats) }
+      if (file != null) {
+        recordLastWork(doc.id, doc.name, LastWorkAction.EXPORT, doc.pageCount)
+        _directShareEvents.emit(
+          PendingShare.SingleJpeg(
+            filePath = file.absolutePath,
+            displayName = doc.name,
+            chooserTitleRes = R.string.share_single_page_jpg_chooser,
+          )
+        )
       } else {
         emitSnackbar(appContext.getString(R.string.export_error_generic))
       }
@@ -2645,6 +2684,63 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
           )
         }
 
+        if (format == OfficeExportFormat.WORD_IMAGES) {
+          try {
+            val outputFile =
+              repository.exportWordImagesFile(
+                doc = doc,
+                isCancelled = { officeExportJob?.isCancelled == true },
+                onProgress = { current, total ->
+                  _state.update { st ->
+                    st.copy(
+                      officeExportProgress =
+                        st.officeExportProgress.copy(
+                          statusText =
+                            appContext.getString(
+                              R.string.office_export_page_image_progress,
+                              current,
+                              total,
+                            ),
+                          currentPage = current,
+                          totalPages = total,
+                        )
+                    )
+                  }
+                },
+              )
+            val stats = computeFullStorageStats(_state.value.documents)
+            if (outputFile != null) {
+              recordLastWork(doc.id, doc.name, LastWorkAction.EXPORT, doc.pageCount)
+              _state.update {
+                it.copy(
+                  storageStats = stats,
+                  officeExportProgress = OfficeExportProgressState(),
+                  officeExportResult =
+                    OfficeExportResult(
+                      format = OfficeExportFormat.WORD_IMAGES,
+                      filePath = outputFile.absolutePath,
+                      displayName = outputFile.name,
+                      fileSizeBytes = outputFile.length(),
+                      ocrProcessedPages = emptyList(),
+                      totalPages = doc.pages.size,
+                    ),
+                )
+              }
+            } else {
+              _state.update {
+                it.copy(storageStats = stats, officeExportProgress = OfficeExportProgressState())
+              }
+              emitSnackbar(appContext.getString(R.string.office_export_error))
+            }
+          } catch (_: CancellationException) {
+            _state.update { it.copy(officeExportProgress = OfficeExportProgressState()) }
+          } catch (_: Throwable) {
+            _state.update { it.copy(officeExportProgress = OfficeExportProgressState()) }
+            emitSnackbar(appContext.getString(R.string.office_export_error))
+          }
+          return@launch
+        }
+
         val freshTextsByIndex = mutableMapOf<Int, String>()
         val freshMetaByIndex = mutableMapOf<Int, ProcessedOnDeviceOcr>()
         val ocrProcessedPages = mutableListOf<Int>()
@@ -3657,6 +3753,16 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
 
   fun notifyPrintFailed() {
     emitSnackbar(appContext.getString(R.string.print_error_generic))
+  }
+
+  fun notifyPrintOutcome(outcome: PrintStartOutcome) {
+    when (outcome) {
+      PrintStartOutcome.Started -> Unit
+      PrintStartOutcome.ServiceUnavailable ->
+        emitSnackbar(appContext.getString(R.string.print_service_unavailable))
+      PrintStartOutcome.InvalidFile ->
+        emitSnackbar(appContext.getString(R.string.print_error_generic))
+    }
   }
 
   // endregion
@@ -7603,5 +7709,199 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     }
     recordLastWork(draft.document.id, draft.document.name, LastWorkAction.EDIT, draft.document.pageCount)
     emitSnackbar(appContext.getString(snackbarRes))
+  }
+
+  // ---- Batch: Save via System Picker («احفظ في…»: CreateDocument & OpenDocumentTree) ----
+
+  fun openSaveAsDialog(doc: ScannedDocument, pageIndex: Int = 0) {
+    if (_state.value.isEffectivelyLocked(doc)) {
+      emitLockedBlockedMessage()
+      return
+    }
+    if (doc.pages.isEmpty()) return
+    _state.update {
+      it.copy(
+        shareSheetDocument = null,
+        saveAsTargetDocument = doc,
+        saveAsTargetPageIndex = pageIndex.coerceIn(0, doc.pages.lastIndex),
+      )
+    }
+  }
+
+  fun openSaveAsDialogForActiveDraft(pageIndex: Int) {
+    val draft = _state.value.activeDraft ?: return
+    if (_state.value.isEffectivelyLocked(draft.document)) {
+      emitLockedBlockedMessage()
+      return
+    }
+    if (draft.document.pages.isEmpty()) return
+    viewModelScope.launch {
+      val committed =
+        if (draft.isNewDocument) persistActiveDraftInternal(draft)
+        else draft.document
+      openSaveAsDialog(committed, pageIndex)
+    }
+  }
+
+  fun dismissSaveAsDialog() {
+    _state.update { it.copy(saveAsTargetDocument = null) }
+  }
+
+  fun executeSaveAs(doc: ScannedDocument, pageIndex: Int, mode: SaveAsMode) {
+    if (_state.value.isEffectivelyLocked(doc)) {
+      emitLockedBlockedMessage()
+      return
+    }
+    _state.update { it.copy(saveAsTargetDocument = null, isBusy = true) }
+    viewModelScope.launch {
+      val baseName = ArabicUtils.sanitizeFileName(doc.name, "document_${doc.id.take(6)}")
+      when (mode) {
+        SaveAsMode.SINGLE_PDF -> {
+          val pdfFile = repository.exportDocumentPdf(doc, overlaySettings = activePdfOverlaySettings())
+          val stats = computeFullStorageStats(_state.value.documents)
+          _state.update { it.copy(isBusy = false, storageStats = stats) }
+          if (pdfFile != null) {
+            _saveAsSingleEvents.emit(
+              SafSaveRequest(
+                sourceFilePath = pdfFile.absolutePath,
+                suggestedFileName = "$baseName.pdf",
+                mimeType = "application/pdf",
+              )
+            )
+          } else {
+            emitSnackbar(appContext.getString(R.string.export_error_generic))
+          }
+        }
+        SaveAsMode.SINGLE_JPG -> {
+          val jpgFile = repository.exportSinglePageJpeg(doc, pageIndex)
+          val stats = computeFullStorageStats(_state.value.documents)
+          _state.update { it.copy(isBusy = false, storageStats = stats) }
+          if (jpgFile != null) {
+            _saveAsSingleEvents.emit(
+              SafSaveRequest(
+                sourceFilePath = jpgFile.absolutePath,
+                suggestedFileName = jpgFile.name,
+                mimeType = "image/jpeg",
+              )
+            )
+          } else {
+            emitSnackbar(appContext.getString(R.string.export_error_generic))
+          }
+        }
+        SaveAsMode.FOLDER_JPGS -> {
+          val jpgs = repository.exportDocumentJpegs(doc)
+          val stats = computeFullStorageStats(_state.value.documents)
+          _state.update { it.copy(isBusy = false, storageStats = stats) }
+          if (jpgs.isNotEmpty()) {
+            _saveAsTreeEvents.emit(
+              SaveAsTreeRequest(
+                files = jpgs.map { SaveAsTreeFile(it.absolutePath, it.name, "image/jpeg") },
+                summaryName = doc.name,
+              )
+            )
+          } else {
+            emitSnackbar(appContext.getString(R.string.export_error_generic))
+          }
+        }
+        SaveAsMode.FOLDER_PDFS -> {
+          val pdfs = repository.exportDocumentSeparatePdfs(doc, overlaySettings = activePdfOverlaySettings())
+          val stats = computeFullStorageStats(_state.value.documents)
+          _state.update { it.copy(isBusy = false, storageStats = stats) }
+          if (pdfs.isNotEmpty()) {
+            _saveAsTreeEvents.emit(
+              SaveAsTreeRequest(
+                files = pdfs.map { SaveAsTreeFile(it.absolutePath, it.name, "application/pdf") },
+                summaryName = doc.name,
+              )
+            )
+          } else {
+            emitSnackbar(appContext.getString(R.string.export_error_generic))
+          }
+        }
+      }
+    }
+  }
+
+  fun saveOfficeExportWithSystemPicker(result: OfficeExportResult) {
+    val file = File(result.filePath)
+    if (!file.exists()) {
+      emitSnackbar(appContext.getString(R.string.save_as_error))
+      return
+    }
+    viewModelScope.launch {
+      _saveAsSingleEvents.emit(
+        SafSaveRequest(
+          sourceFilePath = result.filePath,
+          suggestedFileName = result.displayName,
+          mimeType = result.format.mimeType,
+        )
+      )
+    }
+  }
+
+  fun onSaveAsSinglePickerResult(destUri: Uri?, request: SafSaveRequest?) {
+    if (destUri == null || request == null) {
+      emitSnackbar(appContext.getString(R.string.save_as_cancelled))
+      return
+    }
+    viewModelScope.launch {
+      _state.update { it.copy(isBusy = true) }
+      val outcome =
+        SystemSaveHelper.copyFileToDocumentUri(
+          context = appContext,
+          sourceFilePath = request.sourceFilePath,
+          destUri = destUri,
+          fallbackName = request.suggestedFileName,
+        )
+      _state.update { it.copy(isBusy = false) }
+      if (outcome.success) {
+        emitSnackbar(
+          appContext.getString(
+            R.string.save_as_single_success,
+            outcome.displayName,
+            outcome.locationLabel,
+          )
+        )
+      } else {
+        emitSnackbar(appContext.getString(R.string.save_as_error))
+      }
+    }
+  }
+
+  fun onSaveAsTreePickerResult(treeUri: Uri?, request: SaveAsTreeRequest?) {
+    if (treeUri == null || request == null) {
+      emitSnackbar(appContext.getString(R.string.save_as_cancelled))
+      return
+    }
+    viewModelScope.launch {
+      _state.update { it.copy(isBusy = true) }
+      val outcome =
+        SystemSaveHelper.writeFilesToTreeUri(
+          context = appContext,
+          treeUri = treeUri,
+          files = request.files,
+        )
+      _state.update { it.copy(isBusy = false) }
+      when {
+        outcome.writtenCount == 0 -> emitSnackbar(appContext.getString(R.string.save_as_error))
+        outcome.writtenCount < outcome.totalCount ->
+          emitSnackbar(
+            appContext.getString(
+              R.string.save_as_folder_partial,
+              outcome.writtenCount,
+              outcome.totalCount,
+              outcome.folderLabel,
+            )
+          )
+        else ->
+          emitSnackbar(
+            appContext.getString(
+              R.string.save_as_folder_success,
+              outcome.writtenCount,
+              outcome.folderLabel,
+            )
+          )
+      }
+    }
   }
 }

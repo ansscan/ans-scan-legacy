@@ -17,9 +17,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.PermMedia
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.TableChart
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Button
@@ -79,8 +82,11 @@ fun OfficeExportProgressDialog(
         Text(
           text =
             stringResource(
-              if (format == OfficeExportFormat.WORD) R.string.office_export_progress_word
-              else R.string.office_export_progress_excel
+              when (format) {
+                OfficeExportFormat.WORD -> R.string.office_export_progress_word
+                OfficeExportFormat.WORD_IMAGES -> R.string.office_export_progress_word_images
+                OfficeExportFormat.EXCEL -> R.string.office_export_progress_excel
+              }
             ),
           style = MaterialTheme.typography.titleMedium,
           fontWeight = FontWeight.Bold,
@@ -129,12 +135,15 @@ fun OfficeExportResultSheet(
   onDismiss: () -> Unit,
   onShare: () -> Unit,
   onSaveToDownloads: () -> Unit,
+  onSaveAs: () -> Unit,
 ) {
   val context = LocalContext.current
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-  val isWord = result.format == OfficeExportFormat.WORD
-  val accentColor = if (isWord) Color(0xFF60A5FA) else MaterialTheme.colorScheme.primary
-  val accentBg = if (isWord) Color(0x2460A5FA) else Color(0x2419C396)
+  val isWordText = result.format == OfficeExportFormat.WORD
+  val isWordImages = result.format == OfficeExportFormat.WORD_IMAGES
+  val isAnyWord = isWordText || isWordImages
+  val accentColor = if (isAnyWord) Color(0xFF60A5FA) else MaterialTheme.colorScheme.primary
+  val accentBg = if (isAnyWord) Color(0x2460A5FA) else Color(0x2419C396)
 
   ModalBottomSheet(
     onDismissRequest = onDismiss,
@@ -160,7 +169,12 @@ fun OfficeExportResultSheet(
           contentAlignment = Alignment.Center,
         ) {
           Icon(
-            imageVector = if (isWord) Icons.Outlined.Description else Icons.Outlined.TableChart,
+            imageVector =
+              when (result.format) {
+                OfficeExportFormat.WORD -> Icons.Outlined.Description
+                OfficeExportFormat.WORD_IMAGES -> Icons.Outlined.PermMedia
+                OfficeExportFormat.EXCEL -> Icons.Outlined.TableChart
+              },
             contentDescription = null,
             tint = accentColor,
             modifier = Modifier.size(26.dp),
@@ -170,8 +184,11 @@ fun OfficeExportResultSheet(
           Text(
             text =
               stringResource(
-                if (isWord) R.string.office_result_word_title
-                else R.string.office_result_excel_title
+                when (result.format) {
+                  OfficeExportFormat.WORD -> R.string.office_result_word_title
+                  OfficeExportFormat.WORD_IMAGES -> R.string.office_result_word_images_title
+                  OfficeExportFormat.EXCEL -> R.string.office_result_excel_title
+                }
               ),
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold,
@@ -201,53 +218,81 @@ fun OfficeExportResultSheet(
         )
       }
 
-      // Honest OCR summary (which pages were OCRed on device)
-      Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        Row(
-          modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
+      if (isWordImages) {
+        // Explicit notice: page images cannot be searched or edited as text
+        Surface(
+          shape = RoundedCornerShape(12.dp),
+          color = Color(0xFF3A2807),
+          border = BorderStroke(1.dp, Color(0xFFFBBF24).copy(alpha = 0.45f)),
+          modifier = Modifier.fillMaxWidth().testTag("office_result_word_images_warning"),
         ) {
-          Icon(
-            imageVector = Icons.Outlined.Info,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(18.dp),
-          )
-          Text(
-            text =
-              if (result.ocrProcessedPages.isNotEmpty()) {
-                stringResource(
-                  R.string.office_result_ocr_pages,
-                  result.ocrProcessedPages.joinToString("، "),
-                )
-              } else {
-                stringResource(R.string.office_result_ocr_all_cached)
-              },
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurface,
-          )
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Outlined.WarningAmber,
+              contentDescription = null,
+              tint = Color(0xFFFBBF24),
+              modifier = Modifier.size(18.dp),
+            )
+            Text(
+              text = stringResource(R.string.office_result_word_images_note),
+              style = MaterialTheme.typography.bodySmall,
+              color = Color(0xFFFEF3C7),
+            )
+          }
         }
-      }
+      } else {
+        // Honest OCR summary (which pages were OCRed on device)
+        Surface(
+          shape = RoundedCornerShape(12.dp),
+          color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Outlined.Info,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.size(18.dp),
+            )
+            Text(
+              text =
+                if (result.ocrProcessedPages.isNotEmpty()) {
+                  stringResource(
+                    R.string.office_result_ocr_pages,
+                    result.ocrProcessedPages.joinToString("، "),
+                  )
+                } else {
+                  stringResource(R.string.office_result_ocr_all_cached)
+                },
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurface,
+            )
+          }
+        }
 
-      // Honest scope note (text-only for Word; no table detection for Excel)
-      Text(
-        text =
-          stringResource(
-            if (isWord) R.string.office_result_word_note
-            else R.string.office_result_excel_note
-          ),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
+        // Honest scope note (text-only for Word; no table detection for Excel)
+        Text(
+          text =
+            stringResource(
+              if (isWordText) R.string.office_result_word_note
+              else R.string.office_result_excel_note
+            ),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
 
       Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
         Button(
           onClick = onShare,
@@ -266,22 +311,36 @@ fun OfficeExportResultSheet(
         FilledTonalButton(
           onClick = onSaveToDownloads,
           shape = RoundedCornerShape(12.dp),
-          modifier = Modifier.weight(1.25f).height(48.dp).testTag("office_result_downloads_button"),
+          modifier = Modifier.weight(1.1f).height(48.dp).testTag("office_result_downloads_button"),
         ) {
           Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(18.dp))
           Spacer(modifier = Modifier.width(6.dp))
-          Text(stringResource(R.string.save_to_downloads), maxLines = 1)
+          Text(stringResource(R.string.save_to_downloads), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
       }
 
-      OutlinedButton(
-        onClick = onDismiss,
-        shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("office_result_done_button"),
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-        Spacer(modifier = Modifier.width(6.dp))
-        Text(stringResource(R.string.long_image_done))
+        OutlinedButton(
+          onClick = onSaveAs,
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier.weight(1f).height(48.dp).testTag("office_result_save_as_button"),
+        ) {
+          Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(modifier = Modifier.width(6.dp))
+          Text(stringResource(R.string.save_as_action), maxLines = 1)
+        }
+        OutlinedButton(
+          onClick = onDismiss,
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier.weight(1f).height(48.dp).testTag("office_result_done_button"),
+        ) {
+          Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(modifier = Modifier.width(6.dp))
+          Text(stringResource(R.string.long_image_done), maxLines = 1)
+        }
       }
     }
   }

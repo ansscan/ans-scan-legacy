@@ -47,11 +47,13 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.FormatListNumbered
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.LocalOffer
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
+import androidx.compose.material.icons.outlined.PermMedia
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Print
@@ -172,8 +174,10 @@ fun DocumentViewerScreen(
   onOverlaySheetClick: () -> Unit,
   onUndoOverlaysRequest: () -> Unit,
   onPrintClick: () -> Unit,
+  onSaveAsClick: () -> Unit,
   onExportLongImageClick: () -> Unit,
   onExportToWordClick: () -> Unit,
+  onExportToWordImagesClick: () -> Unit,
   onExportToExcelClick: () -> Unit,
   onLockToggleClick: () -> Unit,
   onTagsClick: () -> Unit,
@@ -581,6 +585,16 @@ fun DocumentViewerScreen(
                 modifier = Modifier.testTag("viewer_menu_print"),
               )
               DropdownMenuItem(
+                text = { Text(stringResource(R.string.save_as_action)) },
+                leadingIcon = { Icon(Icons.Outlined.FolderOpen, contentDescription = null) },
+                enabled = doc.pages.isNotEmpty(),
+                onClick = {
+                  showOverflowMenu = false
+                  onSaveAsClick()
+                },
+                modifier = Modifier.testTag("viewer_menu_save_as"),
+              )
+              DropdownMenuItem(
                 text = { Text(stringResource(R.string.long_image_action)) },
                 leadingIcon = { Icon(Icons.Outlined.ViewAgenda, contentDescription = null) },
                 enabled = doc.pages.isNotEmpty(),
@@ -597,6 +611,26 @@ fun DocumentViewerScreen(
                   showOverflowMenu = false
                   onExportToWordClick()
                 },
+                modifier = Modifier.testTag("viewer_menu_word_text"),
+              )
+              DropdownMenuItem(
+                text = {
+                  Column {
+                    Text(stringResource(R.string.export_to_word_images))
+                    Text(
+                      text = stringResource(R.string.viewer_menu_word_images_desc),
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                },
+                leadingIcon = { Icon(Icons.Outlined.PermMedia, contentDescription = null) },
+                enabled = doc.pages.isNotEmpty(),
+                onClick = {
+                  showOverflowMenu = false
+                  onExportToWordImagesClick()
+                },
+                modifier = Modifier.testTag("viewer_menu_word_images"),
               )
               DropdownMenuItem(
                 text = { Text(stringResource(R.string.export_to_excel)) },
