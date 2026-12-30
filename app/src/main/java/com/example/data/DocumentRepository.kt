@@ -9,6 +9,7 @@ import com.example.model.CorrespondenceEntry
 import com.example.model.CropQuad
 import com.example.model.DocumentLock
 import com.example.model.EraseStroke
+import com.example.model.ExportResolution
 import com.example.model.FilledInspectionRecord
 import com.example.model.MergeItem
 import com.example.model.MergeSplitResult
@@ -16,6 +17,7 @@ import com.example.model.NoteFontSize
 import com.example.model.OcrEngine
 import com.example.model.OfficeExportFormat
 import com.example.model.PageNoteAnnotation
+import com.example.model.PageOrientation
 import com.example.model.PageRangeSpec
 import com.example.model.RedactionBox
 import com.example.model.RestoreEnhanceParams
@@ -758,6 +760,8 @@ class DocumentRepository(private val context: Context) {
   suspend fun exportDocumentPdf(
     doc: ScannedDocument,
     overlaySettings: ExportOverlaySettings? = null,
+    resolution: ExportResolution = ExportResolution.HIGH,
+    orientation: PageOrientation = PageOrientation.PORTRAIT,
   ): File? =
     withContext(Dispatchers.IO) {
       exportsDir.mkdirs()
@@ -786,6 +790,8 @@ class DocumentRepository(private val context: Context) {
           context = context,
           overlaySettings = overlaySettings,
           skipOverlayIndices = skipIndices,
+          maxDimension = resolution.pdfMaxDimension,
+          orientation = orientation,
         )
       if (ok && pdfFile.exists()) pdfFile else null
     }
@@ -1405,6 +1411,8 @@ class DocumentRepository(private val context: Context) {
   suspend fun exportDocumentSeparatePdfs(
     doc: ScannedDocument,
     overlaySettings: ExportOverlaySettings? = null,
+    resolution: ExportResolution = ExportResolution.HIGH,
+    orientation: PageOrientation = PageOrientation.PORTRAIT,
   ): List<File> =
     withContext(Dispatchers.IO) {
       exportsDir.mkdirs()
@@ -1433,15 +1441,25 @@ class DocumentRepository(private val context: Context) {
         context = context,
         overlaySettings = overlaySettings,
         skipOverlayIndices = skipIndices,
+        maxDimension = resolution.pdfMaxDimension,
+        orientation = orientation,
       )
     }
 
   suspend fun savePdfToDownloads(
     doc: ScannedDocument,
     overlaySettings: ExportOverlaySettings? = null,
+    resolution: ExportResolution = ExportResolution.HIGH,
+    orientation: PageOrientation = PageOrientation.PORTRAIT,
   ): Pair<File, Uri?>? =
     withContext(Dispatchers.IO) {
-      val pdfFile = exportDocumentPdf(doc, overlaySettings = overlaySettings) ?: return@withContext null
+      val pdfFile =
+        exportDocumentPdf(
+          doc = doc,
+          overlaySettings = overlaySettings,
+          resolution = resolution,
+          orientation = orientation,
+        ) ?: return@withContext null
       val displayName = ArabicUtils.sanitizeFileName(doc.name, "document_${doc.id.take(6)}")
       val mediaUri = ImageProcessor.savePdfToPublicDownloads(context, pdfFile, displayName)
       pdfFile to mediaUri
@@ -1507,7 +1525,10 @@ class DocumentRepository(private val context: Context) {
       ImageProcessor.saveImageToPublicDownloads(context, sourceFile, displayName)
     }
 
-  suspend fun exportDocumentJpegs(doc: ScannedDocument): List<File> =
+  suspend fun exportDocumentJpegs(
+    doc: ScannedDocument,
+    resolution: ExportResolution = ExportResolution.HIGH,
+  ): List<File> =
     withContext(Dispatchers.IO) {
       exportsDir.mkdirs()
       val baseName = ArabicUtils.sanitizeFileName(doc.name, "document_${doc.id.take(6)}")
@@ -1526,10 +1547,20 @@ class DocumentRepository(private val context: Context) {
             null
           }
         }
-      ImageProcessor.exportJpegs(specs, targetDir, baseName)
+      ImageProcessor.exportJpegs(
+        pageSpecs = specs,
+        outputDir = targetDir,
+        baseFileName = baseName,
+        quality = resolution.jpgQuality,
+        maxDimension = resolution.jpgMaxDimension,
+      )
     }
 
-  suspend fun exportSinglePageJpeg(doc: ScannedDocument, pageIndex: Int): File? =
+  suspend fun exportSinglePageJpeg(
+    doc: ScannedDocument,
+    pageIndex: Int,
+    resolution: ExportResolution = ExportResolution.HIGH,
+  ): File? =
     withContext(Dispatchers.IO) {
       if (doc.pages.isEmpty()) return@withContext null
       val safeIdx = pageIndex.coerceIn(0, doc.pages.lastIndex)
@@ -1546,7 +1577,13 @@ class DocumentRepository(private val context: Context) {
           filter = page.effectiveFilter(doc.filter),
           noteAnnotation = page.noteAnnotation,
         )
-      ImageProcessor.exportJpegs(listOf(spec), targetDir, "${baseName}_p${safeIdx + 1}").firstOrNull()
+      ImageProcessor.exportJpegs(
+        pageSpecs = listOf(spec),
+        outputDir = targetDir,
+        baseFileName = "${baseName}_p${safeIdx + 1}",
+        quality = resolution.jpgQuality,
+        maxDimension = resolution.jpgMaxDimension,
+      ).firstOrNull()
     }
 
   suspend fun computeStorageStats(
@@ -1799,6 +1836,7 @@ class DocumentRepository(private val context: Context) {
     doc: ScannedDocument,
     targetBytes: Long,
     overlaySettings: ExportOverlaySettings? = null,
+    orientation: PageOrientation = PageOrientation.PORTRAIT,
     isCancelled: () -> Boolean,
     onProgress: (pass: Int, maxPasses: Int, currentPage: Int, totalPages: Int) -> Unit,
   ): CompressPdfResult? =
@@ -1833,6 +1871,7 @@ class DocumentRepository(private val context: Context) {
             context = context,
             overlaySettings = overlaySettings,
             skipOverlayIndices = skipIndices,
+            orientation = orientation,
             isCancelled = isCancelled,
             onProgress = onProgress,
           ) ?: return@withContext null

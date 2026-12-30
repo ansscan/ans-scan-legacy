@@ -57,6 +57,7 @@ object PdfSizeCompressor {
     context: Context,
     overlaySettings: ExportOverlaySettings? = null,
     skipOverlayIndices: Set<Int> = emptySet(),
+    orientation: com.example.model.PageOrientation = com.example.model.PageOrientation.PORTRAIT,
     isCancelled: () -> Boolean,
     onProgress: (pass: Int, maxPasses: Int, currentPage: Int, totalPages: Int) -> Unit,
   ): CompressionOutcome? {
@@ -104,6 +105,7 @@ object PdfSizeCompressor {
             context = context,
             overlaySettings = overlaySettings,
             skipOverlayIndices = skipOverlayIndices,
+            orientation = orientation,
             isCancelled = isCancelled,
             onPageProgress = { pageIdx ->
               onProgress(pass, MAX_PASSES, pageIdx, pageSpecs.size)
@@ -178,6 +180,7 @@ object PdfSizeCompressor {
     context: Context,
     overlaySettings: ExportOverlaySettings?,
     skipOverlayIndices: Set<Int>,
+    orientation: com.example.model.PageOrientation,
     isCancelled: () -> Boolean,
     onPageProgress: (currentPage: Int) -> Unit,
   ): Boolean {
@@ -209,7 +212,16 @@ object PdfSizeCompressor {
           val applyOverlay =
             overlaySettings?.hasAnyOverlay == true && index !in skipOverlayIndices
 
-          val pageInfo = PdfDocument.PageInfo.Builder(A4_WIDTH_PT, A4_HEIGHT_PT, pageNumber).create()
+          val isLandscape =
+            when (orientation) {
+              com.example.model.PageOrientation.LANDSCAPE -> true
+              com.example.model.PageOrientation.PORTRAIT -> false
+              com.example.model.PageOrientation.AUTO -> reencodedBitmap.width > reencodedBitmap.height
+            }
+          val pageW = if (isLandscape) A4_HEIGHT_PT else A4_WIDTH_PT
+          val pageH = if (isLandscape) A4_WIDTH_PT else A4_HEIGHT_PT
+
+          val pageInfo = PdfDocument.PageInfo.Builder(pageW, pageH, pageNumber).create()
           val page = pdfDocument.startPage(pageInfo)
           val canvas = page.canvas
           canvas.drawColor(Color.WHITE)
@@ -218,7 +230,7 @@ object PdfSizeCompressor {
             if (applyOverlay) {
               ExportOverlayEngine.measureTopBandHeight(
                 context = context,
-                pageWidth = A4_WIDTH_PT.toFloat(),
+                pageWidth = pageW.toFloat(),
                 pageNumber = pageNumber,
                 settings = overlaySettings,
               )
@@ -227,7 +239,7 @@ object PdfSizeCompressor {
             if (applyOverlay) {
               ExportOverlayEngine.measureBottomBandHeight(
                 context = context,
-                pageWidth = A4_WIDTH_PT.toFloat(),
+                pageWidth = pageW.toFloat(),
                 pageNumber = pageNumber,
                 totalPages = effectiveTotalPages,
                 settings = overlaySettings,
@@ -236,8 +248,8 @@ object PdfSizeCompressor {
 
           val topInset = maxOf(A4_MARGIN_PT, topBand)
           val bottomInset = maxOf(A4_MARGIN_PT, bottomBand)
-          val contentWidth = (A4_WIDTH_PT - A4_MARGIN_PT * 2f).coerceAtLeast(20f)
-          val contentHeight = (A4_HEIGHT_PT - topInset - bottomInset).coerceAtLeast(20f)
+          val contentWidth = (pageW - A4_MARGIN_PT * 2f).coerceAtLeast(20f)
+          val contentHeight = (pageH - topInset - bottomInset).coerceAtLeast(20f)
           val scale =
             min(
               contentWidth / reencodedBitmap.width.toFloat(),
@@ -245,7 +257,7 @@ object PdfSizeCompressor {
             )
           val drawWidth = reencodedBitmap.width * scale
           val drawHeight = reencodedBitmap.height * scale
-          val left = (A4_WIDTH_PT - drawWidth) / 2f
+          val left = (pageW - drawWidth) / 2f
           val top = topInset + (contentHeight - drawHeight) / 2f
           val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
@@ -260,8 +272,8 @@ object PdfSizeCompressor {
             ExportOverlayEngine.drawOverlaysOnCanvas(
               context = context,
               canvas = canvas,
-              pageWidth = A4_WIDTH_PT.toFloat(),
-              pageHeight = A4_HEIGHT_PT.toFloat(),
+              pageWidth = pageW.toFloat(),
+              pageHeight = pageH.toFloat(),
               pageNumber = pageNumber,
               totalPages = effectiveTotalPages,
               settings = overlaySettings,

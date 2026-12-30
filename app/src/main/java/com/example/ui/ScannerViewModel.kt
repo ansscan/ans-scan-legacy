@@ -81,9 +81,11 @@ import com.example.model.CompressPdfProgressState
 import com.example.model.CompressPdfResult
 import com.example.model.CorrespondenceEntry
 import com.example.model.CropQuad
+import com.example.model.DefaultExportFormat
 import com.example.model.DuplicateGroup
 import com.example.model.DuplicatesScanSummary
 import com.example.model.EraseStroke
+import com.example.model.ExportResolution
 import com.example.model.FilledInspectionRecord
 import com.example.model.FolderTemplate
 import com.example.model.InspectionFieldKey
@@ -103,6 +105,7 @@ import com.example.model.OcrRunResult
 import com.example.model.OfficeExportFormat
 import com.example.model.OfficeExportResult
 import com.example.model.PageNoteAnnotation
+import com.example.model.PageOrientation
 import com.example.model.PageRangeSpec
 import com.example.model.PendingShare
 import com.example.model.ReceiptPlacement
@@ -203,12 +206,14 @@ data class FtsOcrProgressState(
   val isRunning: Boolean = false,
   val currentPage: Int = 0,
   val totalPages: Int = 0,
+  val statusMessage: String? = null,
 )
 
 data class OcrReviewUiState(
   val isRunningOcr: Boolean = false,
   val errorMessage: String? = null,
   val textSyncVersion: Int = 0,
+  val statusMessage: String? = null,
 )
 
 data class OcrUiState(
@@ -219,6 +224,7 @@ data class OcrUiState(
   val totalPages: Int = 0,
   val result: OcrRunResult? = null,
   val errorMessage: String? = null,
+  val statusMessage: String? = null,
 )
 
 data class TranslateUiState(
@@ -309,6 +315,12 @@ sealed interface LockPromptState {
   data class ForgotPassword(val doc: ScannedDocument) : LockPromptState
 }
 
+data class SpaceWarningInfo(
+  val freeBytes: Long,
+  val requiredBytes: Long? = null,
+  val onContinue: () -> Unit,
+)
+
 data class ScannerAppState(
   val currentTab: MainTab = MainTab.HOME,
   val screen: AppScreen = AppScreen.MainTabs,
@@ -390,6 +402,12 @@ data class ScannerAppState(
   val isBgProgressDismissedToBackground: Boolean = false,
   val batchApplyProgress: BatchApplyProgressState = BatchApplyProgressState(),
   val batchApplyResult: BatchApplyResult? = null,
+  val defaultFilter: ScanFilter? = null,
+  val defaultExportResolution: ExportResolution = ExportResolution.HIGH,
+  val defaultExportFormat: DefaultExportFormat = DefaultExportFormat.PDF,
+  val defaultCompressBytes: Long? = null,
+  val defaultPageOrientation: PageOrientation = PageOrientation.PORTRAIT,
+  val spaceWarningInfo: SpaceWarningInfo? = null,
 ) {
   fun isEffectivelyLocked(doc: ScannedDocument): Boolean =
     doc.isLocked && doc.id !in sessionUnlockedDocIds
@@ -514,6 +532,176 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
   private var pendingOpenBgJobId: String? = null
   private val initialOpenOnCamera = scanBehaviorPreferences.isOpenOnCameraEnabled()
   private val initialDefaultFolder = scanBehaviorPreferences.getDefaultFolder()
+  private val scannerDefaultsPreferences = com.example.data.ScannerDefaultsPreferences(appContext)
+  private var tesseractReleaseJob: Job? = null
+
+  private fun scheduleTesseractRelease() {
+    tesseractReleaseJob?.cancel()
+    tesseractReleaseJob = viewModelScope.launch {
+      kotlinx.coroutines.delay(90_000L)
+      withContext(Dispatchers.IO) {
+        tesseractEngine.release()
+      }
+    }
+  }
+
+  private fun tesseractPrepMessage(engine: TesseractOcrEngine = tesseractEngine): String {
+    return if (engine.isModelDataReady()) {
+      appContext.getString(R.string.ocr_preparing_engine)
+    } else {
+      appContext.getString(R.string.ocr_loading_models_line)
+    }
+  }
+
+  suspend fun prepareTesseractWithNotice(updateStatus: suspend (String) -> Unit = {}) {
+    tesseractReleaseJob?.cancel()
+    updateStatus(tesseractPrepMessage(tesseractEngine))
+    withContext(Dispatchers.IO) {
+      tesseractEngine.prepare()
+    }
+    scheduleTesseractRelease()
+  }
+
+  private fun estimateDocExportBytes(doc: ScannedDocument): Long {
+    val files = doc.pages.map { repository.pageFile(doc.id, it.fileName) }
+    val targetBytes = _state.value.defaultCompressBytes
+    return if (targetBytes != null && targetBytes > 0L) {
+      com.example.util.DeviceSpaceHelper.estimateCompressRequiredBytes(files, targetBytes)
+    } else {
+      com.example.util.DeviceSpaceHelper.estimateExportRequiredBytes(files)
+    }
+  }
+
+  private fun guardExportSpace(requiredBytes: Long, onProceed: () -> Unit) {
+    val free = com.example.util.DeviceSpaceHelper.getFreeSpaceBytes(appContext)
+    if (free < requiredBytes) {
+      val freeMb = com.example.util.DeviceSpaceHelper.formatMb(free)
+      val reqMb = com.example.util.DeviceSpaceHelper.formatMb(requiredBytes)
+      emitSnackbar(appContext.getString(R.string.export_space_insufficient, freeMb, reqMb))
+      return
+    }
+    if (com.example.util.DeviceSpaceHelper.isLowSpace(free)) {
+      _state.update {
+        it.copy(
+          spaceWarningInfo = SpaceWarningInfo(
+            freeBytes = free,
+            requiredBytes = requiredBytes,
+            onContinue = {
+              _state.update { s -> s.copy(spaceWarningInfo = null) }
+              onProceed()
+            },
+          )
+        )
+      }
+      return
+    }
+    onProceed()
+  }
+
+  private suspend fun exportPdfWithSavedDefaults(
+    doc: ScannedDocument,
+    overlaySettings: ExportOverlaySettings? = activePdfOverlaySettings(),
+    isCancelled: () -> Boolean = { false },
+  ): File? {
+    val st = _state.value
+    val resolution = st.defaultExportResolution
+    val orientation = st.defaultPageOrientation
+    val targetBytes = st.defaultCompressBytes
+    if (targetBytes != null && targetBytes > 0L) {
+      val outcome =
+        repository.compressDocumentPdfToTarget(
+          doc = doc,
+          targetBytes = targetBytes,
+          overlaySettings = overlaySettings,
+          orientation = orientation,
+          isCancelled = isCancelled,
+          onProgress = { _, _, _, _ -> },
+        ) ?: return null
+      val actualLabel = PdfSizeCompressor.formatSizeLabel(appContext, outcome.actualBytes)
+      val targetLabel = PdfSizeCompressor.formatSizeLabel(appContext, outcome.targetBytes)
+      val notice =
+        if (outcome.reachedTarget) {
+          appContext.getString(R.string.saved_defaults_compress_applied, actualLabel, targetLabel)
+        } else {
+          appContext.getString(R.string.saved_defaults_compress_unreachable, targetLabel, actualLabel)
+        }
+      emitSnackbar(notice)
+      return File(outcome.filePath).takeIf { it.exists() }
+    }
+    return repository.exportDocumentPdf(
+      doc = doc,
+      overlaySettings = overlaySettings,
+      resolution = resolution,
+      orientation = orientation,
+    )
+  }
+
+  fun checkSpaceBeforeCapture(onProceed: () -> Unit) {
+    val free = com.example.util.DeviceSpaceHelper.getFreeSpaceBytes(appContext)
+    if (com.example.util.DeviceSpaceHelper.isLowSpace(free)) {
+      _state.update {
+        it.copy(
+          spaceWarningInfo = SpaceWarningInfo(
+            freeBytes = free,
+            requiredBytes = null,
+            onContinue = {
+              _state.update { s -> s.copy(spaceWarningInfo = null) }
+              onProceed()
+            },
+          )
+        )
+      }
+    } else {
+      onProceed()
+    }
+  }
+
+  fun checkSpaceBeforeExport(requiredBytes: Long, onProceed: () -> Unit) {
+    guardExportSpace(requiredBytes, onProceed)
+  }
+
+  fun dismissSpaceWarning() {
+    _state.update { it.copy(spaceWarningInfo = null) }
+  }
+
+  fun setSavedDefaultFilter(filter: ScanFilter?) {
+    scannerDefaultsPreferences.setDefaultFilter(filter)
+    _state.update { it.copy(defaultFilter = filter) }
+  }
+
+  fun setSavedDefaultExportResolution(resolution: ExportResolution) {
+    scannerDefaultsPreferences.setDefaultExportResolution(resolution)
+    _state.update { it.copy(defaultExportResolution = resolution) }
+  }
+
+  fun setSavedDefaultExportFormat(format: DefaultExportFormat) {
+    scannerDefaultsPreferences.setDefaultExportFormat(format)
+    _state.update { it.copy(defaultExportFormat = format) }
+  }
+
+  fun setSavedDefaultCompressBytes(bytes: Long?) {
+    scannerDefaultsPreferences.setDefaultCompressTargetBytes(bytes)
+    _state.update { it.copy(defaultCompressBytes = bytes) }
+  }
+
+  fun setSavedDefaultPageOrientation(orientation: PageOrientation) {
+    scannerDefaultsPreferences.setDefaultPageOrientation(orientation)
+    _state.update { it.copy(defaultPageOrientation = orientation) }
+  }
+
+  fun resetSavedDefaults() {
+    scannerDefaultsPreferences.resetDefaults()
+    _state.update {
+      it.copy(
+        defaultFilter = null,
+        defaultExportResolution = ExportResolution.HIGH,
+        defaultExportFormat = DefaultExportFormat.PDF,
+        defaultCompressBytes = null,
+        defaultPageOrientation = PageOrientation.PORTRAIT,
+      )
+    }
+    emitSnackbar(appContext.getString(R.string.saved_defaults_reset_toast))
+  }
 
   private val _state =
     MutableStateFlow(
@@ -531,6 +719,11 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         autoNamingDefaultType = autoNamingPreferences.getDefaultDocType(),
         openOnCamera = initialOpenOnCamera,
         defaultFolder = initialDefaultFolder,
+        defaultFilter = scannerDefaultsPreferences.getDefaultFilter(),
+        defaultExportResolution = scannerDefaultsPreferences.getDefaultExportResolution(),
+        defaultExportFormat = scannerDefaultsPreferences.getDefaultExportFormat(),
+        defaultCompressBytes = scannerDefaultsPreferences.getDefaultCompressTargetBytes(),
+        defaultPageOrientation = scannerDefaultsPreferences.getDefaultPageOrientation(),
         bgJobProgress = BackgroundJobCoordinator.activeProgress.value,
       )
     )
@@ -656,6 +849,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     pdfImportJob?.cancel()
     caseBundleCancelled.set(true)
     caseBundleJob?.cancel()
+    tesseractReleaseJob?.cancel()
     if (BackgroundJobCoordinator.activeProgress.value == null) {
       tesseractEngine.release()
     }
@@ -1192,55 +1386,57 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
       emitLockedBlockedMessage()
       return
     }
-    val overlay = activePdfOverlaySettings()
-    if (doc.pageCount >= 2) {
-      val jobId = "pdf_share_${UUID.randomUUID()}"
-      _state.update { it.copy(shareSheetDocument = null) }
-      BackgroundJobCoordinator.startJob(
-        context = appContext,
-        jobId = jobId,
-        type = BgJobType.PDF_EXPORT,
-        title = appContext.getString(R.string.bg_notif_pdf_title, doc.name),
-        initialDetail = doc.name,
-        initialTotal = doc.pageCount,
-        initialIndeterminate = true,
-      ) { _, isCancelled ->
-        val pdfFile = repository.exportDocumentPdf(doc, overlaySettings = overlay)
-        if (isCancelled()) {
-          pdfFile?.delete()
-          return@startJob BgJobOutcome.Cancelled
+    guardExportSpace(estimateDocExportBytes(doc)) {
+      val overlay = activePdfOverlaySettings()
+      if (doc.pageCount >= 2) {
+        val jobId = "pdf_share_${UUID.randomUUID()}"
+        _state.update { it.copy(shareSheetDocument = null) }
+        BackgroundJobCoordinator.startJob(
+          context = appContext,
+          jobId = jobId,
+          type = BgJobType.PDF_EXPORT,
+          title = appContext.getString(R.string.bg_notif_pdf_title, doc.name),
+          initialDetail = doc.name,
+          initialTotal = doc.pageCount,
+          initialIndeterminate = true,
+        ) { _, isCancelled ->
+          val pdfFile = exportPdfWithSavedDefaults(doc, overlaySettings = overlay, isCancelled = isCancelled)
+          if (isCancelled()) {
+            pdfFile?.delete()
+            return@startJob BgJobOutcome.Cancelled
+          }
+          if (pdfFile != null) {
+            recordLastWork(doc.id, doc.name, LastWorkAction.EXPORT, doc.pageCount)
+            BgJobOutcome.Completed(
+              result =
+                BgCompletedResult.PdfExportDone(
+                  docId = doc.id,
+                  docName = doc.name,
+                  filePath = pdfFile.absolutePath,
+                  savedToDownloads = false,
+                  pageCount = doc.pageCount,
+                  forShareSheet = true,
+                ),
+              notifTitle = appContext.getString(R.string.bg_notif_pdf_done_title),
+              notifBody = appContext.getString(R.string.bg_notif_pdf_done_body, doc.name),
+            )
+          } else {
+            BgJobOutcome.Failed(appContext.getString(R.string.export_error_generic))
+          }
         }
+        return@guardExportSpace
+      }
+      viewModelScope.launch {
+        _state.update { it.copy(isBusy = true, shareSheetDocument = null) }
+        val pdfFile = exportPdfWithSavedDefaults(doc, overlaySettings = overlay)
+        val stats = computeFullStorageStats(_state.value.documents)
+        _state.update { it.copy(isBusy = false, storageStats = stats) }
         if (pdfFile != null) {
           recordLastWork(doc.id, doc.name, LastWorkAction.EXPORT, doc.pageCount)
-          BgJobOutcome.Completed(
-            result =
-              BgCompletedResult.PdfExportDone(
-                docId = doc.id,
-                docName = doc.name,
-                filePath = pdfFile.absolutePath,
-                savedToDownloads = false,
-                pageCount = doc.pageCount,
-                forShareSheet = true,
-              ),
-            notifTitle = appContext.getString(R.string.bg_notif_pdf_done_title),
-            notifBody = appContext.getString(R.string.bg_notif_pdf_done_body, doc.name),
-          )
+          _directShareEvents.emit(PendingShare.Pdf(pdfFile.absolutePath, doc.name))
         } else {
-          BgJobOutcome.Failed(appContext.getString(R.string.export_error_generic))
+          emitSnackbar(appContext.getString(R.string.export_error_generic))
         }
-      }
-      return
-    }
-    viewModelScope.launch {
-      _state.update { it.copy(isBusy = true, shareSheetDocument = null) }
-      val pdfFile = repository.exportDocumentPdf(doc, overlaySettings = overlay)
-      val stats = computeFullStorageStats(_state.value.documents)
-      _state.update { it.copy(isBusy = false, storageStats = stats) }
-      if (pdfFile != null) {
-        recordLastWork(doc.id, doc.name, LastWorkAction.EXPORT, doc.pageCount)
-        _directShareEvents.emit(PendingShare.Pdf(pdfFile.absolutePath, doc.name))
-      } else {
-        emitSnackbar(appContext.getString(R.string.export_error_generic))
       }
     }
   }
@@ -1250,16 +1446,19 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
       emitLockedBlockedMessage()
       return
     }
-    viewModelScope.launch {
-      _state.update { it.copy(isBusy = true, shareSheetDocument = null) }
-      val files = repository.exportDocumentJpegs(doc)
-      val stats = computeFullStorageStats(_state.value.documents)
-      _state.update { it.copy(isBusy = false, storageStats = stats) }
-      if (files.isNotEmpty()) {
-        recordLastWork(doc.id, doc.name, LastWorkAction.EXPORT, doc.pageCount)
-        _directShareEvents.emit(PendingShare.Jpegs(files.map { it.absolutePath }, doc.name))
-      } else {
-        emitSnackbar(appContext.getString(R.string.export_error_generic))
+    guardExportSpace(estimateDocExportBytes(doc)) {
+      val resolution = _state.value.defaultExportResolution
+      viewModelScope.launch {
+        _state.update { it.copy(isBusy = true, shareSheetDocument = null) }
+        val files = repository.exportDocumentJpegs(doc, resolution = resolution)
+        val stats = computeFullStorageStats(_state.value.documents)
+        _state.update { it.copy(isBusy = false, storageStats = stats) }
+        if (files.isNotEmpty()) {
+          recordLastWork(doc.id, doc.name, LastWorkAction.EXPORT, doc.pageCount)
+          _directShareEvents.emit(PendingShare.Jpegs(files.map { it.absolutePath }, doc.name))
+        } else {
+          emitSnackbar(appContext.getString(R.string.export_error_generic))
+        }
       }
     }
   }
@@ -1269,22 +1468,27 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
       emitLockedBlockedMessage()
       return
     }
-    viewModelScope.launch {
-      _state.update { it.copy(isBusy = true, shareSheetDocument = null) }
-      val file = repository.exportSinglePageJpeg(doc, pageIndex)
-      val stats = computeFullStorageStats(_state.value.documents)
-      _state.update { it.copy(isBusy = false, storageStats = stats) }
-      if (file != null) {
-        recordLastWork(doc.id, doc.name, LastWorkAction.EXPORT, doc.pageCount)
-        _directShareEvents.emit(
-          PendingShare.SingleJpeg(
-            filePath = file.absolutePath,
-            displayName = doc.name,
-            chooserTitleRes = R.string.share_single_page_jpg_chooser,
+    val pageFiles = doc.pages.getOrNull(pageIndex)?.let { listOf(repository.pageFile(doc.id, it.fileName)) }.orEmpty()
+    val required = com.example.util.DeviceSpaceHelper.estimateExportRequiredBytes(pageFiles)
+    guardExportSpace(required) {
+      val resolution = _state.value.defaultExportResolution
+      viewModelScope.launch {
+        _state.update { it.copy(isBusy = true, shareSheetDocument = null) }
+        val file = repository.exportSinglePageJpeg(doc, pageIndex, resolution = resolution)
+        val stats = computeFullStorageStats(_state.value.documents)
+        _state.update { it.copy(isBusy = false, storageStats = stats) }
+        if (file != null) {
+          recordLastWork(doc.id, doc.name, LastWorkAction.EXPORT, doc.pageCount)
+          _directShareEvents.emit(
+            PendingShare.SingleJpeg(
+              filePath = file.absolutePath,
+              displayName = doc.name,
+              chooserTitleRes = R.string.share_single_page_jpg_chooser,
+            )
           )
-        )
-      } else {
-        emitSnackbar(appContext.getString(R.string.export_error_generic))
+        } else {
+          emitSnackbar(appContext.getString(R.string.export_error_generic))
+        }
       }
     }
   }
@@ -1294,21 +1498,32 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
       emitLockedBlockedMessage()
       return
     }
-    viewModelScope.launch {
-      _state.update { it.copy(isBusy = true, shareSheetDocument = null) }
-      val files = repository.exportDocumentSeparatePdfs(doc, overlaySettings = activePdfOverlaySettings())
-      val stats = computeFullStorageStats(_state.value.documents)
-      _state.update { it.copy(isBusy = false, storageStats = stats) }
-      if (files.isEmpty()) {
-        emitSnackbar(appContext.getString(R.string.export_error_generic))
-      } else if (files.size == 1) {
-        _directShareEvents.emit(PendingShare.Pdf(files.first().absolutePath, doc.name))
-      } else {
-        emitSnackbar(
-          message = appContext.getString(R.string.separate_pdfs_saved_message, files.size),
-          sharePayload = PendingShare.PdfList(files.map { it.absolutePath }, doc.name),
-        )
-        _directShareEvents.emit(PendingShare.PdfList(files.map { it.absolutePath }, doc.name))
+    guardExportSpace(estimateDocExportBytes(doc)) {
+      val st = _state.value
+      val resolution = st.defaultExportResolution
+      val orientation = st.defaultPageOrientation
+      viewModelScope.launch {
+        _state.update { it.copy(isBusy = true, shareSheetDocument = null) }
+        val files =
+          repository.exportDocumentSeparatePdfs(
+            doc = doc,
+            overlaySettings = activePdfOverlaySettings(),
+            resolution = resolution,
+            orientation = orientation,
+          )
+        val stats = computeFullStorageStats(_state.value.documents)
+        _state.update { it.copy(isBusy = false, storageStats = stats) }
+        if (files.isEmpty()) {
+          emitSnackbar(appContext.getString(R.string.export_error_generic))
+        } else if (files.size == 1) {
+          _directShareEvents.emit(PendingShare.Pdf(files.first().absolutePath, doc.name))
+        } else {
+          emitSnackbar(
+            message = appContext.getString(R.string.separate_pdfs_saved_message, files.size),
+            sharePayload = PendingShare.PdfList(files.map { it.absolutePath }, doc.name),
+          )
+          _directShareEvents.emit(PendingShare.PdfList(files.map { it.absolutePath }, doc.name))
+        }
       }
     }
   }
@@ -1318,95 +1533,110 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
       emitLockedBlockedMessage()
       return
     }
-    val pdfOverlay = activePdfOverlaySettings()
-    if (doc.pageCount >= 2) {
-      val jobId = "pdf_dl_${UUID.randomUUID()}"
-      _state.update { it.copy(shareSheetDocument = null) }
-      BackgroundJobCoordinator.startJob(
-        context = appContext,
-        jobId = jobId,
-        type = BgJobType.PDF_EXPORT,
-        title = appContext.getString(R.string.bg_notif_pdf_title, doc.name),
-        initialDetail = doc.name,
-        initialTotal = doc.pageCount,
-        initialIndeterminate = true,
-      ) { _, isCancelled ->
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-          val result = repository.savePdfToDownloads(doc, overlaySettings = pdfOverlay)
-          if (isCancelled()) {
-            result?.first?.delete()
-            return@startJob BgJobOutcome.Cancelled
-          }
-          if (result != null && result.second != null) {
-            recordLastWork(doc.id, doc.name, LastWorkAction.EXPORT, doc.pageCount)
-            BgJobOutcome.Completed(
-              result =
-                BgCompletedResult.PdfExportDone(
-                  docId = doc.id,
-                  docName = doc.name,
-                  filePath = result.first.absolutePath,
-                  savedToDownloads = true,
-                  pageCount = doc.pageCount,
-                  forShareSheet = false,
-                ),
-              notifTitle = appContext.getString(R.string.bg_notif_pdf_done_title),
-              notifBody = appContext.getString(R.string.bg_notif_pdf_done_body, doc.name),
-            )
+    guardExportSpace(estimateDocExportBytes(doc)) {
+      val pdfOverlay = activePdfOverlaySettings()
+      val st = _state.value
+      val resolution = st.defaultExportResolution
+      val orientation = st.defaultPageOrientation
+      if (doc.pageCount >= 2) {
+        val jobId = "pdf_dl_${UUID.randomUUID()}"
+        _state.update { it.copy(shareSheetDocument = null) }
+        BackgroundJobCoordinator.startJob(
+          context = appContext,
+          jobId = jobId,
+          type = BgJobType.PDF_EXPORT,
+          title = appContext.getString(R.string.bg_notif_pdf_title, doc.name),
+          initialDetail = doc.name,
+          initialTotal = doc.pageCount,
+          initialIndeterminate = true,
+        ) { _, isCancelled ->
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val pdfFile = exportPdfWithSavedDefaults(doc, overlaySettings = pdfOverlay, isCancelled = isCancelled)
+            if (isCancelled()) {
+              pdfFile?.delete()
+              return@startJob BgJobOutcome.Cancelled
+            }
+            val displayName = ArabicUtils.sanitizeFileName(doc.name, "document_${doc.id.take(6)}")
+            val mediaUri = pdfFile?.let { ImageProcessor.savePdfToPublicDownloads(appContext, it, displayName) }
+            if (pdfFile != null && mediaUri != null) {
+              recordLastWork(doc.id, doc.name, LastWorkAction.EXPORT, doc.pageCount)
+              BgJobOutcome.Completed(
+                result =
+                  BgCompletedResult.PdfExportDone(
+                    docId = doc.id,
+                    docName = doc.name,
+                    filePath = pdfFile.absolutePath,
+                    savedToDownloads = true,
+                    pageCount = doc.pageCount,
+                    forShareSheet = false,
+                  ),
+                notifTitle = appContext.getString(R.string.bg_notif_pdf_done_title),
+                notifBody = appContext.getString(R.string.bg_notif_pdf_done_body, doc.name),
+              )
+            } else {
+              BgJobOutcome.Failed(appContext.getString(R.string.saved_to_downloads_error))
+            }
           } else {
-            BgJobOutcome.Failed(appContext.getString(R.string.saved_to_downloads_error))
-          }
-        } else {
-          val pdfFile = repository.exportDocumentPdf(doc, overlaySettings = pdfOverlay)
-          if (isCancelled()) {
-            pdfFile?.delete()
-            return@startJob BgJobOutcome.Cancelled
-          }
-          if (pdfFile != null) {
-            BgJobOutcome.Completed(
-              result =
-                BgCompletedResult.PdfExportDone(
-                  docId = doc.id,
-                  docName = doc.name,
-                  filePath = pdfFile.absolutePath,
-                  savedToDownloads = false,
-                  pageCount = doc.pageCount,
-                  forShareSheet = false,
-                ),
-              notifTitle = appContext.getString(R.string.bg_notif_pdf_done_title),
-              notifBody = appContext.getString(R.string.bg_notif_pdf_done_body, doc.name),
-            )
-          } else {
-            BgJobOutcome.Failed(appContext.getString(R.string.saved_to_downloads_error))
+            val pdfFile = exportPdfWithSavedDefaults(doc, overlaySettings = pdfOverlay, isCancelled = isCancelled)
+            if (isCancelled()) {
+              pdfFile?.delete()
+              return@startJob BgJobOutcome.Cancelled
+            }
+            if (pdfFile != null) {
+              BgJobOutcome.Completed(
+                result =
+                  BgCompletedResult.PdfExportDone(
+                    docId = doc.id,
+                    docName = doc.name,
+                    filePath = pdfFile.absolutePath,
+                    savedToDownloads = false,
+                    pageCount = doc.pageCount,
+                    forShareSheet = false,
+                  ),
+                notifTitle = appContext.getString(R.string.bg_notif_pdf_done_title),
+                notifBody = appContext.getString(R.string.bg_notif_pdf_done_body, doc.name),
+              )
+            } else {
+              BgJobOutcome.Failed(appContext.getString(R.string.saved_to_downloads_error))
+            }
           }
         }
+        return@guardExportSpace
       }
-      return
-    }
-    viewModelScope.launch {
-      _state.update { it.copy(isBusy = true, shareSheetDocument = null) }
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        val result = repository.savePdfToDownloads(doc, overlaySettings = pdfOverlay)
-        val stats = computeFullStorageStats(_state.value.documents)
-        _state.update { it.copy(isBusy = false, storageStats = stats) }
-        if (result != null && result.second != null) {
-          recordLastWork(doc.id, doc.name, LastWorkAction.EXPORT, doc.pageCount)
-          emitSnackbar(
-            message = appContext.getString(R.string.saved_to_downloads_success),
-            sharePayload = PendingShare.Pdf(result.first.absolutePath, doc.name),
-          )
+      viewModelScope.launch {
+        _state.update { it.copy(isBusy = true, shareSheetDocument = null) }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+          val pdfFile = exportPdfWithSavedDefaults(doc, overlaySettings = pdfOverlay)
+          val displayName = ArabicUtils.sanitizeFileName(doc.name, "document_${doc.id.take(6)}")
+          val mediaUri = pdfFile?.let { ImageProcessor.savePdfToPublicDownloads(appContext, it, displayName) }
+          val stats = computeFullStorageStats(_state.value.documents)
+          _state.update { it.copy(isBusy = false, storageStats = stats) }
+          if (pdfFile != null && mediaUri != null) {
+            recordLastWork(doc.id, doc.name, LastWorkAction.EXPORT, doc.pageCount)
+            emitSnackbar(
+              message = appContext.getString(R.string.saved_to_downloads_success),
+              sharePayload = PendingShare.Pdf(pdfFile.absolutePath, doc.name),
+            )
+          } else {
+            emitSnackbar(appContext.getString(R.string.saved_to_downloads_error))
+          }
         } else {
-          emitSnackbar(appContext.getString(R.string.saved_to_downloads_error))
-        }
-      } else {
-        // Android 7-9: avoid broad storage permission via zero-permission SAF CreateDocument
-        val pdfFile = repository.exportDocumentPdf(doc, overlaySettings = pdfOverlay)
-        val stats = computeFullStorageStats(_state.value.documents)
-        _state.update { it.copy(isBusy = false, storageStats = stats) }
-        if (pdfFile != null) {
-          val safeName = ArabicUtils.sanitizeFileName(doc.name, "document") + ".pdf"
-          _safSaveEvents.emit(SafSaveRequest(pdfFile.absolutePath, safeName, "application/pdf"))
-        } else {
-          emitSnackbar(appContext.getString(R.string.saved_to_downloads_error))
+          // Android 7-9: avoid broad storage permission via zero-permission SAF CreateDocument
+          val pdfFile =
+            repository.exportDocumentPdf(
+              doc = doc,
+              overlaySettings = pdfOverlay,
+              resolution = resolution,
+              orientation = orientation,
+            )
+          val stats = computeFullStorageStats(_state.value.documents)
+          _state.update { it.copy(isBusy = false, storageStats = stats) }
+          if (pdfFile != null) {
+            val safeName = ArabicUtils.sanitizeFileName(doc.name, "document") + ".pdf"
+            _safSaveEvents.emit(SafSaveRequest(pdfFile.absolutePath, safeName, "application/pdf"))
+          } else {
+            emitSnackbar(appContext.getString(R.string.saved_to_downloads_error))
+          }
         }
       }
     }
@@ -1484,7 +1714,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
           name = docName,
           folder = resolveTargetFolderForNewScan(),
           createdAt = now,
-          filter = ScanFilter.ORIGINAL,
+          filter = _state.value.defaultFilter ?: ScanFilter.ORIGINAL,
           pages = listOf(composedPage),
         )
       _state.update {
@@ -1526,7 +1756,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
           name = ArabicUtils.defaultDocumentName(appContext, now),
           folder = resolveTargetFolderForNewScan(),
           createdAt = now,
-          filter = ScanFilter.ORIGINAL,
+          filter = _state.value.defaultFilter ?: ScanFilter.ORIGINAL,
           pages = pages,
         )
       _state.update {
@@ -1677,7 +1907,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
           name = docName,
           folder = resolveTargetFolderForNewScan(),
           createdAt = now,
-          filter = ScanFilter.ORIGINAL,
+          filter = _state.value.defaultFilter ?: ScanFilter.ORIGINAL,
           pages = listOf(rightPage, leftPage),
         )
       _state.update {
@@ -2262,7 +2492,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     val jobId = "ocr_${UUID.randomUUID()}"
     val notifTitle = appContext.getString(R.string.bg_notif_ocr_title, doc.name)
     val initialDetail =
-      if (engine == OcrEngine.ON_DEVICE) appContext.getString(R.string.ocr_preparing_engine)
+      if (engine == OcrEngine.ON_DEVICE) tesseractPrepMessage(bgEngine!!)
       else appContext.getString(R.string.ocr_progress_format, 1, targetIndices.size)
 
     _state.update {
@@ -2275,6 +2505,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
             totalPages = targetIndices.size,
             result = null,
             errorMessage = null,
+            statusMessage = if (engine == OcrEngine.ON_DEVICE) initialDetail else null,
           ),
       )
     }
@@ -2784,10 +3015,10 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
       emitSnackbar(appContext.getString(R.string.long_image_error_no_pages))
       return
     }
-
-    longImageCancelled.set(false)
-    longImageJob?.cancel()
-    val longLabel = appContext.getString(R.string.long_image_file_label)
+    guardExportSpace(estimateDocExportBytes(doc)) {
+      longImageCancelled.set(false)
+      longImageJob?.cancel()
+      val longLabel = appContext.getString(R.string.long_image_file_label)
 
     longImageJob =
       viewModelScope.launch {
@@ -2863,6 +3094,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
           }
         }
       }
+    }
   }
 
   fun cancelLongImageExport() {
@@ -2936,8 +3168,8 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
       emitSnackbar(appContext.getString(R.string.office_export_empty_text))
       return
     }
-
-    val formatShortLabel =
+    guardExportSpace(estimateDocExportBytes(doc)) {
+      val formatShortLabel =
       when (format) {
         OfficeExportFormat.WORD -> "Word"
         OfficeExportFormat.WORD_IMAGES -> appContext.getString(R.string.export_to_word_images)
@@ -3032,7 +3264,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
             }
 
           if (missingIndices.isNotEmpty()) {
-            val prepText = appContext.getString(R.string.ocr_preparing_engine)
+            val prepText = tesseractPrepMessage(bgEngine!!)
             reporter.update(prepText, 0, missingIndices.size, true)
             _state.update {
               it.copy(
@@ -3202,6 +3434,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
           bgEngine?.release()
         }
       }
+    }
     }
   }
 
@@ -4033,21 +4266,32 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
       return
     }
     if (doc.pages.isEmpty()) return
-    viewModelScope.launch {
-      _state.update { it.copy(isBusy = true, shareSheetDocument = null) }
-      val effectiveDoc =
-        if (_state.value.activeDraft?.document?.id == doc.id && _state.value.activeDraft?.isNewDocument == true) {
-          persistActiveDraftInternal(_state.value.activeDraft!!)
+    guardExportSpace(estimateDocExportBytes(doc)) {
+      val st = _state.value
+      val resolution = st.defaultExportResolution
+      val orientation = st.defaultPageOrientation
+      viewModelScope.launch {
+        _state.update { it.copy(isBusy = true, shareSheetDocument = null) }
+        val effectiveDoc =
+          if (_state.value.activeDraft?.document?.id == doc.id && _state.value.activeDraft?.isNewDocument == true) {
+            persistActiveDraftInternal(_state.value.activeDraft!!)
+          } else {
+            doc
+          }
+        val pdfFile =
+          repository.exportDocumentPdf(
+            doc = effectiveDoc,
+            overlaySettings = activePdfOverlaySettings(),
+            resolution = resolution,
+            orientation = orientation,
+          )
+        val stats = computeFullStorageStats(_state.value.documents)
+        _state.update { it.copy(isBusy = false, storageStats = stats) }
+        if (pdfFile != null) {
+          _printPdfEvents.emit(PrintPdfRequest(pdfFile.absolutePath, effectiveDoc.name, effectiveDoc.pageCount))
         } else {
-          doc
+          emitSnackbar(appContext.getString(R.string.export_error_generic))
         }
-      val pdfFile = repository.exportDocumentPdf(effectiveDoc, overlaySettings = activePdfOverlaySettings())
-      val stats = computeFullStorageStats(_state.value.documents)
-      _state.update { it.copy(isBusy = false, storageStats = stats) }
-      if (pdfFile != null) {
-        _printPdfEvents.emit(PrintPdfRequest(pdfFile.absolutePath, effectiveDoc.name, effectiveDoc.pageCount))
-      } else {
-        emitSnackbar(appContext.getString(R.string.export_error_generic))
       }
     }
   }
@@ -4473,7 +4717,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
             translateState =
               it.translateState.copy(
                 isRunning = true,
-                statusText = appContext.getString(R.string.ocr_preparing_engine),
+                statusText = tesseractPrepMessage(tesseractEngine),
                 currentPage = 0,
                 totalPages = targetIndices.size,
                 result = null,
@@ -4486,6 +4730,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
           val missingIndices = targetIndices.filter { idx -> doc.pages[idx].extractedText.isNullOrBlank() }
 
           if (missingIndices.isNotEmpty()) {
+            tesseractReleaseJob?.cancel()
             withContext(Dispatchers.IO) {
               tesseractEngine.prepare()
               missingIndices.forEachIndexed { pos, idx ->
@@ -4664,6 +4909,8 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                 ),
             )
           }
+        } finally {
+          scheduleTesseractRelease()
         }
       }
   }
@@ -4769,10 +5016,17 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     ftsOcrJob?.cancel()
     ftsOcrJob =
       viewModelScope.launch {
+        val prepMsg = tesseractPrepMessage(tesseractEngine)
+        tesseractReleaseJob?.cancel()
         _state.update {
           it.copy(
             ftsOcrProgress =
-              FtsOcrProgressState(isRunning = true, currentPage = 0, totalPages = unreadRefs.size)
+              FtsOcrProgressState(
+                isRunning = true,
+                currentPage = 0,
+                totalPages = unreadRefs.size,
+                statusMessage = prepMsg,
+              )
           )
         }
         var processedCount = 0
@@ -4861,6 +5115,8 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
           persistLibrary()
           _state.update { it.copy(ftsOcrProgress = FtsOcrProgressState()) }
           emitSnackbar(appContext.getString(R.string.ocr_error_generic))
+        } finally {
+          scheduleTesseractRelease()
         }
       }
   }
@@ -4938,10 +5194,12 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     reviewOcrJob?.cancel()
     reviewOcrJob =
       viewModelScope.launch {
+        val prepMsg = tesseractPrepMessage(tesseractEngine)
+        tesseractReleaseJob?.cancel()
         _state.update {
           it.copy(
             reviewState =
-              it.reviewState.copy(isRunningOcr = true, errorMessage = null),
+              it.reviewState.copy(isRunningOcr = true, errorMessage = null, statusMessage = prepMsg),
           )
         }
         try {
@@ -5026,6 +5284,8 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                 ),
             )
           }
+        } finally {
+          scheduleTesseractRelease()
         }
       }
   }
@@ -5731,6 +5991,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
           it.copy(orientationFixProgress = OrientationFixProgressState(isRunning = true, step = 1, totalSteps = 4))
         }
         val file = repository.pageFile(draft.document.id, page.fileName)
+        tesseractReleaseJob?.cancel()
         val outcome =
           withContext(Dispatchers.Default) {
             try {
@@ -5757,6 +6018,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
               },
             )
           }
+        scheduleTesseractRelease()
         _state.update { it.copy(orientationFixProgress = OrientationFixProgressState()) }
         when (outcome) {
           is OrientationFixOutcome.Cancelled ->
@@ -5950,7 +6212,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                   name = docName,
                   folder = resolveTargetFolderForNewScan(),
                   createdAt = now,
-                  filter = ScanFilter.ORIGINAL,
+                  filter = _state.value.defaultFilter ?: ScanFilter.ORIGINAL,
                   pages = outcome.pages,
                 )
               _state.update {
@@ -7544,73 +7806,77 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     rootFolderPrefix: String?,
     skippedLocked: Int,
   ) {
-    val jobId = "zip_${UUID.randomUUID()}"
-    val firstDocName = documents.firstOrNull()?.name.orEmpty()
-    val initDetail = appContext.getString(R.string.export_zip_progress_doc, 1, documents.size, firstDocName)
+    val allFiles = documents.flatMap { doc -> doc.pages.map { repository.pageFile(doc.id, it.fileName) } }
+    val required = com.example.util.DeviceSpaceHelper.estimateExportRequiredBytes(allFiles)
+    guardExportSpace(required) {
+      val jobId = "zip_${UUID.randomUUID()}"
+      val firstDocName = documents.firstOrNull()?.name.orEmpty()
+      val initDetail = appContext.getString(R.string.export_zip_progress_doc, 1, documents.size, firstDocName)
 
-    _state.update {
-      it.copy(
-        isBgProgressDismissedToBackground = false,
-        zipExportResult = null,
-        zipExportProgress = ZipExportProgressState(
-          isRunning = true,
-          currentDoc = 1,
-          totalDocs = documents.size,
-          currentDocName = firstDocName,
+      _state.update {
+        it.copy(
+          isBgProgressDismissedToBackground = false,
+          zipExportResult = null,
+          zipExportProgress = ZipExportProgressState(
+            isRunning = true,
+            currentDoc = 1,
+            totalDocs = documents.size,
+            currentDocName = firstDocName,
+          )
         )
-      )
-    }
+      }
 
-    BackgroundJobCoordinator.startJob(
-      context = appContext,
-      jobId = jobId,
-      type = BgJobType.ZIP_EXPORT,
-      title = appContext.getString(R.string.bg_notif_zip_title),
-      initialDetail = initDetail,
-      initialTotal = documents.size,
-      initialIndeterminate = false,
-    ) { reporter, isCancelled ->
-      val rawResult = repository.exportZipArchive(
-        archiveName = archiveName,
-        documents = documents,
-        rootFolderPrefix = rootFolderPrefix,
-        skippedLockedCount = skippedLocked,
-        isCancelled = isCancelled,
-        onProgress = { cur, total, docName ->
-          val detail = appContext.getString(R.string.export_zip_progress_doc, cur, total, docName)
-          reporter.update(detail, cur, total, false)
-          _state.update { st ->
-            st.copy(
-              zipExportProgress = ZipExportProgressState(
-                isRunning = true,
-                currentDoc = cur,
-                totalDocs = total,
-                currentDocName = docName,
+      BackgroundJobCoordinator.startJob(
+        context = appContext,
+        jobId = jobId,
+        type = BgJobType.ZIP_EXPORT,
+        title = appContext.getString(R.string.bg_notif_zip_title),
+        initialDetail = initDetail,
+        initialTotal = documents.size,
+        initialIndeterminate = false,
+      ) { reporter, isCancelled ->
+        val rawResult = repository.exportZipArchive(
+          archiveName = archiveName,
+          documents = documents,
+          rootFolderPrefix = rootFolderPrefix,
+          skippedLockedCount = skippedLocked,
+          isCancelled = isCancelled,
+          onProgress = { cur, total, docName ->
+            val detail = appContext.getString(R.string.export_zip_progress_doc, cur, total, docName)
+            reporter.update(detail, cur, total, false)
+            _state.update { st ->
+              st.copy(
+                zipExportProgress = ZipExportProgressState(
+                  isRunning = true,
+                  currentDoc = cur,
+                  totalDocs = total,
+                  currentDocName = docName,
+                )
               )
-            )
-          }
-        },
-      )
-      if (isCancelled()) return@startJob BgJobOutcome.Cancelled
-      if (rawResult != null) {
-        val zipFile = File(rawResult.filePath)
-        val downloadUri =
-          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ImageProcessor.saveZipToPublicDownloads(appContext, zipFile, rawResult.displayName)
-          } else {
-            null
-          }
-        val finalResult = rawResult.copy(savedToDownloads = downloadUri != null)
-        documents.firstOrNull()?.let { d ->
-          recordLastWork(d.id, d.name, LastWorkAction.EXPORT, d.pageCount)
-        }
-        BgJobOutcome.Completed(
-          result = BgCompletedResult.ZipDone(finalResult),
-          notifTitle = appContext.getString(R.string.bg_notif_zip_done_title),
-          notifBody = appContext.getString(R.string.bg_notif_zip_done_body, finalResult.displayName),
+            }
+          },
         )
-      } else {
-        BgJobOutcome.Failed(appContext.getString(R.string.export_zip_error))
+        if (isCancelled()) return@startJob BgJobOutcome.Cancelled
+        if (rawResult != null) {
+          val zipFile = File(rawResult.filePath)
+          val downloadUri =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+              ImageProcessor.saveZipToPublicDownloads(appContext, zipFile, rawResult.displayName)
+            } else {
+              null
+            }
+          val finalResult = rawResult.copy(savedToDownloads = downloadUri != null)
+          documents.firstOrNull()?.let { d ->
+            recordLastWork(d.id, d.name, LastWorkAction.EXPORT, d.pageCount)
+          }
+          BgJobOutcome.Completed(
+            result = BgCompletedResult.ZipDone(finalResult),
+            notifTitle = appContext.getString(R.string.bg_notif_zip_done_title),
+            notifBody = appContext.getString(R.string.bg_notif_zip_done_body, finalResult.displayName),
+          )
+        } else {
+          BgJobOutcome.Failed(appContext.getString(R.string.export_zip_error))
+        }
       }
     }
   }
@@ -7685,8 +7951,12 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
   fun startCompressPdfToTarget(doc: ScannedDocument, targetBytes: Long) {
     if (!ensureUnlockedForAction(doc)) return
     if (doc.pages.isEmpty()) return
-    val pdfOverlay = activePdfOverlaySettings()
-    viewModelScope.launch {
+    val docFiles = doc.pages.map { repository.pageFile(doc.id, it.fileName) }
+    val required = com.example.util.DeviceSpaceHelper.estimateCompressRequiredBytes(docFiles, targetBytes)
+    guardExportSpace(required) {
+      val pdfOverlay = activePdfOverlaySettings()
+      val orientation = _state.value.defaultPageOrientation
+      viewModelScope.launch {
       val effectiveDoc =
         if (_state.value.activeDraft?.document?.id == doc.id && _state.value.activeDraft?.isNewDocument == true) {
           persistActiveDraftInternal(_state.value.activeDraft!!)
@@ -7728,6 +7998,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
             doc = effectiveDoc,
             targetBytes = targetBytes,
             overlaySettings = pdfOverlay,
+            orientation = orientation,
             isCancelled = isCancelled,
             onProgress = { pass, maxPasses, currentPage, totalPages ->
               val detail =
@@ -7766,6 +8037,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
           BgJobOutcome.Failed(appContext.getString(R.string.compress_size_error))
         }
       }
+    }
     }
   }
 
@@ -8114,70 +8386,88 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
       emitLockedBlockedMessage()
       return
     }
-    _state.update { it.copy(saveAsTargetDocument = null, isBusy = true) }
-    viewModelScope.launch {
-      val baseName = ArabicUtils.sanitizeFileName(doc.name, "document_${doc.id.take(6)}")
-      when (mode) {
-        SaveAsMode.SINGLE_PDF -> {
-          val pdfFile = repository.exportDocumentPdf(doc, overlaySettings = activePdfOverlaySettings())
-          val stats = computeFullStorageStats(_state.value.documents)
-          _state.update { it.copy(isBusy = false, storageStats = stats) }
-          if (pdfFile != null) {
-            _saveAsSingleEvents.emit(
-              SafSaveRequest(
-                sourceFilePath = pdfFile.absolutePath,
-                suggestedFileName = "$baseName.pdf",
-                mimeType = "application/pdf",
+    val required =
+      if (mode == SaveAsMode.SINGLE_JPG) {
+        val singleFile = doc.pages.getOrNull(pageIndex)?.let { listOf(repository.pageFile(doc.id, it.fileName)) }.orEmpty()
+        com.example.util.DeviceSpaceHelper.estimateExportRequiredBytes(singleFile)
+      } else {
+        estimateDocExportBytes(doc)
+      }
+    guardExportSpace(required) {
+      val st = _state.value
+      val resolution = st.defaultExportResolution
+      val orientation = st.defaultPageOrientation
+      _state.update { it.copy(saveAsTargetDocument = null, isBusy = true) }
+      viewModelScope.launch {
+        val baseName = ArabicUtils.sanitizeFileName(doc.name, "document_${doc.id.take(6)}")
+        when (mode) {
+          SaveAsMode.SINGLE_PDF -> {
+            val pdfFile = exportPdfWithSavedDefaults(doc, overlaySettings = activePdfOverlaySettings())
+            val stats = computeFullStorageStats(_state.value.documents)
+            _state.update { it.copy(isBusy = false, storageStats = stats) }
+            if (pdfFile != null) {
+              _saveAsSingleEvents.emit(
+                SafSaveRequest(
+                  sourceFilePath = pdfFile.absolutePath,
+                  suggestedFileName = "$baseName.pdf",
+                  mimeType = "application/pdf",
+                )
               )
-            )
-          } else {
-            emitSnackbar(appContext.getString(R.string.export_error_generic))
+            } else {
+              emitSnackbar(appContext.getString(R.string.export_error_generic))
+            }
           }
-        }
-        SaveAsMode.SINGLE_JPG -> {
-          val jpgFile = repository.exportSinglePageJpeg(doc, pageIndex)
-          val stats = computeFullStorageStats(_state.value.documents)
-          _state.update { it.copy(isBusy = false, storageStats = stats) }
-          if (jpgFile != null) {
-            _saveAsSingleEvents.emit(
-              SafSaveRequest(
-                sourceFilePath = jpgFile.absolutePath,
-                suggestedFileName = jpgFile.name,
-                mimeType = "image/jpeg",
+          SaveAsMode.SINGLE_JPG -> {
+            val jpgFile = repository.exportSinglePageJpeg(doc, pageIndex, resolution = resolution)
+            val stats = computeFullStorageStats(_state.value.documents)
+            _state.update { it.copy(isBusy = false, storageStats = stats) }
+            if (jpgFile != null) {
+              _saveAsSingleEvents.emit(
+                SafSaveRequest(
+                  sourceFilePath = jpgFile.absolutePath,
+                  suggestedFileName = jpgFile.name,
+                  mimeType = "image/jpeg",
+                )
               )
-            )
-          } else {
-            emitSnackbar(appContext.getString(R.string.export_error_generic))
+            } else {
+              emitSnackbar(appContext.getString(R.string.export_error_generic))
+            }
           }
-        }
-        SaveAsMode.FOLDER_JPGS -> {
-          val jpgs = repository.exportDocumentJpegs(doc)
-          val stats = computeFullStorageStats(_state.value.documents)
-          _state.update { it.copy(isBusy = false, storageStats = stats) }
-          if (jpgs.isNotEmpty()) {
-            _saveAsTreeEvents.emit(
-              SaveAsTreeRequest(
-                files = jpgs.map { SaveAsTreeFile(it.absolutePath, it.name, "image/jpeg") },
-                summaryName = doc.name,
+          SaveAsMode.FOLDER_JPGS -> {
+            val jpgs = repository.exportDocumentJpegs(doc, resolution = resolution)
+            val stats = computeFullStorageStats(_state.value.documents)
+            _state.update { it.copy(isBusy = false, storageStats = stats) }
+            if (jpgs.isNotEmpty()) {
+              _saveAsTreeEvents.emit(
+                SaveAsTreeRequest(
+                  files = jpgs.map { SaveAsTreeFile(it.absolutePath, it.name, "image/jpeg") },
+                  summaryName = doc.name,
+                )
               )
-            )
-          } else {
-            emitSnackbar(appContext.getString(R.string.export_error_generic))
+            } else {
+              emitSnackbar(appContext.getString(R.string.export_error_generic))
+            }
           }
-        }
-        SaveAsMode.FOLDER_PDFS -> {
-          val pdfs = repository.exportDocumentSeparatePdfs(doc, overlaySettings = activePdfOverlaySettings())
-          val stats = computeFullStorageStats(_state.value.documents)
-          _state.update { it.copy(isBusy = false, storageStats = stats) }
-          if (pdfs.isNotEmpty()) {
-            _saveAsTreeEvents.emit(
-              SaveAsTreeRequest(
-                files = pdfs.map { SaveAsTreeFile(it.absolutePath, it.name, "application/pdf") },
-                summaryName = doc.name,
+          SaveAsMode.FOLDER_PDFS -> {
+            val pdfs =
+              repository.exportDocumentSeparatePdfs(
+                doc = doc,
+                overlaySettings = activePdfOverlaySettings(),
+                resolution = resolution,
+                orientation = orientation,
               )
-            )
-          } else {
-            emitSnackbar(appContext.getString(R.string.export_error_generic))
+            val stats = computeFullStorageStats(_state.value.documents)
+            _state.update { it.copy(isBusy = false, storageStats = stats) }
+            if (pdfs.isNotEmpty()) {
+              _saveAsTreeEvents.emit(
+                SaveAsTreeRequest(
+                  files = pdfs.map { SaveAsTreeFile(it.absolutePath, it.name, "application/pdf") },
+                  summaryName = doc.name,
+                )
+              )
+            } else {
+              emitSnackbar(appContext.getString(R.string.export_error_generic))
+            }
           }
         }
       }

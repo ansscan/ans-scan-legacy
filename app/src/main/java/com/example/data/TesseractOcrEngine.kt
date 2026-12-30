@@ -23,47 +23,59 @@ class TesseractOcrEngine(private val context: Context) {
     private val REQUIRED_FILES = listOf("ara.traineddata", "eng.traineddata")
   }
 
+  private val engineLock = Any()
+
   @Volatile
   private var tessBaseApi: TessBaseAPI? = null
 
   @Volatile
   private var cancelled: Boolean = false
 
-  fun prepare() {
-    cancelled = false
-    val tessRoot = context.filesDir
-    val tessDataDir = File(tessRoot, TESS_DIR_NAME).apply { mkdirs() }
-
-    for (fileName in REQUIRED_FILES) {
-      val destFile = File(tessDataDir, fileName)
-      if (!destFile.exists() || destFile.length() < MIN_VALID_DATA_BYTES) {
-        copyAssetTrainedData(fileName, destFile)
-      }
+  fun isModelDataReady(): Boolean {
+    val tessDataDir = File(context.filesDir, TESS_DIR_NAME)
+    return REQUIRED_FILES.all { fileName ->
+      val f = File(tessDataDir, fileName)
+      f.exists() && f.length() >= MIN_VALID_DATA_BYTES
     }
+  }
 
-    if (tessBaseApi == null) {
-      val api =
-        try {
-          TessBaseAPI()
-        } catch (t: Throwable) {
-          throw OcrFailureException(context.getString(R.string.ocr_error_tesseract_init), t)
+  fun prepare() {
+    synchronized(engineLock) {
+      cancelled = false
+      val tessRoot = context.filesDir
+      val tessDataDir = File(tessRoot, TESS_DIR_NAME).apply { mkdirs() }
+
+      for (fileName in REQUIRED_FILES) {
+        val destFile = File(tessDataDir, fileName)
+        if (!destFile.exists() || destFile.length() < MIN_VALID_DATA_BYTES) {
+          copyAssetTrainedData(fileName, destFile)
         }
-      val initialized =
-        try {
-          api.init(tessRoot.absolutePath, LANGUAGE_SPEC)
-        } catch (t: Throwable) {
+      }
+
+      if (tessBaseApi == null) {
+        val api =
+          try {
+            TessBaseAPI()
+          } catch (t: Throwable) {
+            throw OcrFailureException(context.getString(R.string.ocr_error_tesseract_init), t)
+          }
+        val initialized =
+          try {
+            api.init(tessRoot.absolutePath, LANGUAGE_SPEC)
+          } catch (t: Throwable) {
+            try {
+              api.recycle()
+            } catch (_: Throwable) {}
+            throw OcrFailureException(context.getString(R.string.ocr_error_tesseract_init), t)
+          }
+        if (!initialized) {
           try {
             api.recycle()
           } catch (_: Throwable) {}
-          throw OcrFailureException(context.getString(R.string.ocr_error_tesseract_init), t)
+          throw OcrFailureException(context.getString(R.string.ocr_error_tessdata_missing))
         }
-      if (!initialized) {
-        try {
-          api.recycle()
-        } catch (_: Throwable) {}
-        throw OcrFailureException(context.getString(R.string.ocr_error_tessdata_missing))
+        tessBaseApi = api
       }
-      tessBaseApi = api
     }
   }
 
@@ -77,62 +89,64 @@ class TesseractOcrEngine(private val context: Context) {
     bitmap: Bitmap,
     lowConfidenceThreshold: Float = 60f,
   ): TesseractOcrResult {
-    if (cancelled) return TesseractOcrResult("", 0, emptyList())
-    val api = tessBaseApi ?: run {
-      prepare()
-      tessBaseApi
-    } ?: throw OcrFailureException(context.getString(R.string.ocr_error_tesseract_init))
+    synchronized(engineLock) {
+      if (cancelled) return TesseractOcrResult("", 0, emptyList())
+      val api = tessBaseApi ?: run {
+        prepare()
+        tessBaseApi
+      } ?: throw OcrFailureException(context.getString(R.string.ocr_error_tesseract_init))
 
-    return try {
-      api.setImage(bitmap)
-      val text = api.utF8Text.orEmpty().trim()
-      val mean =
-        try {
-          api.meanConfidence()
-        } catch (_: Throwable) {
-          0
-        }
-      val lowWords = LinkedHashSet<String>()
-      if (!cancelled && text.isNotEmpty()) {
-        val iterator =
+      return try {
+        api.setImage(bitmap)
+        val text = api.utF8Text.orEmpty().trim()
+        val mean =
           try {
-            api.resultIterator
+            api.meanConfidence()
           } catch (_: Throwable) {
-            null
+            0
           }
-        if (iterator != null) {
-          try {
-            iterator.begin()
-            val level = TessBaseAPI.PageIteratorLevel.RIL_WORD
-            do {
-              if (cancelled) break
-              val word = iterator.getUTF8Text(level)?.trim().orEmpty()
-              val conf = iterator.confidence(level)
-              if (word.isNotEmpty() && conf < lowConfidenceThreshold) {
-                lowWords.add(word)
-              }
-            } while (iterator.next(level))
-          } catch (_: Throwable) {
-            // Keep recognized text even if iterator fails on an edge-case image.
-          } finally {
+        val lowWords = LinkedHashSet<String>()
+        if (!cancelled && text.isNotEmpty()) {
+          val iterator =
             try {
-              iterator.delete()
-            } catch (_: Throwable) {}
+              api.resultIterator
+            } catch (_: Throwable) {
+              null
+            }
+          if (iterator != null) {
+            try {
+              iterator.begin()
+              val level = TessBaseAPI.PageIteratorLevel.RIL_WORD
+              do {
+                if (cancelled) break
+                val word = iterator.getUTF8Text(level)?.trim().orEmpty()
+                val conf = iterator.confidence(level)
+                if (word.isNotEmpty() && conf < lowConfidenceThreshold) {
+                  lowWords.add(word)
+                }
+              } while (iterator.next(level))
+            } catch (_: Throwable) {
+              // Keep recognized text even if iterator fails on an edge-case image.
+            } finally {
+              try {
+                iterator.delete()
+              } catch (_: Throwable) {}
+            }
           }
         }
-      }
-      api.clear()
-      TesseractOcrResult(
-        text = text,
-        meanConfidence = mean,
-        lowConfidenceWords = lowWords.toList(),
-      )
-    } catch (t: Throwable) {
-      try {
         api.clear()
-      } catch (_: Throwable) {}
-      if (cancelled) TesseractOcrResult("", 0, emptyList())
-      else throw OcrFailureException(context.getString(R.string.ocr_error_generic), t)
+        TesseractOcrResult(
+          text = text,
+          meanConfidence = mean,
+          lowConfidenceWords = lowWords.toList(),
+        )
+      } catch (t: Throwable) {
+        try {
+          api.clear()
+        } catch (_: Throwable) {}
+        if (cancelled) TesseractOcrResult("", 0, emptyList())
+        else throw OcrFailureException(context.getString(R.string.ocr_error_generic), t)
+      }
     }
   }
 
@@ -146,15 +160,17 @@ class TesseractOcrEngine(private val context: Context) {
   }
 
   fun release() {
-    val api = tessBaseApi
-    tessBaseApi = null
-    if (api != null) {
-      try {
-        api.stop()
-      } catch (_: Throwable) {}
-      try {
-        api.recycle()
-      } catch (_: Throwable) {}
+    synchronized(engineLock) {
+      val api = tessBaseApi
+      tessBaseApi = null
+      if (api != null) {
+        try {
+          api.stop()
+        } catch (_: Throwable) {}
+        try {
+          api.recycle()
+        } catch (_: Throwable) {}
+      }
     }
   }
 

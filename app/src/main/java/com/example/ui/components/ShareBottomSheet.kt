@@ -81,6 +81,7 @@ fun ShareExportSheet(
   onExportToWordImages: () -> Unit,
   onExportToExcel: () -> Unit,
   onCompressToSize: () -> Unit,
+  defaultExportFormat: com.example.model.DefaultExportFormat = com.example.model.DefaultExportFormat.PDF,
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -177,6 +178,7 @@ fun ShareExportSheet(
           label = stringResource(R.string.share_direct_pdf_chip),
           containerColor = MaterialTheme.colorScheme.primaryContainer,
           contentColor = MaterialTheme.colorScheme.primary,
+          isDefault = defaultExportFormat == com.example.model.DefaultExportFormat.PDF,
           onClick = onShareAsPdf,
           modifier = Modifier.weight(1f).testTag("share_quick_pdf_button"),
         )
@@ -185,6 +187,7 @@ fun ShareExportSheet(
           label = stringResource(R.string.share_direct_single_jpg_chip),
           containerColor = MaterialTheme.colorScheme.secondaryContainer,
           contentColor = MaterialTheme.colorScheme.secondary,
+          isDefault = defaultExportFormat == com.example.model.DefaultExportFormat.JPG,
           onClick = onShareAsSingleJpg,
           modifier = Modifier.weight(1f).testTag("share_quick_jpg_button"),
         )
@@ -293,40 +296,55 @@ private fun QuickShareTile(
   contentColor: Color,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
+  isDefault: Boolean = false,
 ) {
   Surface(
     onClick = onClick,
     shape = RoundedCornerShape(14.dp),
     color = containerColor.copy(alpha = 0.72f),
+    border = if (isDefault) BorderStroke(1.5.dp, contentColor.copy(alpha = 0.7f)) else null,
     modifier = modifier.height(54.dp),
   ) {
-    Row(
-      modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.Center,
+    Column(
+      modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.Center,
     ) {
-      Icon(
-        imageVector = icon,
-        contentDescription = null,
-        tint = contentColor,
-        modifier = Modifier.size(18.dp),
-      )
-      Spacer(modifier = Modifier.width(5.dp))
-      Text(
-        text = label,
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = FontWeight.Bold,
-        color = contentColor,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
-      Spacer(modifier = Modifier.width(4.dp))
-      Icon(
-        imageVector = Icons.Rounded.Share,
-        contentDescription = null,
-        tint = contentColor.copy(alpha = 0.75f),
-        modifier = Modifier.size(14.dp),
-      )
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+      ) {
+        Icon(
+          imageVector = icon,
+          contentDescription = null,
+          tint = contentColor,
+          modifier = Modifier.size(18.dp),
+        )
+        Spacer(modifier = Modifier.width(5.dp))
+        Text(
+          text = label,
+          style = MaterialTheme.typography.labelLarge,
+          fontWeight = FontWeight.Bold,
+          color = contentColor,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(modifier = Modifier.width(4.dp))
+        Icon(
+          imageVector = Icons.Rounded.Share,
+          contentDescription = null,
+          tint = contentColor.copy(alpha = 0.75f),
+          modifier = Modifier.size(14.dp),
+        )
+      }
+      if (isDefault) {
+        Text(
+          text = stringResource(R.string.saved_defaults_badge),
+          style = MaterialTheme.typography.labelSmall,
+          color = contentColor.copy(alpha = 0.85f),
+          maxLines = 1,
+        )
+      }
     }
   }
 }

@@ -71,6 +71,43 @@ enum class ScanFilter(@param:StringRes val labelRes: Int) {
   }
 }
 
+enum class ExportResolution(
+  @param:StringRes val labelRes: Int,
+  val pdfMaxDimension: Int,
+  val jpgMaxDimension: Int,
+  val jpgQuality: Int,
+) {
+  LOW(R.string.saved_defaults_res_low, pdfMaxDimension = 1280, jpgMaxDimension = 1440, jpgQuality = 75),
+  STANDARD(R.string.saved_defaults_res_standard, pdfMaxDimension = 1650, jpgMaxDimension = 1920, jpgQuality = 85),
+  HIGH(R.string.saved_defaults_res_high, pdfMaxDimension = 2048, jpgMaxDimension = 2400, jpgQuality = 92);
+
+  companion object {
+    fun fromKey(key: String?): ExportResolution =
+      entries.firstOrNull { it.name.equals(key, ignoreCase = true) } ?: HIGH
+  }
+}
+
+enum class DefaultExportFormat(@param:StringRes val labelRes: Int) {
+  PDF(R.string.saved_defaults_format_pdf),
+  JPG(R.string.saved_defaults_format_jpg);
+
+  companion object {
+    fun fromKey(key: String?): DefaultExportFormat =
+      entries.firstOrNull { it.name.equals(key, ignoreCase = true) } ?: PDF
+  }
+}
+
+enum class PageOrientation(@param:StringRes val labelRes: Int) {
+  AUTO(R.string.saved_defaults_orient_auto),
+  PORTRAIT(R.string.saved_defaults_orient_portrait),
+  LANDSCAPE(R.string.saved_defaults_orient_landscape);
+
+  companion object {
+    fun fromKey(key: String?): PageOrientation =
+      entries.firstOrNull { it.name.equals(key, ignoreCase = true) } ?: PORTRAIT
+  }
+}
+
 enum class StampCorner(@param:StringRes val labelRes: Int) {
   TOP_RIGHT(R.string.stamp_corner_top_right),
   TOP_LEFT(R.string.stamp_corner_top_left),

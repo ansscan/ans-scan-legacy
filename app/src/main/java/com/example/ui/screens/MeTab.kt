@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -70,6 +71,10 @@ import com.example.data.AutoNamingPreferences
 import com.example.data.FolderPathHelper
 import com.example.model.AfterScanAction
 import com.example.model.AutoNamingMode
+import com.example.model.DefaultExportFormat
+import com.example.model.ExportResolution
+import com.example.model.PageOrientation
+import com.example.model.ScanFilter
 import com.example.model.StorageStats
 import com.example.util.ArabicUtils
 
@@ -89,6 +94,11 @@ fun MeTab(
   defaultFolder: String?,
   autoNamingMode: AutoNamingMode,
   autoNamingDefaultType: String,
+  defaultFilter: ScanFilter?,
+  defaultExportResolution: ExportResolution,
+  defaultExportFormat: DefaultExportFormat,
+  defaultCompressBytes: Long?,
+  defaultPageOrientation: PageOrientation,
   onOpenDictionaryClick: () -> Unit,
   onOpenBackupClick: () -> Unit,
   onBiometricToggle: (Boolean) -> Unit,
@@ -97,6 +107,12 @@ fun MeTab(
   onChangeDefaultFolderClick: () -> Unit,
   onAutoNamingModeChange: (AutoNamingMode) -> Unit,
   onAutoNamingDefaultTypeChange: (String) -> Unit,
+  onDefaultFilterChange: (ScanFilter?) -> Unit,
+  onDefaultExportResolutionChange: (ExportResolution) -> Unit,
+  onDefaultExportFormatChange: (DefaultExportFormat) -> Unit,
+  onDefaultCompressBytesChange: (Long?) -> Unit,
+  onDefaultPageOrientationChange: (PageOrientation) -> Unit,
+  onResetSavedDefaults: () -> Unit,
   onSaveApiKey: (String) -> Unit,
   onDeleteApiKeyRequest: () -> Unit,
   onOpenAiStudioLink: () -> Unit,
@@ -599,6 +615,178 @@ fun MeTab(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
+            }
+          }
+        }
+      }
+
+      // Saved Defaults («الإعدادات المحفوظة»)
+      item {
+        Surface(
+          shape = RoundedCornerShape(20.dp),
+          color = MaterialTheme.colorScheme.surface,
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.42f)),
+          modifier = Modifier.fillMaxWidth().testTag("me_saved_defaults_card"),
+        ) {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f),
+              ) {
+                Icon(
+                  imageVector = Icons.Outlined.Tune,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary,
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                  Text(
+                    text = stringResource(R.string.saved_defaults_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                  )
+                  Text(
+                    text = stringResource(R.string.saved_defaults_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+              }
+              OutlinedButton(
+                onClick = onResetSavedDefaults,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.height(48.dp).testTag("me_saved_defaults_reset_button"),
+              ) {
+                Text(stringResource(R.string.saved_defaults_reset))
+              }
+            }
+
+            Text(
+              text = stringResource(R.string.saved_defaults_filter_label),
+              style = MaterialTheme.typography.labelMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FlowRow(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+              verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+              val filters = listOf(
+                null to R.string.filter_original,
+                ScanFilter.AUTO to R.string.filter_auto,
+                ScanFilter.ENHANCE to R.string.filter_enhance,
+                ScanFilter.BLACK_AND_WHITE to R.string.filter_bw,
+                ScanFilter.WHITEBOARD to R.string.filter_whiteboard,
+              )
+              filters.forEach { (filterVal, labelRes) ->
+                val selected = defaultFilter == filterVal
+                FilterChip(
+                  selected = selected,
+                  onClick = { onDefaultFilterChange(filterVal) },
+                  label = { Text(stringResource(labelRes), maxLines = 1) },
+                  modifier = Modifier.height(48.dp).testTag("me_default_filter_${filterVal?.name ?: "none"}"),
+                )
+              }
+            }
+
+            Text(
+              text = stringResource(R.string.saved_defaults_resolution_label),
+              style = MaterialTheme.typography.labelMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FlowRow(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+              verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+              ExportResolution.entries.forEach { resOption ->
+                val selected = defaultExportResolution == resOption
+                FilterChip(
+                  selected = selected,
+                  onClick = { onDefaultExportResolutionChange(resOption) },
+                  label = { Text(stringResource(resOption.labelRes), maxLines = 1) },
+                  modifier = Modifier.height(48.dp).testTag("me_default_resolution_${resOption.name.lowercase()}"),
+                )
+              }
+            }
+
+            Text(
+              text = stringResource(R.string.saved_defaults_format_label),
+              style = MaterialTheme.typography.labelMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FlowRow(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+              verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+              DefaultExportFormat.entries.forEach { fmtOption ->
+                val selected = defaultExportFormat == fmtOption
+                FilterChip(
+                  selected = selected,
+                  onClick = { onDefaultExportFormatChange(fmtOption) },
+                  label = { Text(stringResource(fmtOption.labelRes), maxLines = 1) },
+                  modifier = Modifier.height(48.dp).testTag("me_default_format_${fmtOption.name.lowercase()}"),
+                )
+              }
+            }
+
+            Text(
+              text = stringResource(R.string.saved_defaults_compress_label),
+              style = MaterialTheme.typography.labelMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FlowRow(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+              verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+              val compressOpts = listOf(
+                null to R.string.saved_defaults_compress_none,
+                1024L * 1024L to R.string.compress_size_preset_1,
+                2L * 1024L * 1024L to R.string.compress_size_preset_2,
+                5L * 1024L * 1024L to R.string.compress_size_preset_5,
+                10L * 1024L * 1024L to R.string.compress_size_preset_10,
+              )
+              compressOpts.forEach { (bytesVal, labelRes) ->
+                val selected = defaultCompressBytes == bytesVal
+                FilterChip(
+                  selected = selected,
+                  onClick = { onDefaultCompressBytesChange(bytesVal) },
+                  label = { Text(stringResource(labelRes), maxLines = 1) },
+                  modifier = Modifier.height(48.dp).testTag("me_default_compress_${bytesVal ?: 0}"),
+                )
+              }
+            }
+
+            Text(
+              text = stringResource(R.string.saved_defaults_orientation_label),
+              style = MaterialTheme.typography.labelMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FlowRow(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+              verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+              PageOrientation.entries.forEach { orientOption ->
+                val selected = defaultPageOrientation == orientOption
+                FilterChip(
+                  selected = selected,
+                  onClick = { onDefaultPageOrientationChange(orientOption) },
+                  label = { Text(stringResource(orientOption.labelRes), maxLines = 1) },
+                  modifier = Modifier.height(48.dp).testTag("me_default_orientation_${orientOption.name.lowercase()}"),
+                )
+              }
             }
           }
         }

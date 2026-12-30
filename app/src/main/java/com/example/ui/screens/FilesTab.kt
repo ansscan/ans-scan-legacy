@@ -399,12 +399,15 @@ private fun FullTextSearchContent(
           ) {
             Text(
               text =
-                if (ocrProgress.currentPage <= 0) stringResource(R.string.ocr_preparing_engine)
-                else stringResource(
-                  R.string.fts_ocr_progress_format,
-                  ocrProgress.currentPage,
-                  ocrProgress.totalPages,
-                ),
+                if (ocrProgress.currentPage <= 0) {
+                  ocrProgress.statusMessage ?: stringResource(R.string.ocr_preparing_engine)
+                } else {
+                  stringResource(
+                    R.string.fts_ocr_progress_format,
+                    ocrProgress.currentPage,
+                    ocrProgress.totalPages,
+                  )
+                },
               style = MaterialTheme.typography.bodyMedium,
               fontWeight = FontWeight.SemiBold,
               color = MaterialTheme.colorScheme.onSurface,

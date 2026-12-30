@@ -198,6 +198,15 @@ fun OcrScreen(
               }
             }
 
+            if (ocrState.selectedEngine == OcrEngine.ON_DEVICE) {
+              Text(
+                text = stringResource(R.string.ocr_models_idle_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("ocr_models_idle_note"),
+              )
+            }
+
             Text(
               text = stringResource(R.string.ocr_range_label),
               style = MaterialTheme.typography.titleSmall,
@@ -306,7 +315,7 @@ fun OcrScreen(
             ) {
               val statusText =
                 if (ocrState.currentPage <= 0) {
-                  stringResource(R.string.ocr_preparing_engine)
+                  ocrState.statusMessage ?: stringResource(R.string.ocr_preparing_engine)
                 } else {
                   stringResource(R.string.ocr_progress_format, ocrState.currentPage, ocrState.totalPages)
                 }

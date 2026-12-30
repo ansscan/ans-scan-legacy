@@ -51,10 +51,29 @@ fun CompressTargetSizeDialog(
   document: ScannedDocument,
   onDismiss: () -> Unit,
   onStartCompress: (targetBytes: Long) -> Unit,
+  defaultTargetBytes: Long? = null,
 ) {
   val presetsMb = listOf(1f, 2f, 5f, 10f)
-  var selectedPresetIdx by remember { mutableIntStateOf(1) } // 2 MB default
-  var customText by remember { mutableStateOf("") }
+  val initialPreset =
+    remember(defaultTargetBytes) {
+      if (defaultTargetBytes == null || defaultTargetBytes <= 0L) 1
+      else {
+        val mb = defaultTargetBytes.toDouble() / (1024.0 * 1024.0)
+        val idx = presetsMb.indexOfFirst { kotlin.math.abs(it - mb) < 0.05 }
+        if (idx >= 0) idx else 1
+      }
+    }
+  val initialCustom =
+    remember(defaultTargetBytes) {
+      if (defaultTargetBytes == null || defaultTargetBytes <= 0L) ""
+      else {
+        val mb = defaultTargetBytes.toDouble() / (1024.0 * 1024.0)
+        if (presetsMb.any { kotlin.math.abs(it - mb) < 0.05 }) ""
+        else String.format(java.util.Locale.US, "%.1f", mb)
+      }
+    }
+  var selectedPresetIdx by remember(defaultTargetBytes) { mutableIntStateOf(initialPreset) }
+  var customText by remember(defaultTargetBytes) { mutableStateOf(initialCustom) }
   var validationError by remember { mutableStateOf<String?>(null) }
   val invalidMsg = stringResource(R.string.compress_size_invalid_target)
 

@@ -155,6 +155,7 @@ import com.example.ui.components.PasswordVerifyDialog
 import com.example.ui.components.SaveAsChooserDialog
 import com.example.ui.components.SetDocumentLockDialog
 import com.example.ui.components.ShareExportSheet
+import com.example.ui.components.SpaceWarningDialog
 import com.example.ui.components.TextInputDialog
 import com.example.ui.components.ZipLockedSkipDialog
 import com.example.ui.components.ZipProgressDialog
@@ -595,25 +596,32 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
         viewModel.notifyPageLimitReached()
       } else {
         pendingScanMode = mode
-        val options =
-          GmsDocumentScannerOptions.Builder()
-            .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
-            .setPageLimit(pageLimit)
-            .setGalleryImportAllowed(true)
-            .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_JPEG)
-            .build()
-        GmsDocumentScanning.getClient(options)
-          .getStartScanIntent(activity)
-          .addOnSuccessListener { intentSender ->
-            try {
-              scannerLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
-            } catch (e: Exception) {
+        val launchGmsScanner = {
+          val options =
+            GmsDocumentScannerOptions.Builder()
+              .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
+              .setPageLimit(pageLimit)
+              .setGalleryImportAllowed(true)
+              .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_JPEG)
+              .build()
+          GmsDocumentScanning.getClient(options)
+            .getStartScanIntent(activity)
+            .addOnSuccessListener { intentSender ->
+              try {
+                scannerLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
+              } catch (e: Exception) {
+                viewModel.onScanError(e.localizedMessage)
+              }
+            }
+            .addOnFailureListener { e ->
               viewModel.onScanError(e.localizedMessage)
             }
-          }
-          .addOnFailureListener { e ->
-            viewModel.onScanError(e.localizedMessage)
-          }
+        }
+        if (pendingScanWasAutoContinue) {
+          launchGmsScanner()
+        } else {
+          viewModel.checkSpaceBeforeCapture { launchGmsScanner() }
+        }
       }
     }
   }
@@ -698,10 +706,12 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
     if (remaining == 0) {
       viewModel.notifyPageLimitReached()
     } else {
-      pendingScanMode = mode
-      multiplePhotoPickerLauncher.launch(
-        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-      )
+      viewModel.checkSpaceBeforeCapture {
+        pendingScanMode = mode
+        multiplePhotoPickerLauncher.launch(
+          PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        )
+      }
     }
   }
 
@@ -1250,6 +1260,17 @@ private fun AnsScanScreenRouter(
                   onChangeDefaultFolderClick = { onOpenDialog(ActiveDialog.ChooseDefaultFolder) },
                   onAutoNamingModeChange = viewModel::setAutoNamingMode,
                   onAutoNamingDefaultTypeChange = viewModel::setAutoNamingDefaultType,
+                  defaultFilter = state.defaultFilter,
+                  defaultExportResolution = state.defaultExportResolution,
+                  defaultExportFormat = state.defaultExportFormat,
+                  defaultCompressBytes = state.defaultCompressBytes,
+                  defaultPageOrientation = state.defaultPageOrientation,
+                  onDefaultFilterChange = viewModel::setSavedDefaultFilter,
+                  onDefaultExportResolutionChange = viewModel::setSavedDefaultExportResolution,
+                  onDefaultExportFormatChange = viewModel::setSavedDefaultExportFormat,
+                  onDefaultCompressBytesChange = viewModel::setSavedDefaultCompressBytes,
+                  onDefaultPageOrientationChange = viewModel::setSavedDefaultPageOrientation,
+                  onResetSavedDefaults = viewModel::resetSavedDefaults,
                   onSaveApiKey = viewModel::saveGeminiApiKey,
                   onDeleteApiKeyRequest = { onOpenDialog(ActiveDialog.ConfirmDeleteApiKey) },
                   onOpenAiStudioLink = {
@@ -2007,6 +2028,7 @@ private fun AnsScanOverlayDialogs(
         viewModel.exportDocumentToOffice(shareDoc, OfficeExportFormat.EXCEL)
       },
       onCompressToSize = { viewModel.openCompressToSizeDialog(shareDoc) },
+      defaultExportFormat = state.defaultExportFormat,
     )
   }
 
@@ -2336,11 +2358,21 @@ private fun AnsScanOverlayDialogs(
   state.compressTargetDocument?.let { targetDoc ->
     CompressTargetSizeDialog(
       document = targetDoc,
+      defaultTargetBytes = state.defaultCompressBytes,
       onDismiss = viewModel::dismissCompressToSizeDialog,
       onStartCompress = { targetBytes ->
         onRequestNotificationPermission()
         viewModel.startCompressPdfToTarget(targetDoc, targetBytes)
       },
+    )
+  }
+
+  // Low device storage warning («تحذير المساحة»)
+  state.spaceWarningInfo?.let { warning ->
+    SpaceWarningDialog(
+      freeBytes = warning.freeBytes,
+      onDismiss = viewModel::dismissSpaceWarning,
+      onContinue = warning.onContinue,
     )
   }
 

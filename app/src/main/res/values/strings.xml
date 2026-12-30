@@ -1409,6 +1409,36 @@
     <string name="batch_apply_save_all_downloads">احفظ الكل في التنزيلات</string>
     <string name="batch_apply_share_all">مشاركة الكل</string>
     <string name="batch_apply_saved_downloads_count">اتحفظ %1$d من %2$d ملف في التنزيلات</string>
+
+    <!-- Models on demand, Saved Defaults, Space Warnings -->
+    <string name="ocr_loading_models_line">بنجهّز بيانات العربي والإنجليزي للاستخراج…</string>
+    <string name="ocr_models_idle_note">بيانات اللغات بتتحمّل بس وقت ما تحتاج الاستخراج وبتتفرّغ من الذاكرة تلقائي بعد ما تخلص.</string>
+    <string name="saved_defaults_title">الإعدادات المحفوظة</string>
+    <string name="saved_defaults_desc">احفظ اختياراتك المعتادة (الفلتر، دقة التصدير، الصيغة، الضغط، واتجاه الصفحة) عشان تتطبق على طول من غير ما يسألك كل مرة</string>
+    <string name="saved_defaults_reset">رجّع الافتراضي</string>
+    <string name="saved_defaults_reset_toast">تم إرجاع الإعدادات للافتراضي</string>
+    <string name="saved_defaults_filter_label">الفلتر الافتراضي</string>
+    <string name="saved_defaults_resolution_label">دقة التصدير</string>
+    <string name="saved_defaults_res_low">خفيفة</string>
+    <string name="saved_defaults_res_standard">متوسطة</string>
+    <string name="saved_defaults_res_high">عالية</string>
+    <string name="saved_defaults_format_label">صيغة التصدير</string>
+    <string name="saved_defaults_format_pdf">PDF</string>
+    <string name="saved_defaults_format_jpg">JPG</string>
+    <string name="saved_defaults_compress_label">حجم الضغط</string>
+    <string name="saved_defaults_compress_none">بدون ضغط</string>
+    <string name="saved_defaults_orientation_label">اتجاه الصفحة</string>
+    <string name="saved_defaults_orient_auto">تلقائي</string>
+    <string name="saved_defaults_orient_portrait">عمودي</string>
+    <string name="saved_defaults_orient_landscape">أفقي</string>
+    <string name="saved_defaults_badge">افتراضي</string>
+    <string name="saved_defaults_compress_applied">اتضغط حسب اختيارك الافتراضي (%1$s)</string>
+    <string name="saved_defaults_compress_unreachable">مقدرناش نوصل لحجم %1$s بدون ما النص يبوظ — اتحفظ بأصغر حجم واضح (%2$s)</string>
+    <string name="space_warning_title">تحذير المساحة</string>
+    <string name="space_warning_message">المساحة الفاضية على الجهاز قليلة (%1$s ميجا بس). تحب تكمل ولا تلغي؟</string>
+    <string name="space_warning_continue">اكمّل</string>
+    <string name="export_space_insufficient">مساحة الجهاز مش كفاية للتصدير (المتبقي: %1$s ميجا، والمطلوب على الأقل: %2$s ميجا)</string>
+    <string name="space_warning_export_blocked_title">مفيش مساحة كافية للتصدير</string>
 </resources>
 
 

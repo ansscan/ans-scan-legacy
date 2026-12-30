@@ -611,6 +611,8 @@ object ImageProcessor {
     skipOverlayIndices: Set<Int> = emptySet(),
     totalPagesOverride: Int? = null,
     startPageNumber: Int = 1,
+    maxDimension: Int = 2048,
+    orientation: com.example.model.PageOrientation = com.example.model.PageOrientation.PORTRAIT,
   ): Boolean {
     if (pageSpecs.isEmpty()) return false
     outputFile.parentFile?.mkdirs()
@@ -624,7 +626,7 @@ object ImageProcessor {
             file = spec.file,
             rotationDegrees = spec.rotationDegrees,
             filter = spec.filter,
-            maxDimension = 2048,
+            maxDimension = maxDimension,
             useCache = false,
             context = context,
             noteAnnotation = spec.noteAnnotation,
@@ -637,7 +639,16 @@ object ImageProcessor {
               overlaySettings?.hasAnyOverlay == true &&
               index !in skipOverlayIndices
 
-          val pageInfo = PdfDocument.PageInfo.Builder(A4_WIDTH_PT, A4_HEIGHT_PT, index + 1).create()
+          val isLandscape =
+            when (orientation) {
+              com.example.model.PageOrientation.LANDSCAPE -> true
+              com.example.model.PageOrientation.PORTRAIT -> false
+              com.example.model.PageOrientation.AUTO -> pageBitmap.width > pageBitmap.height
+            }
+          val pageW = if (isLandscape) A4_HEIGHT_PT else A4_WIDTH_PT
+          val pageH = if (isLandscape) A4_WIDTH_PT else A4_HEIGHT_PT
+
+          val pageInfo = PdfDocument.PageInfo.Builder(pageW, pageH, index + 1).create()
           val page = pdfDocument.startPage(pageInfo)
           val canvas = page.canvas
           canvas.drawColor(Color.WHITE)
@@ -646,7 +657,7 @@ object ImageProcessor {
             if (applyOverlay) {
               ExportOverlayEngine.measureTopBandHeight(
                 context = context,
-                pageWidth = A4_WIDTH_PT.toFloat(),
+                pageWidth = pageW.toFloat(),
                 pageNumber = pageNumber,
                 settings = overlaySettings,
               )
@@ -655,7 +666,7 @@ object ImageProcessor {
             if (applyOverlay) {
               ExportOverlayEngine.measureBottomBandHeight(
                 context = context,
-                pageWidth = A4_WIDTH_PT.toFloat(),
+                pageWidth = pageW.toFloat(),
                 pageNumber = pageNumber,
                 totalPages = effectiveTotalPages,
                 settings = overlaySettings,
@@ -664,8 +675,8 @@ object ImageProcessor {
 
           val topInset = maxOf(A4_MARGIN_PT, topBand)
           val bottomInset = maxOf(A4_MARGIN_PT, bottomBand)
-          val contentWidth = (A4_WIDTH_PT - (A4_MARGIN_PT * 2f)).coerceAtLeast(20f)
-          val contentHeight = (A4_HEIGHT_PT - topInset - bottomInset).coerceAtLeast(20f)
+          val contentWidth = (pageW - (A4_MARGIN_PT * 2f)).coerceAtLeast(20f)
+          val contentHeight = (pageH - topInset - bottomInset).coerceAtLeast(20f)
           val scale =
             min(
               contentWidth / pageBitmap.width.toFloat(),
@@ -673,7 +684,7 @@ object ImageProcessor {
             )
           val drawWidth = pageBitmap.width * scale
           val drawHeight = pageBitmap.height * scale
-          val left = (A4_WIDTH_PT - drawWidth) / 2f
+          val left = (pageW - drawWidth) / 2f
           val top = topInset + (contentHeight - drawHeight) / 2f
           val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
@@ -683,8 +694,8 @@ object ImageProcessor {
             ExportOverlayEngine.drawOverlaysOnCanvas(
               context = context,
               canvas = canvas,
-              pageWidth = A4_WIDTH_PT.toFloat(),
-              pageHeight = A4_HEIGHT_PT.toFloat(),
+              pageWidth = pageW.toFloat(),
+              pageHeight = pageH.toFloat(),
               pageNumber = pageNumber,
               totalPages = effectiveTotalPages,
               settings = overlaySettings,
@@ -724,6 +735,8 @@ object ImageProcessor {
     context: Context? = null,
     overlaySettings: ExportOverlaySettings? = null,
     skipOverlayIndices: Set<Int> = emptySet(),
+    maxDimension: Int = 2048,
+    orientation: com.example.model.PageOrientation = com.example.model.PageOrientation.PORTRAIT,
   ): List<File> {
     if (pageSpecs.isEmpty()) return emptyList()
     if (outputDir.exists()) outputDir.deleteRecursively()
@@ -743,6 +756,8 @@ object ImageProcessor {
           skipOverlayIndices = singleSkip,
           totalPagesOverride = pageSpecs.size,
           startPageNumber = index + 1,
+          maxDimension = maxDimension,
+          orientation = orientation,
         )
       if (ok && outFile.exists()) {
         created.add(outFile)
@@ -756,6 +771,7 @@ object ImageProcessor {
     outputDir: File,
     baseFileName: String,
     quality: Int = 92,
+    maxDimension: Int = 2400,
   ): List<File> {
     if (pageSpecs.isEmpty()) return emptyList()
     if (outputDir.exists()) {
@@ -770,7 +786,7 @@ object ImageProcessor {
           file = spec.file,
           rotationDegrees = spec.rotationDegrees,
           filter = spec.filter,
-          maxDimension = 2400,
+          maxDimension = maxDimension,
           useCache = false,
           noteAnnotation = spec.noteAnnotation,
         ) ?: return@forEachIndexed

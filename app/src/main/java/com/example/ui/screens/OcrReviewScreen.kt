@@ -308,7 +308,7 @@ fun OcrReviewScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
               ) {
                 Text(
-                  text = stringResource(R.string.review_empty_running_label),
+                  text = reviewState.statusMessage ?: stringResource(R.string.review_empty_running_label),
                   style = MaterialTheme.typography.titleSmall,
                   fontWeight = FontWeight.SemiBold,
                   color = MaterialTheme.colorScheme.onSurface,

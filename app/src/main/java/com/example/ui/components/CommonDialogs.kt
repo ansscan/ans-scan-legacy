@@ -392,3 +392,35 @@ private fun StatRow(
     )
   }
 }
+
+@Composable
+fun SpaceWarningDialog(
+  freeBytes: Long,
+  onDismiss: () -> Unit,
+  onContinue: () -> Unit,
+) {
+  val freeMb = com.example.util.DeviceSpaceHelper.formatMb(freeBytes)
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    modifier = Modifier.testTag("space_warning_dialog"),
+    title = { Text(text = stringResource(R.string.space_warning_title)) },
+    text = { Text(text = stringResource(R.string.space_warning_message, freeMb)) },
+    confirmButton = {
+      Button(
+        onClick = onContinue,
+        modifier = Modifier.height(48.dp).testTag("space_warning_continue_button"),
+      ) {
+        Text(stringResource(R.string.space_warning_continue))
+      }
+    },
+    dismissButton = {
+      TextButton(
+        onClick = onDismiss,
+        modifier = Modifier.height(48.dp).testTag("space_warning_cancel_button"),
+      ) {
+        Text(stringResource(R.string.cancel))
+      }
+    },
+  )
+}
+
