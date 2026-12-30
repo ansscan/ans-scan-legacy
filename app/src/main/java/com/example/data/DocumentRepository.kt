@@ -323,6 +323,16 @@ class DocumentRepository(private val context: Context) {
       val preTextStampFilter =
         preTextStampFilterKey?.takeIf { it.isNotBlank() }?.let { ScanFilter.fromKey(it) }
       val isTextStamped = pageObj.optBoolean("isTextStamped", false)
+      val preDewarpFileName =
+        if (pageObj.isNull("preDewarpFileName")) null
+        else pageObj.optString("preDewarpFileName").takeIf { it.isNotBlank() }
+      val preDewarpRotation = pageObj.optInt("preDewarpRotationDegrees", 0)
+      val preDewarpFilterKey =
+        if (pageObj.isNull("preDewarpFilterOverride")) null
+        else pageObj.optString("preDewarpFilterOverride")
+      val preDewarpFilter =
+        preDewarpFilterKey?.takeIf { it.isNotBlank() }?.let { ScanFilter.fromKey(it) }
+      val isDewarped = pageObj.optBoolean("isDewarped", false)
       val noteObj = pageObj.optJSONObject("noteAnnotation")
       val noteAnnotation =
         if (noteObj != null) {
@@ -347,6 +357,7 @@ class DocumentRepository(private val context: Context) {
         val validPreOverlayBackup = preOverlayFileName?.takeIf { File(docFolder, it).exists() }
         val validPreFlattenBackup = preFlattenFileName?.takeIf { File(docFolder, it).exists() }
         val validPreTextStampBackup = preTextStampFileName?.takeIf { File(docFolder, it).exists() }
+        val validPreDewarpBackup = preDewarpFileName?.takeIf { File(docFolder, it).exists() }
         pages.add(
           ScannedPage(
             id = pageId,
@@ -393,6 +404,10 @@ class DocumentRepository(private val context: Context) {
             preTextStampFilterOverride = if (validPreTextStampBackup != null) preTextStampFilter else null,
             isTextStamped = isTextStamped,
             noteAnnotation = noteAnnotation,
+            preDewarpFileName = validPreDewarpBackup,
+            preDewarpRotationDegrees = if (validPreDewarpBackup != null) preDewarpRotation else 0,
+            preDewarpFilterOverride = if (validPreDewarpBackup != null) preDewarpFilter else null,
+            isDewarped = isDewarped,
           )
         )
       }
@@ -486,6 +501,10 @@ class DocumentRepository(private val context: Context) {
       pageObj.put("preTextStampRotationDegrees", ImageProcessor.normalizeRotation(page.preTextStampRotationDegrees))
       pageObj.put("preTextStampFilterOverride", page.preTextStampFilterOverride?.name ?: JSONObject.NULL)
       pageObj.put("isTextStamped", page.isTextStamped)
+      pageObj.put("preDewarpFileName", page.preDewarpFileName ?: JSONObject.NULL)
+      pageObj.put("preDewarpRotationDegrees", ImageProcessor.normalizeRotation(page.preDewarpRotationDegrees))
+      pageObj.put("preDewarpFilterOverride", page.preDewarpFilterOverride?.name ?: JSONObject.NULL)
+      pageObj.put("isDewarped", page.isDewarped)
       val note = page.noteAnnotation?.takeIf { it.text.isNotBlank() }
       if (note != null) {
         pageObj.put(
@@ -954,6 +973,58 @@ class DocumentRepository(private val context: Context) {
           outputFile = outFile,
         )
       status to (if (status == 1) outName else null)
+    }
+
+  suspend fun saveDewarpedPage(
+    docId: String,
+    sourceFileName: String,
+    sourceRotationDegrees: Int,
+    effectiveFilter: ScanFilter,
+    curve: PageDewarpEngine.DewarpCurve,
+    strength: Float,
+  ): Pair<Int, String?> =
+    withContext(Dispatchers.IO) {
+      val srcFile = pageFile(docId, sourceFileName)
+      if (!srcFile.exists()) return@withContext -1 to null
+      val targetDir = File(stagingDir, docId).apply { mkdirs() }
+      val outName = "dewarped_${UUID.randomUUID()}.jpg"
+      val outFile = File(targetDir, outName)
+      val status =
+        PageDewarpEngine.dewarpToFile(
+          sourceFile = srcFile,
+          rotationDegrees = sourceRotationDegrees,
+          filter = effectiveFilter,
+          curve = curve,
+          strength = strength,
+          outputFile = outFile,
+        )
+      status to (if (status == 1) outName else null)
+    }
+
+  suspend fun exportDetectedTableXlsx(
+    docName: String,
+    table: TableDetectionEngine.DetectedTable,
+    sheetName: String,
+  ): File? =
+    withContext(Dispatchers.IO) {
+      exportsDir.mkdirs()
+      val baseName = ArabicUtils.sanitizeFileName(docName, "table")
+      val outFile = uniqueExportFile(exportsDir, "${baseName}_جدول", "xlsx")
+      val ok = TableDetectionEngine.writeTableXlsx(table, sheetName, outFile)
+      if (ok && outFile.exists() && outFile.length() > 0L) outFile else null
+    }
+
+  suspend fun exportDetectedTablePdf(
+    docName: String,
+    table: TableDetectionEngine.DetectedTable,
+    title: String,
+  ): File? =
+    withContext(Dispatchers.IO) {
+      exportsDir.mkdirs()
+      val baseName = ArabicUtils.sanitizeFileName(docName, "table")
+      val outFile = uniqueExportFile(exportsDir, "${baseName}_جدول", "pdf")
+      val ok = TableDetectionEngine.writeTablePdf(context, title, table, outFile)
+      if (ok && outFile.exists() && outFile.length() > 0L) outFile else null
     }
 
   suspend fun saveFlattenedPage(

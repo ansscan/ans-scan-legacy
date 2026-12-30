@@ -196,6 +196,10 @@ data class ScannedPage(
   val preTextStampFilterOverride: ScanFilter? = null,
   val isTextStamped: Boolean = false,
   val noteAnnotation: PageNoteAnnotation? = null,
+  val preDewarpFileName: String? = null,
+  val preDewarpRotationDegrees: Int = 0,
+  val preDewarpFilterOverride: ScanFilter? = null,
+  val isDewarped: Boolean = false,
 ) {
   val hasPreviousExtractedText: Boolean
     get() = previousExtractedText != null
@@ -226,6 +230,9 @@ data class ScannedPage(
 
   val hasPreTextStampBackup: Boolean
     get() = !preTextStampFileName.isNullOrBlank()
+
+  val hasPreDewarpBackup: Boolean
+    get() = !preDewarpFileName.isNullOrBlank()
 
   fun effectiveFilter(documentFilter: ScanFilter): ScanFilter = filterOverride ?: documentFilter
 }

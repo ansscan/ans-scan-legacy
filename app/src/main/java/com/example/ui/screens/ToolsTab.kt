@@ -37,6 +37,8 @@ import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.StickyNote2
+import androidx.compose.material.icons.outlined.Straighten
+import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.outlined.Tv
 import androidx.compose.material.icons.outlined.UploadFile
@@ -89,6 +91,8 @@ fun ToolsTab(
   onMergeSplitClick: () -> Unit,
   onPageNoteClick: () -> Unit,
   onArchiveClick: () -> Unit,
+  onDewarpClick: () -> Unit = {},
+  onTableDetectClick: () -> Unit = {},
 ) {
   Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     LazyColumn(
@@ -212,6 +216,28 @@ fun ToolsTab(
           bgColor = Color(0x2422D3EE),
           onClick = onRestoreEnhanceClick,
           tag = "tools_restore_enhance_card",
+        )
+      }
+      item {
+        ToolRowCard(
+          icon = Icons.Outlined.Straighten,
+          title = stringResource(R.string.tool_dewarp_title),
+          description = stringResource(R.string.tool_dewarp_desc),
+          tint = Color(0xFF38BDF8),
+          bgColor = Color(0x2438BDF8),
+          onClick = onDewarpClick,
+          tag = "tools_dewarp_card",
+        )
+      }
+      item {
+        ToolRowCard(
+          icon = Icons.Outlined.TableChart,
+          title = stringResource(R.string.tool_table_detect_title),
+          description = stringResource(R.string.tool_table_detect_desc),
+          tint = Color(0xFF34D399),
+          bgColor = Color(0x2434D399),
+          onClick = onTableDetectClick,
+          tag = "tools_table_detect_card",
         )
       }
       item {

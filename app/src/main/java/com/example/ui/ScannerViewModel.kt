@@ -50,6 +50,7 @@ import com.example.data.OfficePageText
 import com.example.data.OrientationDetector
 import com.example.data.OrientationFixOutcome
 import com.example.data.OverlayApplyTarget
+import com.example.data.PageDewarpEngine
 import com.example.data.PageNoteRenderer
 import com.example.data.PdfImportErrorKind
 import com.example.data.PdfImportOutcome
@@ -62,6 +63,7 @@ import com.example.data.ScanBehaviorPreferences
 import com.example.data.SignatureRepository
 import com.example.data.SignatureStroke
 import com.example.data.SystemSaveHelper
+import com.example.data.TableDetectionEngine
 import com.example.data.TesseractOcrEngine
 import com.example.data.TextStampRepository
 import com.example.data.TranslateFailureException
@@ -190,6 +192,8 @@ sealed interface AppScreen {
   data class PageNote(val pageIndex: Int = 0) : AppScreen
   data object CameraAutoLaunch : AppScreen
   data object Help : AppScreen
+  data class Dewarp(val pageIndex: Int) : AppScreen
+  data class TableDetect(val pageIndex: Int) : AppScreen
 }
 
 data class BackupUiState(
@@ -218,6 +222,15 @@ data class OcrReviewUiState(
   val errorMessage: String? = null,
   val textSyncVersion: Int = 0,
   val statusMessage: String? = null,
+)
+
+data class TableDetectUiState(
+  val isScanning: Boolean = false,
+  val statusText: String = "",
+  val result: TableDetectionEngine.TableDetectionResult? = null,
+  val editedTable: TableDetectionEngine.DetectedTable? = null,
+  val errorMessage: String? = null,
+  val isExporting: Boolean = false,
 )
 
 data class OcrUiState(
@@ -415,6 +428,7 @@ data class ScannerAppState(
   val spaceWarningInfo: SpaceWarningInfo? = null,
   val undoHistory: List<UndoActionEntry> = emptyList(),
   val inspectionMode: Boolean = false,
+  val tableDetectState: TableDetectUiState = TableDetectUiState(),
 ) {
   fun isEffectivelyLocked(doc: ScannedDocument): Boolean =
     doc.isLocked && doc.id !in sessionUnlockedDocIds
@@ -9451,4 +9465,424 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
       }
     }
   }
+
+  // region Real Page Dewarp («تصحيح انحناء الورق»)
+
+  fun openDewarpForPage(pageIndex: Int) {
+    val draft = _state.value.activeDraft ?: return
+    if (_state.value.isEffectivelyLocked(draft.document)) {
+      emitLockedBlockedMessage()
+      return
+    }
+    if (pageIndex in draft.document.pages.indices) {
+      _state.update { it.copy(screen = AppScreen.Dewarp(pageIndex)) }
+    }
+  }
+
+  fun openDewarpForLatestDocument() {
+    val latest =
+      _state.value.activeDocuments
+        .sortedByDescending { it.createdAt }
+        .firstOrNull { !it.isLocked || it.id in _state.value.sessionUnlockedDocIds }
+    if (latest == null || latest.pages.isEmpty()) {
+      emitSnackbar(appContext.getString(R.string.dewarp_no_document))
+      return
+    }
+    _state.update {
+      it.copy(
+        activeDraft = ActiveDraft(document = latest, isNewDocument = false, hasUnsavedChanges = false),
+        screen = AppScreen.Dewarp(0),
+      )
+    }
+  }
+
+  fun closeDewarp(pageIndex: Int) {
+    if (_state.value.activeDraft != null) {
+      _state.update { it.copy(screen = AppScreen.DocumentViewer(pageIndex)) }
+    } else {
+      _state.update { it.copy(screen = AppScreen.MainTabs) }
+    }
+  }
+
+  fun notifyDewarpZeroStrength() {
+    emitSnackbar(appContext.getString(R.string.dewarp_zero_strength_notice))
+  }
+
+  fun applyDewarpToPage(
+    pageIndex: Int,
+    curve: PageDewarpEngine.DewarpCurve,
+    strength: Float,
+  ) {
+    if (strength <= 0.01f) {
+      emitSnackbar(appContext.getString(R.string.dewarp_zero_strength_notice))
+      return
+    }
+    val draft = _state.value.activeDraft ?: return
+    val targetPage = draft.document.pages.getOrNull(pageIndex) ?: return
+    if (_state.value.isEffectivelyLocked(draft.document)) {
+      emitLockedBlockedMessage()
+      return
+    }
+    viewModelScope.launch {
+      _state.update { it.copy(isBusy = true) }
+      val (status, fileName) =
+        repository.saveDewarpedPage(
+          docId = draft.document.id,
+          sourceFileName = targetPage.fileName,
+          sourceRotationDegrees = targetPage.rotationDegrees,
+          effectiveFilter = targetPage.effectiveFilter(draft.document.filter),
+          curve = curve,
+          strength = strength,
+        )
+      if (status != 1 || fileName == null) {
+        _state.update { it.copy(isBusy = false) }
+        emitSnackbar(appContext.getString(R.string.dewarp_apply_error))
+        return@launch
+      }
+      val prevDoc = _state.value.activeDraft?.document
+      val undoEntry =
+        prevDoc?.let { doc ->
+          UndoActionEntry(
+            id = UUID.randomUUID().toString(),
+            docId = doc.id,
+            kind = UndoActionKind.DEWARP,
+            labelText = appContext.getString(R.string.undo_label_dewarp, pageIndex + 1),
+            previousDocument = doc,
+            restorePageIndex = pageIndex,
+          )
+        }
+      _state.update { current ->
+        val currentDraft = current.activeDraft ?: return@update current.copy(isBusy = false)
+        val pages =
+          currentDraft.document.pages.mapIndexed { idx, p ->
+            if (idx == pageIndex) {
+              p.copy(
+                fileName = fileName,
+                rotationDegrees = 0,
+                filterOverride = ScanFilter.ORIGINAL,
+                preDewarpFileName = p.preDewarpFileName ?: p.fileName,
+                preDewarpRotationDegrees =
+                  if (p.hasPreDewarpBackup) p.preDewarpRotationDegrees else p.rotationDegrees,
+                preDewarpFilterOverride =
+                  if (p.hasPreDewarpBackup) p.preDewarpFilterOverride else p.filterOverride,
+                isDewarped = true,
+                extractedText = null,
+              )
+            } else {
+              p
+            }
+          }
+        val nextHistory =
+          if (undoEntry != null) {
+            (listOf(undoEntry) + current.undoHistory.filter { it.docId == undoEntry.docId }).take(MAX_UNDO_HISTORY)
+          } else {
+            current.undoHistory
+          }
+        val updatedDoc = currentDraft.document.copy(pages = pages)
+        val updatedDocs =
+          if (!currentDraft.isNewDocument) {
+            current.documents.map { if (it.id == updatedDoc.id) updatedDoc else it }
+          } else {
+            current.documents
+          }
+        current.copy(
+          isBusy = false,
+          documents = updatedDocs,
+          screen = AppScreen.DocumentViewer(pageIndex),
+          activeDraft = currentDraft.copy(document = updatedDoc, hasUnsavedChanges = true),
+          undoHistory = nextHistory,
+        )
+      }
+      if (!draft.isNewDocument) {
+        persistLibrary()
+      }
+      emitSnackbar(
+        message = appContext.getString(R.string.undo_msg_dewarp, pageIndex + 1),
+        undoEntryId = undoEntry?.id,
+      )
+    }
+  }
+
+  fun undoDewarpOnPage(pageIndex: Int) {
+    val draft = _state.value.activeDraft ?: return
+    val targetPage = draft.document.pages.getOrNull(pageIndex) ?: return
+    val backupFileName = targetPage.preDewarpFileName ?: return
+    _state.update { current ->
+      val currentDraft = current.activeDraft ?: return@update current
+      val pages =
+        currentDraft.document.pages.mapIndexed { idx, p ->
+          if (idx == pageIndex) {
+            p.copy(
+              fileName = backupFileName,
+              rotationDegrees = p.preDewarpRotationDegrees,
+              filterOverride = p.preDewarpFilterOverride,
+              preDewarpFileName = null,
+              preDewarpRotationDegrees = 0,
+              preDewarpFilterOverride = null,
+              isDewarped = false,
+              extractedText = null,
+            )
+          } else {
+            p
+          }
+        }
+      val updatedDoc = currentDraft.document.copy(pages = pages)
+      val updatedDocs =
+        if (!currentDraft.isNewDocument) {
+          current.documents.map { if (it.id == updatedDoc.id) updatedDoc else it }
+        } else {
+          current.documents
+        }
+      current.copy(
+        documents = updatedDocs,
+        screen = AppScreen.DocumentViewer(pageIndex),
+        activeDraft = currentDraft.copy(document = updatedDoc, hasUnsavedChanges = true),
+      )
+    }
+    if (!draft.isNewDocument) {
+      persistLibrary()
+    }
+    emitSnackbar(appContext.getString(R.string.dewarp_restored_message))
+  }
+
+  // endregion
+
+  // region Real OCR Table Detection («كشف الجداول»)
+
+  private var tableDetectJob: Job? = null
+
+  fun openTableDetectForPage(pageIndex: Int) {
+    val draft = _state.value.activeDraft ?: return
+    if (_state.value.isEffectivelyLocked(draft.document)) {
+      emitLockedBlockedMessage()
+      return
+    }
+    if (pageIndex !in draft.document.pages.indices) return
+    _state.update {
+      it.copy(
+        screen = AppScreen.TableDetect(pageIndex),
+        tableDetectState = TableDetectUiState(isScanning = true, statusText = tesseractPrepMessage()),
+      )
+    }
+    runTableDetectionOnPage(pageIndex)
+  }
+
+  fun openTableDetectForLatestDocument() {
+    val latest =
+      _state.value.activeDocuments
+        .sortedByDescending { it.createdAt }
+        .firstOrNull { !it.isLocked || it.id in _state.value.sessionUnlockedDocIds }
+    if (latest == null || latest.pages.isEmpty()) {
+      emitSnackbar(appContext.getString(R.string.table_detect_no_document))
+      return
+    }
+    _state.update {
+      it.copy(
+        activeDraft = ActiveDraft(document = latest, isNewDocument = false, hasUnsavedChanges = false),
+        screen = AppScreen.TableDetect(0),
+        tableDetectState = TableDetectUiState(isScanning = true, statusText = tesseractPrepMessage()),
+      )
+    }
+    runTableDetectionOnPage(0)
+  }
+
+  fun closeTableDetect(pageIndex: Int) {
+    tableDetectJob?.cancel()
+    tableDetectJob = null
+    if (_state.value.activeDraft != null) {
+      _state.update {
+        it.copy(
+          screen = AppScreen.DocumentViewer(pageIndex),
+          tableDetectState = TableDetectUiState(),
+        )
+      }
+    } else {
+      _state.update {
+        it.copy(
+          screen = AppScreen.MainTabs,
+          tableDetectState = TableDetectUiState(),
+        )
+      }
+    }
+  }
+
+  fun runTableDetectionOnPage(pageIndex: Int) {
+    val draft = _state.value.activeDraft ?: return
+    val targetPage = draft.document.pages.getOrNull(pageIndex) ?: return
+    tableDetectJob?.cancel()
+    tableDetectJob =
+      viewModelScope.launch {
+        _state.update {
+          it.copy(
+            tableDetectState =
+              TableDetectUiState(
+                isScanning = true,
+                statusText = tesseractPrepMessage(),
+              ),
+          )
+        }
+        try {
+          prepareTesseractWithNotice { status ->
+            _state.update { cur ->
+              cur.copy(tableDetectState = cur.tableDetectState.copy(statusText = status))
+            }
+          }
+          _state.update { cur ->
+            cur.copy(
+              tableDetectState =
+                cur.tableDetectState.copy(
+                  statusText = appContext.getString(R.string.table_detect_scanning),
+                ),
+            )
+          }
+          val file = pageFile(draft.document.id, targetPage.fileName)
+          val effectiveFilter = targetPage.effectiveFilter(draft.document.filter)
+          val detectionResult =
+            withContext(Dispatchers.IO) {
+              val bitmap =
+                ImageProcessor.loadProcessedBitmap(
+                  file = file,
+                  rotationDegrees = targetPage.rotationDegrees,
+                  filter = effectiveFilter,
+                  maxDimension = 1800,
+                ) ?: return@withContext null
+              try {
+                val wordBoxResult = tesseractEngine.extractWordsWithBoxes(bitmap)
+                TableDetectionEngine.detectTable(wordBoxResult)
+              } finally {
+                bitmap.recycle()
+              }
+            }
+          scheduleTesseractRelease()
+          if (detectionResult == null) {
+            _state.update { cur ->
+              cur.copy(
+                tableDetectState =
+                  TableDetectUiState(
+                    isScanning = false,
+                    errorMessage = appContext.getString(R.string.ocr_error_generic),
+                  ),
+              )
+            }
+            return@launch
+          }
+          val foundTable =
+            (detectionResult as? TableDetectionEngine.TableDetectionResult.Found)?.table
+          _state.update { cur ->
+            cur.copy(
+              tableDetectState =
+                TableDetectUiState(
+                  isScanning = false,
+                  result = detectionResult,
+                  editedTable = foundTable,
+                ),
+            )
+          }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+          throw e
+        } catch (e: OcrFailureException) {
+          _state.update { cur ->
+            cur.copy(
+              tableDetectState =
+                TableDetectUiState(
+                  isScanning = false,
+                  errorMessage = e.userMessage,
+                ),
+            )
+          }
+        } catch (_: Throwable) {
+          _state.update { cur ->
+            cur.copy(
+              tableDetectState =
+                TableDetectUiState(
+                  isScanning = false,
+                  errorMessage = appContext.getString(R.string.ocr_error_generic),
+                ),
+            )
+          }
+        }
+      }
+  }
+
+  fun updateDetectedTableCell(row: Int, col: Int, value: String) {
+    _state.update { cur ->
+      val currentTable = cur.tableDetectState.editedTable ?: return@update cur
+      cur.copy(
+        tableDetectState =
+          cur.tableDetectState.copy(
+            editedTable = currentTable.updateCell(row, col, value),
+          ),
+      )
+    }
+  }
+
+  fun exportDetectedTableXlsx() {
+    val draft = _state.value.activeDraft ?: return
+    val table = _state.value.tableDetectState.editedTable ?: return
+    viewModelScope.launch {
+      _state.update { cur ->
+        cur.copy(tableDetectState = cur.tableDetectState.copy(isExporting = true))
+      }
+      val sheetName = appContext.getString(R.string.table_detect_sheet_name)
+      val file = repository.exportDetectedTableXlsx(draft.document.name, table, sheetName)
+      if (file == null) {
+        _state.update { cur ->
+          cur.copy(tableDetectState = cur.tableDetectState.copy(isExporting = false))
+        }
+        emitSnackbar(appContext.getString(R.string.table_detect_export_error))
+        return@launch
+      }
+      val displayName = file.nameWithoutExtension
+      repository.saveOfficeFileToDownloads(file, displayName, OfficeExportFormat.EXCEL)
+      _state.update { cur ->
+        cur.copy(tableDetectState = cur.tableDetectState.copy(isExporting = false))
+      }
+      emitSnackbar(
+        message = appContext.getString(R.string.table_detect_xlsx_saved, file.name),
+        sharePayload =
+          PendingShare.OfficeDocument(
+            filePath = file.absolutePath,
+            displayName = displayName,
+            mimeType = OfficeExportFormat.EXCEL.mimeType,
+          ),
+      )
+    }
+  }
+
+  fun exportDetectedTablePdf(pageIndex: Int) {
+    val draft = _state.value.activeDraft ?: return
+    val table = _state.value.tableDetectState.editedTable ?: return
+    viewModelScope.launch {
+      _state.update { cur ->
+        cur.copy(tableDetectState = cur.tableDetectState.copy(isExporting = true))
+      }
+      val title =
+        appContext.getString(
+          R.string.table_detect_pdf_title_format,
+          draft.document.name,
+          pageIndex + 1,
+        )
+      val file = repository.exportDetectedTablePdf(draft.document.name, table, title)
+      if (file == null) {
+        _state.update { cur ->
+          cur.copy(tableDetectState = cur.tableDetectState.copy(isExporting = false))
+        }
+        emitSnackbar(appContext.getString(R.string.table_detect_export_error))
+        return@launch
+      }
+      val displayName = file.nameWithoutExtension
+      withContext(Dispatchers.IO) {
+        ImageProcessor.savePdfToPublicDownloads(appContext, file, displayName)
+      }
+      _state.update { cur ->
+        cur.copy(tableDetectState = cur.tableDetectState.copy(isExporting = false))
+      }
+      emitSnackbar(
+        message = appContext.getString(R.string.table_detect_pdf_saved, file.name),
+        sharePayload = PendingShare.Pdf(filePath = file.absolutePath, displayName = displayName),
+      )
+    }
+  }
+
+  // endregion
 }

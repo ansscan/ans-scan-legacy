@@ -85,6 +85,104 @@ class TesseractOcrEngine(private val context: Context) {
     val lowConfidenceWords: List<String>,
   )
 
+  data class OcrWordBox(
+    val text: String,
+    val left: Int,
+    val top: Int,
+    val right: Int,
+    val bottom: Int,
+    val confidence: Float,
+  ) {
+    val width: Int get() = (right - left).coerceAtLeast(1)
+    val height: Int get() = (bottom - top).coerceAtLeast(1)
+    val centerX: Float get() = (left + right) * 0.5f
+    val centerY: Float get() = (top + bottom) * 0.5f
+  }
+
+  data class TesseractWordBoxResult(
+    val imageWidth: Int,
+    val imageHeight: Int,
+    val words: List<OcrWordBox>,
+    val meanConfidence: Int,
+  )
+
+  fun extractWordsWithBoxes(bitmap: Bitmap): TesseractWordBoxResult {
+    synchronized(engineLock) {
+      if (cancelled) return TesseractWordBoxResult(bitmap.width, bitmap.height, emptyList(), 0)
+      val api = tessBaseApi ?: run {
+        prepare()
+        tessBaseApi
+      } ?: throw OcrFailureException(context.getString(R.string.ocr_error_tesseract_init))
+
+      return try {
+        api.setImage(bitmap)
+        // Calling utF8Text triggers layout analysis + recognition cleanly on Tesseract4Android
+        val fullText = api.utF8Text.orEmpty()
+        val mean =
+          try {
+            api.meanConfidence()
+          } catch (_: Throwable) {
+            0
+          }
+        val words = ArrayList<OcrWordBox>(128)
+        if (!cancelled && fullText.isNotBlank()) {
+          val iterator =
+            try {
+              api.resultIterator
+            } catch (_: Throwable) {
+              null
+            }
+          if (iterator != null) {
+            try {
+              iterator.begin()
+              val level = TessBaseAPI.PageIteratorLevel.RIL_WORD
+              do {
+                if (cancelled) break
+                val word = iterator.getUTF8Text(level)?.trim().orEmpty()
+                val rect =
+                  try {
+                    iterator.getBoundingRect(level)
+                  } catch (_: Throwable) {
+                    null
+                  }
+                val conf = iterator.confidence(level)
+                if (word.isNotEmpty() && rect != null && rect.right > rect.left && rect.bottom > rect.top) {
+                  words.add(
+                    OcrWordBox(
+                      text = word,
+                      left = rect.left.coerceAtLeast(0),
+                      top = rect.top.coerceAtLeast(0),
+                      right = rect.right.coerceAtMost(bitmap.width),
+                      bottom = rect.bottom.coerceAtMost(bitmap.height),
+                      confidence = conf,
+                    )
+                  )
+                }
+              } while (iterator.next(level))
+            } finally {
+              try {
+                iterator.delete()
+              } catch (_: Throwable) {}
+            }
+          }
+        }
+        api.clear()
+        TesseractWordBoxResult(
+          imageWidth = bitmap.width,
+          imageHeight = bitmap.height,
+          words = words,
+          meanConfidence = mean,
+        )
+      } catch (t: Throwable) {
+        try {
+          api.clear()
+        } catch (_: Throwable) {}
+        if (cancelled) TesseractWordBoxResult(bitmap.width, bitmap.height, emptyList(), 0)
+        else throw OcrFailureException(context.getString(R.string.ocr_error_generic), t)
+      }
+    }
+  }
+
   fun extractTextWithConfidence(
     bitmap: Bitmap,
     lowConfidenceThreshold: Float = 60f,

@@ -172,6 +172,7 @@ import com.example.ui.screens.CaseBundleScreen
 import com.example.ui.screens.CorrespondenceScreen
 import com.example.ui.screens.CropScreen
 import com.example.ui.screens.DateStampScreen
+import com.example.ui.screens.DewarpScreen
 import com.example.ui.screens.DocumentViewerScreen
 import com.example.ui.screens.DuplicatesScreen
 import com.example.ui.screens.FilesTab
@@ -194,6 +195,7 @@ import com.example.ui.screens.SignaturePadScreen
 import com.example.ui.screens.SignaturePlacementScreen
 import com.example.ui.screens.SmartEraseScreen
 import com.example.ui.screens.StampLibraryScreen
+import com.example.ui.screens.TableDetectScreen
 import com.example.ui.screens.TagsScreen
 import com.example.ui.screens.TemplateFillerScreen
 import com.example.ui.screens.TextStampPlacementScreen
@@ -1318,6 +1320,8 @@ private fun AnsScanScreenRouter(
                   onArchiveClick = viewModel::openArchiveScreen,
                   onMergeSplitClick = viewModel::openMergeSplitScreen,
                   onPageNoteClick = viewModel::openPageNoteForLatestDocument,
+                  onDewarpClick = viewModel::openDewarpForLatestDocument,
+                  onTableDetectClick = viewModel::openTableDetectForLatestDocument,
                 )
               }
 
@@ -1504,6 +1508,9 @@ private fun AnsScanScreenRouter(
             inspectionMode = state.inspectionMode,
             onUndoActionClick = viewModel::undoDraftAction,
             onOpenSettingsFromIndicator = viewModel::openSettingsTabFromIndicator,
+            onDewarpClick = viewModel::openDewarpForPage,
+            onUndoDewarpClick = viewModel::undoDewarpOnPage,
+            onTableDetectClick = viewModel::openTableDetectForPage,
           )
         }
       }
@@ -1556,6 +1563,7 @@ private fun AnsScanScreenRouter(
             onSaveTextFile = viewModel::saveOcrTextFile,
             onSaveTextToDownloads = viewModel::saveOcrTextToDownloads,
             onReviewText = viewModel::openOcrReview,
+            onDetectTableClick = viewModel::openTableDetectForPage,
           )
         }
       }
@@ -1619,6 +1627,42 @@ private fun AnsScanScreenRouter(
             onCancel = { viewModel.closeRestoreEnhance(screen.pageIndex) },
             onApply = { params -> viewModel.applyRestoreEnhanceToPage(screen.pageIndex, params) },
             onNoChangeNotice = viewModel::notifyRestoreNoChange,
+          )
+        }
+      }
+
+      is AppScreen.Dewarp -> {
+        val draft = state.activeDraft
+        val targetPage = draft?.document?.pages?.getOrNull(screen.pageIndex)
+        if (draft != null && targetPage != null) {
+          DewarpScreen(
+            pageFile = viewModel.pageFile(draft.document.id, targetPage.fileName),
+            pageRotationDegrees = targetPage.rotationDegrees,
+            effectiveFilter = targetPage.effectiveFilter(draft.document.filter),
+            snackbarHostState = snackbarHostState,
+            isBusy = state.isBusy,
+            onCancel = { viewModel.closeDewarp(screen.pageIndex) },
+            onApplyDewarp = { curve, strength ->
+              viewModel.applyDewarpToPage(screen.pageIndex, curve, strength)
+            },
+            onZeroStrengthNotice = viewModel::notifyDewarpZeroStrength,
+          )
+        }
+      }
+
+      is AppScreen.TableDetect -> {
+        val draft = state.activeDraft
+        if (draft != null) {
+          TableDetectScreen(
+            documentName = draft.document.name,
+            pageNumber = screen.pageIndex + 1,
+            uiState = state.tableDetectState,
+            snackbarHostState = snackbarHostState,
+            onBackClick = { viewModel.closeTableDetect(screen.pageIndex) },
+            onRetryClick = { viewModel.runTableDetectionOnPage(screen.pageIndex) },
+            onUpdateCell = viewModel::updateDetectedTableCell,
+            onExportXlsxClick = viewModel::exportDetectedTableXlsx,
+            onExportPdfClick = { viewModel.exportDetectedTablePdf(screen.pageIndex) },
           )
         }
       }

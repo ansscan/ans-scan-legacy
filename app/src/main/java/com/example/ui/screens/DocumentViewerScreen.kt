@@ -65,6 +65,7 @@ import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.StickyNote2
+import androidx.compose.material.icons.outlined.Straighten
 import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material.icons.outlined.TextSnippet
 import androidx.compose.material.icons.outlined.TouchApp
@@ -200,6 +201,9 @@ fun DocumentViewerScreen(
   inspectionMode: Boolean = false,
   onUndoActionClick: (String) -> Unit = {},
   onOpenSettingsFromIndicator: () -> Unit = {},
+  onDewarpClick: (Int) -> Unit = {},
+  onUndoDewarpClick: (Int) -> Unit = {},
+  onTableDetectClick: (Int) -> Unit = {},
 ) {
   BackHandler(onBack = onBackClick)
 
@@ -467,6 +471,37 @@ fun DocumentViewerScreen(
                   modifier = Modifier.testTag("viewer_menu_undo_restore"),
                 )
               }
+              DropdownMenuItem(
+                text = { Text(stringResource(R.string.dewarp_menu_action)) },
+                leadingIcon = { Icon(Icons.Outlined.Straighten, contentDescription = null) },
+                enabled = currentPage != null,
+                onClick = {
+                  showOverflowMenu = false
+                  onDewarpClick(safeIndex)
+                },
+                modifier = Modifier.testTag("viewer_menu_dewarp"),
+              )
+              if (currentPage != null && currentPage.isDewarped && currentPage.hasPreDewarpBackup) {
+                DropdownMenuItem(
+                  text = { Text(stringResource(R.string.dewarp_undo_action)) },
+                  leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = null) },
+                  onClick = {
+                    showOverflowMenu = false
+                    onUndoDewarpClick(safeIndex)
+                  },
+                  modifier = Modifier.testTag("viewer_menu_undo_dewarp"),
+                )
+              }
+              DropdownMenuItem(
+                text = { Text(stringResource(R.string.table_detect_menu_action)) },
+                leadingIcon = { Icon(Icons.Outlined.TableChart, contentDescription = null) },
+                enabled = currentPage != null,
+                onClick = {
+                  showOverflowMenu = false
+                  onTableDetectClick(safeIndex)
+                },
+                modifier = Modifier.testTag("viewer_menu_table_detect"),
+              )
               DropdownMenuItem(
                 text = { Text(stringResource(R.string.tool_smart_erase)) },
                 leadingIcon = { Icon(Icons.Outlined.AutoFixOff, contentDescription = null) },

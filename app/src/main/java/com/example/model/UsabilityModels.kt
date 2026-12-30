@@ -10,6 +10,7 @@ enum class UndoActionKind(@param:StringRes val labelRes: Int) {
   ROTATE_PAGE(R.string.undo_kind_rotate_page),
   SMART_ERASE(R.string.undo_kind_smart_erase),
   PAGE_NOTE(R.string.undo_kind_page_note),
+  DEWARP(R.string.undo_kind_dewarp),
 }
 
 data class UndoActionEntry(

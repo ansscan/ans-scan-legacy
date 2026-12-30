@@ -1533,6 +1533,58 @@
     <string name="inspection_mode_indicator_cd">وضع الفحص شغّال — اضغط لفتح الإعدادات</string>
     <string name="inspection_quick_scan_continue">صوّر وكمّل</string>
     <string name="inspection_camera_hint">لو ضغطت «صوّر وكمّل» هتفتح الكاميرا وترجع للمستند على طول عشان تكمل تصوير بسرعة</string>
+
+    <!-- Final batch: Real Dewarp & Real Table Detection -->
+    <string name="undo_kind_dewarp">تصحيح انحناء الورق</string>
+    <string name="undo_label_dewarp">تصحيح انحناء صفحة %1$d</string>
+    <string name="undo_msg_dewarp">اتصحح انحناء صفحة %1$d</string>
+
+    <string name="tool_dewarp_title">تصحيح انحناء الورق</string>
+    <string name="tool_dewarp_desc">تعديل انحناء صفحات الكتب أو الورق اللي متني جنب الكعب باستخدام منحنى السطور الفعلي</string>
+    <string name="dewarp_menu_action">تصحيح انحناء الورق</string>
+    <string name="dewarp_undo_action">تراجع عن تصحيح الانحناء</string>
+    <string name="dewarp_restored_message">رجّعنا الصفحة لشكلها قبل تصحيح الانحناء</string>
+    <string name="dewarp_no_document">لسه مفيش مستند غير مقفول لتصحيح الانحناء — صوّر ورقة الأول</string>
+    <string name="dewarp_analyzing">بنحلّل انحناء سطور الكلام في الصفحة…</string>
+    <string name="dewarp_preview_before">قبل</string>
+    <string name="dewarp_preview_after">بعد</string>
+    <string name="dewarp_show_lines_label">إظهار السطور المكتشفة</string>
+    <string name="dewarp_strength_label">قوة التصحيح: %1$d%%</string>
+    <string name="dewarp_meta_format">اتلقط %1$d سطر • أقصى انحناء ≈ %2$s%% من ارتفاع الصفحة</string>
+    <string name="dewarp_apply_button">طبّق على الصفحة</string>
+    <string name="dewarp_applying">بنطبّق التصحيح بدقة عالية…</string>
+    <string name="dewarp_apply_error">مقدرناش نطبّق التصحيح على الصفحة دي</string>
+    <string name="dewarp_already_flat_title">الصفحة مستقيمة أصلاً</string>
+    <string name="dewarp_already_flat_desc">السطور اللي اتلقطت في الصفحة مش منحنية بشكل يستاهل التعديل، فسيبنا الصفحة زي ما هي.</string>
+    <string name="dewarp_unreliable_title">مقدرناش نقيس الانحناء بدقة</string>
+    <string name="dewarp_unreliable_desc_small">الصورة صغيرة أوي عشان نقيس انحناء السطور بأمان.</string>
+    <string name="dewarp_unreliable_desc_lines">ملقيناش سطور كلام كفاية وواضحة بعرض الصفحة (لازم ٣ سطور على الأقل) — سيبنا الصفحة زي ما هي عشان منبوظهاش.</string>
+    <string name="dewarp_unreliable_desc_noisy">شكل السطور أو المحتوى غير منتظم وممكن يبوظ لو صحّحناه تلقائي — سيبنا الصفحة زي ما هي.</string>
+    <string name="dewarp_zero_strength_notice">اختار قوة تصحيح أكبر من 0% الأول</string>
+
+    <string name="tool_table_detect_title">كشف الجداول</string>
+    <string name="tool_table_detect_desc">استخراج جدول حقيقي من مربعات كلمات الـOCR وتصديره كـExcel حقيقي (كل خانة لوحدها) أو PDF</string>
+    <string name="table_detect_menu_action">كشف الجداول</string>
+    <string name="table_detect_ocr_button">كشف الجدول</string>
+    <string name="table_detect_no_document">لسه مفيش مستند غير مقفول لكشف الجداول — صوّر ورقة الأول</string>
+    <string name="table_detect_scanning">بندوّر على هيكل جدول حقيقي في الصفحة…</string>
+    <string name="table_detect_no_text_title">مفيش نص واضح في الصفحة</string>
+    <string name="table_detect_no_text_desc">استخراج النص ملقاش كلام مقروء في الصفحة دي، فمفيش جدول نقدر نطلّعه.</string>
+    <string name="table_detect_not_found_title">مفيش جدول واضح في الصفحة</string>
+    <string name="table_detect_not_found_desc">حلّلنا مواقع الكلمات ومالقيناش صفوف وأعمدة منتظمة تكوّن جدول حقيقي، فمعملناش جدول وهمي.</string>
+    <string name="table_detect_retry_button">جرّب تاني</string>
+    <string name="table_detect_meta_format">اتلقط جدول حقيقي: %1$d صف × %2$d عمود</string>
+    <string name="table_detect_edit_hint">اضغط على أي خانة عشان تعدّل الكلام لو فيه غلطة من الـOCR قبل التصدير</string>
+    <string name="table_detect_edit_cell_title">تعديل الخانة</string>
+    <string name="table_detect_cell_header_badge">عنوان</string>
+    <string name="table_detect_export_xlsx">تصدير Excel (.xlsx)</string>
+    <string name="table_detect_export_pdf">تصدير PDF كجدول</string>
+    <string name="table_detect_exporting">بنجهّز ملف الجدول…</string>
+    <string name="table_detect_xlsx_saved">اتحفظ ملف Excel (%1$s) — كل خانة في خليتها</string>
+    <string name="table_detect_pdf_saved">اتحفظ ملف PDF كجدول (%1$s)</string>
+    <string name="table_detect_export_error">حصلت مشكلة وإحنا بنصدّر ملف الجدول</string>
+    <string name="table_detect_sheet_name">جدول</string>
+    <string name="table_detect_pdf_title_format">%1$s — جدول صفحة %2$d</string>
 </resources>
 
 

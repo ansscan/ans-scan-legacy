@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.RateReview
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material.icons.outlined.TextSnippet
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
@@ -91,6 +92,7 @@ fun OcrScreen(
   onSaveTextFile: (String) -> Unit,
   onSaveTextToDownloads: (String) -> Unit,
   onReviewText: (Int) -> Unit,
+  onDetectTableClick: (Int) -> Unit = {},
 ) {
   BackHandler(onBack = onBackClick)
 
@@ -525,6 +527,15 @@ fun OcrScreen(
                   Icon(Icons.Outlined.RateReview, contentDescription = null, modifier = Modifier.size(18.dp))
                   Spacer(modifier = Modifier.width(8.dp))
                   Text(stringResource(R.string.ocr_review_text_button))
+                }
+                OutlinedButton(
+                  onClick = { onDetectTableClick(targetReviewPageIndex) },
+                  shape = RoundedCornerShape(14.dp),
+                  modifier = Modifier.fillMaxWidth().height(48.dp).testTag("ocr_detect_table_button"),
+                ) {
+                  Icon(Icons.Outlined.TableChart, contentDescription = null, modifier = Modifier.size(18.dp))
+                  Spacer(modifier = Modifier.width(8.dp))
+                  Text(stringResource(R.string.table_detect_ocr_button))
                 }
 
                 // Save as .txt (exports + share snackbar) & Save to Downloads
