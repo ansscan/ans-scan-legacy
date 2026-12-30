@@ -53,11 +53,19 @@ class ScanBehaviorPreferences(context: Context) {
     }.apply()
   }
 
+  fun isInspectionModeEnabled(): Boolean =
+    prefs.getBoolean(KEY_INSPECTION_MODE, false)
+
+  fun setInspectionModeEnabled(enabled: Boolean) {
+    prefs.edit().putBoolean(KEY_INSPECTION_MODE, enabled).apply()
+  }
+
   companion object {
     private const val PREFS_NAME = "ans_scan_behavior_prefs"
     private const val KEY_AFTER_SCAN_ACTION = "after_scan_action"
     private const val KEY_OPEN_ON_CAMERA = "open_on_camera"
     private const val KEY_DEFAULT_FOLDER = "default_folder"
+    private const val KEY_INSPECTION_MODE = "inspection_mode"
   }
 }
 

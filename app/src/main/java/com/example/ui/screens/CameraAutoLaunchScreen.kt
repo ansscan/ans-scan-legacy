@@ -45,10 +45,14 @@ import com.example.R
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CameraAutoLaunchScreen(
+  inspectionMode: Boolean = false,
   onOpenCameraClick: () -> Unit,
+  onQuickScanContinueClick: () -> Unit = onOpenCameraClick,
   onBackHomeClick: () -> Unit,
 ) {
   BackHandler(onBack = onBackHomeClick)
+
+  val buttonHeight = if (inspectionMode) 58.dp else 52.dp
 
   Scaffold(
     modifier = Modifier.fillMaxSize(),
@@ -111,22 +115,42 @@ fun CameraAutoLaunchScreen(
           color = MaterialTheme.colorScheme.onBackground,
         )
 
+        if (inspectionMode) {
+          Text(
+            text = stringResource(R.string.inspection_camera_hint),
+            style = MaterialTheme.typography.bodySmall,
+            textAlign = TextAlign.Center,
+            color = MaterialTheme.colorScheme.primary,
+          )
+        }
+
         Spacer(modifier = Modifier.height(6.dp))
 
         Button(
-          onClick = onOpenCameraClick,
+          onClick = if (inspectionMode) onQuickScanContinueClick else onOpenCameraClick,
           shape = RoundedCornerShape(14.dp),
-          modifier = Modifier.fillMaxWidth().height(52.dp).testTag("auto_camera_open_now_button"),
+          modifier =
+            Modifier.fillMaxWidth()
+              .height(buttonHeight)
+              .testTag(
+                if (inspectionMode) "auto_camera_quick_continue_button"
+                else "auto_camera_open_now_button"
+              ),
         ) {
           Icon(Icons.Rounded.CameraAlt, contentDescription = null, modifier = Modifier.size(20.dp))
           Spacer(modifier = Modifier.width(8.dp))
-          Text(stringResource(R.string.open_camera_open_now_button))
+          Text(
+            stringResource(
+              if (inspectionMode) R.string.inspection_quick_scan_continue
+              else R.string.open_camera_open_now_button
+            )
+          )
         }
 
         OutlinedButton(
           onClick = onBackHomeClick,
           shape = RoundedCornerShape(14.dp),
-          modifier = Modifier.fillMaxWidth().height(52.dp).testTag("auto_camera_back_home_button"),
+          modifier = Modifier.fillMaxWidth().height(buttonHeight).testTag("auto_camera_back_home_button"),
         ) {
           Icon(Icons.Rounded.Home, contentDescription = null, modifier = Modifier.size(20.dp))
           Spacer(modifier = Modifier.width(8.dp))

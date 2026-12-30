@@ -28,10 +28,12 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.FolderSpecial
+import androidx.compose.material.icons.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
@@ -91,6 +93,7 @@ fun MeTab(
   biometricEnabled: Boolean,
   afterScanAction: AfterScanAction,
   openOnCamera: Boolean,
+  inspectionMode: Boolean,
   defaultFolder: String?,
   autoNamingMode: AutoNamingMode,
   autoNamingDefaultType: String,
@@ -101,9 +104,11 @@ fun MeTab(
   defaultPageOrientation: PageOrientation,
   onOpenDictionaryClick: () -> Unit,
   onOpenBackupClick: () -> Unit,
+  onOpenHelpClick: () -> Unit,
   onBiometricToggle: (Boolean) -> Unit,
   onAfterScanActionChange: (AfterScanAction) -> Unit,
   onOpenOnCameraToggle: (Boolean) -> Unit,
+  onInspectionModeToggle: (Boolean) -> Unit,
   onChangeDefaultFolderClick: () -> Unit,
   onAutoNamingModeChange: (AutoNamingMode) -> Unit,
   onAutoNamingDefaultTypeChange: (String) -> Unit,
@@ -463,6 +468,98 @@ fun MeTab(
               checked = openOnCamera,
               onCheckedChange = onOpenOnCameraToggle,
               modifier = Modifier.testTag("me_open_on_camera_switch"),
+            )
+          }
+        }
+      }
+
+      // Inspection Mode («وضع الفحص»)
+      item {
+        Surface(
+          shape = RoundedCornerShape(20.dp),
+          color = MaterialTheme.colorScheme.surface,
+          border =
+            BorderStroke(
+              1.dp,
+              if (inspectionMode) MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+              else MaterialTheme.colorScheme.outline.copy(alpha = 0.42f),
+            ),
+          modifier = Modifier.fillMaxWidth().testTag("me_inspection_mode_card"),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Outlined.TouchApp,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.primary,
+            )
+            Column(
+              modifier = Modifier.weight(1f),
+              verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+              Text(
+                text = stringResource(R.string.inspection_mode_setting_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+              )
+              Text(
+                text = stringResource(R.string.inspection_mode_setting_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            Switch(
+              checked = inspectionMode,
+              onCheckedChange = onInspectionModeToggle,
+              modifier = Modifier.testTag("me_inspection_mode_switch"),
+            )
+          }
+        }
+      }
+
+      // Help screen («مساعدة»)
+      item {
+        Surface(
+          onClick = onOpenHelpClick,
+          shape = RoundedCornerShape(20.dp),
+          color = MaterialTheme.colorScheme.surface,
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.42f)),
+          modifier = Modifier.fillMaxWidth().testTag("me_help_card"),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Outlined.HelpOutline,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.primary,
+            )
+            Column(
+              modifier = Modifier.weight(1f),
+              verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+              Text(
+                text = stringResource(R.string.help_settings_card_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+              )
+              Text(
+                text = stringResource(R.string.help_settings_card_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            Icon(
+              imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
           }
         }

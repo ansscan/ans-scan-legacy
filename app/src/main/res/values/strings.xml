@@ -1439,6 +1439,100 @@
     <string name="space_warning_continue">اكمّل</string>
     <string name="export_space_insufficient">مساحة الجهاز مش كفاية للتصدير (المتبقي: %1$s ميجا، والمطلوب على الأقل: %2$s ميجا)</string>
     <string name="space_warning_export_blocked_title">مفيش مساحة كافية للتصدير</string>
+
+    <!-- Usability batch: Help screen, Undo & Recent Actions, Inspection Mode -->
+    <string name="help_screen_title">مساعدة</string>
+    <string name="help_home_entry_label">مساعدة</string>
+    <string name="help_settings_card_title">مساعدة ودليل الاستخدام</string>
+    <string name="help_settings_card_desc">شرح سريع بالمصري لكل ميزة في التطبيق مع زر «جرّبها» يودّيك عليها على طول</string>
+    <string name="help_search_placeholder">دوّر في المساعدة (مثلاً: ضغط، OCR، أختام)…</string>
+    <string name="help_try_button">جرّبها</string>
+    <string name="help_empty_title">مفيش نتائج مطابقة</string>
+    <string name="help_empty_subtitle">جرّب كلمة تانية أو امسح البحث عشان تشوف كل الشروحات</string>
+    <string name="help_no_doc_yet_toast">لسه مفيش مستند غير مقفول عشان نجرب عليه الميزة دي — صوّر ورقة الأول</string>
+    <string name="help_zip_hint_toast">اختار مجلد أو حدّد كذا مستند واضغط «صدّر كـZIP»</string>
+
+    <string name="help_topic_scan_title">المسح</string>
+    <string name="help_topic_scan_desc">اضغط زر الكاميرا وصوّر الورقة والتطبيق هيظبط الحواف والميل لوحده.\nتقدر تصوّر أكتر من صفحة في نفس المستند أو تستورد صور أو PDF من جهازك.</string>
+    <string name="help_topic_scan_keywords">تصوير كاميرا ورق صفحات سكان مسح</string>
+
+    <string name="help_topic_filters_title">الفلاتر</string>
+    <string name="help_topic_filters_desc">من زر «تحرير» جوّه المستند جرّب ٨ فلاتر زي «مسح ضوئي» و«أبيض وأسود» و«سبورة».\nتقدر تطبّق الفلتر على صفحة واحدة أو على كل الصفحات، وكمان ترجع في التعديل بزرار «تراجع».</string>
+    <string name="help_topic_filters_keywords">فلتر تفتيح سبورة ابيض واسود تحسين اضاءة الوان</string>
+
+    <string name="help_topic_ocr_title">OCR (استخراج النص)</string>
+    <string name="help_topic_ocr_desc">بيطلّع الكلام العربي والإنجليزي من صورة الورقة بدون إنترنت باستخدام Tesseract، وتقدر تختار Gemini لو ضايف مفتاحك.\nالبيانات بتتحمّل بس وقت ما تحتاجه، وبعدين تقدر تراجع النص وتنسخه أو تحفظه.</string>
+    <string name="help_topic_ocr_keywords">استخراج نص كتابة قراءة كلام عربي انجليزي مراجعة</string>
+
+    <string name="help_topic_export_title">التصدير</string>
+    <string name="help_topic_export_desc">طلّع شغلك كـPDF أو JPG أو صورة طويلة أو Word أو Excel من زرار المشاركة جوّه المستند.\nتقدر تحفظ في التنزيلات أو تختار المكان بنفسك بـ«احفظ في…» أو تطبع على طول.</string>
+    <string name="help_topic_export_keywords">pdf jpg word excel حفظ مشاركة طباعة تنزيلات تصدير</string>
+
+    <string name="help_topic_case_title">القضية (ملف القضية)</string>
+    <string name="help_topic_case_desc">جمّع عدة مستندات غير مقفولة في ملف PDF واحد مترتّب بصفحة «فهرس الملف» تلقائي.\nتقدر تغيّر الترتيب قبل التصدير وتشوف أرقام الصفحات الحقيقية في الفهرس.</string>
+    <string name="help_topic_case_keywords">قضية ملف فهرس تجميع اوراق مرفقات</string>
+
+    <string name="help_topic_correspondence_title">دفتر المتابعة</string>
+    <string name="help_topic_correspondence_desc">سجّل الخطابات الصادرة والواردة بالرقم والتاريخ والجهة والموضوع وحالة الرد.\nبتشوف الإجمالي في لحظة وتقدر تطلّع الجدول كـPDF أو Excel.</string>
+    <string name="help_topic_correspondence_keywords">دفتر متابعة صادر وارد خطابات سجل رد</string>
+
+    <string name="help_topic_templates_title">قوالب المرور</string>
+    <string name="help_topic_templates_desc">قوالب جاهزة زي «محضر مرور على صيدلية» و«إنذار» و«محضر إتلاف» بحقول جاهزة وتوقيع بالإصبع.\nتقدر تحفظ المحاضر وتطبعها PDF أو تعمل قوالب جديدة خاصة بيك.</string>
+    <string name="help_topic_templates_keywords">قالب محضر مرور صيدلية انذار اتلاف نموذج</string>
+
+    <string name="help_topic_stamps_title">الأختام</string>
+    <string name="help_topic_stamps_desc">اعمل أختام نصية جاهزة زي «تم الاطلاع» و«صورة طبق الأصل» أو أي جملة بتكتبها كتير.\nاسحب الختم وكبّره ودوّره فوق الصفحة قبل ما يتحرق عليها نهائي.</string>
+    <string name="help_topic_stamps_keywords">ختم اختام تم الاطلاع صورة طبق الاصل توقيع</string>
+
+    <string name="help_topic_duplicates_title">المكرر</string>
+    <string name="help_topic_duplicates_desc">بيفحص المكتبة كلها بدون نت ويلقطلك الملفات أو الصور المتكررة حتى لو متصورة أو محفوظة تاني.\nبيقولّك كام مكرر ومساحتهم قد إيه، وتقدر تحذف نسخة أو تدوس «احتفظ بواحد بس».</string>
+    <string name="help_topic_duplicates_keywords">مكرر نسخ متشابهة مساحة تنظيف حذف</string>
+
+    <string name="help_topic_zip_title">ZIP</string>
+    <string name="help_topic_zip_desc">حوّل أي مجلد بكل اللي جواه أو تحديد متعدد لملف .zip واحد فيه كل الـPDF بأساميها الحقيقية.\nلو فيه مستندات مقفولة بيسألك تتخطاها، وبعد ما يخلص تقدر تحفظه أو تشاركه على طول.</string>
+    <string name="help_topic_zip_keywords">ضغط مجلد zip ملفات ارشيف تصدير مشاركة</string>
+
+    <string name="help_topic_compress_title">الضغط (ضغط لحجم معين)</string>
+    <string name="help_topic_compress_desc">قلّل حجم الـPDF لـ 1 أو 2 أو 5 أو 10 ميجا أو رقم تختاره بنفسك.\nبيتحفظ كملف جديد عشان الأصل ما يتلمسش، ولو الهدف أصغر من اللازم بيقولك بصراحة أقل حجم واضح.</string>
+    <string name="help_topic_compress_keywords">ضغط حجم ميجا تصغير pdf تقليل ملف</string>
+
+    <string name="undo_action">تراجع</string>
+    <string name="undo_done_snackbar">رجّعنا الخطوة السابقة بنجاح</string>
+    <string name="undo_unavailable_snackbar">مش ممكن التراجع عن العملية دي لأن الملف الأصلي مش موجود</string>
+    <string name="viewer_menu_recent_actions">آخر العمليات</string>
+    <string name="undo_history_dialog_title">آخر العمليات</string>
+    <string name="undo_history_dialog_subtitle">آخر ٥ عمليات تقدر تتراجع عنها على المستند ده</string>
+    <string name="undo_history_empty">لسه مفيش عمليات قابلة للتراجع على المستند ده</string>
+    <string name="undo_kind_delete_page">حذف صفحة</string>
+    <string name="undo_kind_filter_doc">تطبيق فلتر على المستند</string>
+    <string name="undo_kind_filter_page">تطبيق فلتر على صفحة</string>
+    <string name="undo_kind_rotate_page">تدوير صفحة</string>
+    <string name="undo_kind_smart_erase">مسح ذكي</string>
+    <string name="undo_kind_page_note">ملاحظة على الصفحة</string>
+    <string name="undo_msg_delete_page">اتحذفت صفحة %1$d</string>
+    <string name="undo_msg_filter_doc">اتطبّق فلتر «%1$s» على المستند</string>
+    <string name="undo_msg_filter_page">اتطبّق فلتر «%1$s» على صفحة %2$d</string>
+    <string name="undo_msg_filter_page_default">اترجع فلتر صفحة %1$d للافتراضي</string>
+    <string name="undo_msg_rotate_page">اتدوّرت صفحة %1$d</string>
+    <string name="undo_msg_smart_erase">اتطبّق المسح الذكي على صفحة %1$d</string>
+    <string name="undo_msg_page_note_saved">اتحفظت الملاحظة على صفحة %1$d</string>
+    <string name="undo_msg_page_note_removed">اتشالت الملاحظة من صفحة %1$d</string>
+    <string name="undo_label_delete_page">حذف صفحة %1$d</string>
+    <string name="undo_label_filter_doc">فلتر المستند: %1$s</string>
+    <string name="undo_label_filter_page">فلتر صفحة %1$d: %2$s</string>
+    <string name="undo_label_rotate_page">تدوير صفحة %1$d (%2$s)</string>
+    <string name="undo_label_rotate_right">٩٠° يمين</string>
+    <string name="undo_label_rotate_left">٩٠° شمال</string>
+    <string name="undo_label_smart_erase">مسح ذكي لصفحة %1$d</string>
+    <string name="undo_label_note_saved">إضافة/تعديل ملاحظة صفحة %1$d</string>
+    <string name="undo_label_note_removed">حذف ملاحظة صفحة %1$d</string>
+
+    <string name="inspection_mode_setting_title">وضع الفحص</string>
+    <string name="inspection_mode_setting_desc">بيسهّل الشغل بإيد واحدة: أزرار أكبر، خط أوضح، ترويسة مدمجة، وزرار «صوّر وكمّل» السريع</string>
+    <string name="inspection_mode_indicator">وضع الفحص شغّال</string>
+    <string name="inspection_mode_indicator_cd">وضع الفحص شغّال — اضغط لفتح الإعدادات</string>
+    <string name="inspection_quick_scan_continue">صوّر وكمّل</string>
+    <string name="inspection_camera_hint">لو ضغطت «صوّر وكمّل» هتفتح الكاميرا وترجع للمستند على طول عشان تكمل تصوير بسرعة</string>
 </resources>
 
 

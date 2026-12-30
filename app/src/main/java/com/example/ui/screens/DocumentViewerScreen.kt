@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -50,6 +51,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.FormatListNumbered
 import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.LocalOffer
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
@@ -65,6 +67,7 @@ import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.StickyNote2
 import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material.icons.outlined.TextSnippet
+import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.UploadFile
@@ -79,6 +82,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.ScreenRotation
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -126,8 +130,10 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.model.MAX_DOCUMENT_PAGES
 import com.example.model.ScanFilter
+import com.example.model.UndoActionEntry
 import com.example.ui.ActiveDraft
 import com.example.ui.components.AsyncPageThumbnail
+import com.example.util.ArabicUtils
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -190,6 +196,10 @@ fun DocumentViewerScreen(
   onCompressToSizeClick: () -> Unit,
   onShareClick: () -> Unit,
   onSavePdfClick: () -> Unit,
+  undoHistory: List<UndoActionEntry> = emptyList(),
+  inspectionMode: Boolean = false,
+  onUndoActionClick: (String) -> Unit = {},
+  onOpenSettingsFromIndicator: () -> Unit = {},
 ) {
   BackHandler(onBack = onBackClick)
 
@@ -203,6 +213,7 @@ fun DocumentViewerScreen(
   var applyFilterToAll by remember { mutableStateOf(false) }
   var showOverflowMenu by remember { mutableStateOf(false) }
   var showAddSheet by remember { mutableStateOf(false) }
+  var showUndoHistoryDialog by remember { mutableStateOf(false) }
 
   // Reset zoom/pan when changing pages or rotation
   var scale by remember(currentPage?.id, currentPage?.rotationDegrees) { mutableFloatStateOf(1f) }
@@ -315,6 +326,36 @@ fun DocumentViewerScreen(
               )
             }
             DropdownMenu(expanded = showOverflowMenu, onDismissRequest = { showOverflowMenu = false }) {
+              DropdownMenuItem(
+                text = {
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  ) {
+                    Text(stringResource(R.string.viewer_menu_recent_actions))
+                    if (undoHistory.isNotEmpty()) {
+                      Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                      ) {
+                        Text(
+                          text = undoHistory.size.toString(),
+                          style = MaterialTheme.typography.labelSmall,
+                          color = MaterialTheme.colorScheme.primary,
+                          modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                      }
+                    }
+                  }
+                },
+                leadingIcon = { Icon(Icons.Outlined.History, contentDescription = null) },
+                onClick = {
+                  showOverflowMenu = false
+                  showUndoHistoryDialog = true
+                },
+                modifier = Modifier.testTag("viewer_menu_recent_actions"),
+              )
+              HorizontalDivider()
               DropdownMenuItem(
                 text = { Text(stringResource(R.string.import_images)) },
                 leadingIcon = { Icon(Icons.Outlined.PhotoLibrary, contentDescription = null) },
@@ -970,9 +1011,9 @@ fun DocumentViewerScreen(
             }
           }
 
-          // Rapid batch scan action bar («كمّل مسح» next to «تم»)
+          // Rapid batch scan action bar («كمّل مسح» next to «تم») or Inspection Mode quick «صوّر وكمّل»
           AnimatedVisibility(
-            visible = showReviewBatchBar && doc.pages.isNotEmpty(),
+            visible = (showReviewBatchBar || inspectionMode) && doc.pages.isNotEmpty(),
             enter = expandVertically(),
             exit = shrinkVertically(),
           ) {
@@ -988,19 +1029,37 @@ fun DocumentViewerScreen(
               FilledTonalButton(
                 onClick = onContinueScanClick,
                 enabled = canAddMore,
-                modifier = Modifier.weight(1f).testTag("viewer_review_continue_scan_button"),
+                modifier =
+                  Modifier.weight(1f)
+                    .height(if (inspectionMode) 56.dp else 48.dp)
+                    .testTag(
+                      if (inspectionMode) "viewer_inspection_quick_scan_button"
+                      else "viewer_review_continue_scan_button"
+                    ),
               ) {
-                Icon(Icons.Rounded.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(Icons.Rounded.CameraAlt, contentDescription = null, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(stringResource(R.string.continue_scan_button), maxLines = 1)
+                Text(
+                  text =
+                    stringResource(
+                      if (inspectionMode) R.string.inspection_quick_scan_continue
+                      else R.string.continue_scan_button
+                    ),
+                  maxLines = 1,
+                )
               }
-              Button(
-                onClick = onSaveLibraryClick,
-                modifier = Modifier.weight(1f).testTag("viewer_review_done_button"),
-              ) {
-                Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(stringResource(R.string.review_done_button), maxLines = 1)
+              if (showReviewBatchBar) {
+                Button(
+                  onClick = onSaveLibraryClick,
+                  modifier =
+                    Modifier.weight(1f)
+                      .height(if (inspectionMode) 56.dp else 48.dp)
+                      .testTag("viewer_review_done_button"),
+                ) {
+                  Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                  Spacer(Modifier.width(6.dp))
+                  Text(stringResource(R.string.review_done_button), maxLines = 1)
+                }
               }
             }
           }
@@ -1008,6 +1067,7 @@ fun DocumentViewerScreen(
           HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
 
           // Bottom 5-item toolbar: «إضافة», «تحرير», «استخراج النص», «مشاركة», «حفظ PDF»
+          val toolbarMinHeight = if (inspectionMode) 58.dp else 48.dp
           Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
@@ -1020,7 +1080,7 @@ fun DocumentViewerScreen(
               active = false,
               onClick = { showAddSheet = true },
               tag = "viewer_bar_add",
-              modifier = Modifier.weight(1f),
+              modifier = Modifier.weight(1f).heightIn(min = toolbarMinHeight),
             )
             BottomToolbarItem(
               icon = { Icon(Icons.Outlined.Tune, contentDescription = null, modifier = Modifier.size(22.dp)) },
@@ -1029,7 +1089,7 @@ fun DocumentViewerScreen(
               active = showEditPanel,
               onClick = { showEditPanel = !showEditPanel },
               tag = "viewer_bar_edit",
-              modifier = Modifier.weight(1f),
+              modifier = Modifier.weight(1f).heightIn(min = toolbarMinHeight),
             )
             BottomToolbarItem(
               icon = { Icon(Icons.Outlined.TextSnippet, contentDescription = null, modifier = Modifier.size(22.dp)) },
@@ -1038,7 +1098,7 @@ fun DocumentViewerScreen(
               active = false,
               onClick = { onOcrClick(safeIndex) },
               tag = "viewer_bar_ocr",
-              modifier = Modifier.weight(1.15f),
+              modifier = Modifier.weight(1.15f).heightIn(min = toolbarMinHeight),
             )
             BottomToolbarItem(
               icon = { Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(21.dp)) },
@@ -1047,7 +1107,7 @@ fun DocumentViewerScreen(
               active = false,
               onClick = onShareClick,
               tag = "viewer_bar_share",
-              modifier = Modifier.weight(1f),
+              modifier = Modifier.weight(1f).heightIn(min = toolbarMinHeight),
             )
             BottomToolbarItem(
               icon = { Icon(Icons.Outlined.PictureAsPdf, contentDescription = null, modifier = Modifier.size(22.dp)) },
@@ -1056,7 +1116,7 @@ fun DocumentViewerScreen(
               active = false,
               onClick = onSavePdfClick,
               tag = "viewer_bar_save_pdf",
-              modifier = Modifier.weight(1f),
+              modifier = Modifier.weight(1f).heightIn(min = toolbarMinHeight),
             )
           }
         }
@@ -1066,6 +1126,34 @@ fun DocumentViewerScreen(
     Column(
       modifier = Modifier.fillMaxSize().padding(innerPadding).background(viewerBg),
     ) {
+      // Compact tappable indicator when Inspection Mode is active
+      if (inspectionMode) {
+        Surface(
+          onClick = onOpenSettingsFromIndicator,
+          color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+          modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("viewer_inspection_mode_indicator"),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Outlined.TouchApp,
+              contentDescription = stringResource(R.string.inspection_mode_indicator_cd),
+              tint = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.size(18.dp),
+            )
+            Text(
+              text = stringResource(R.string.inspection_mode_indicator),
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.onPrimaryContainer,
+              modifier = Modifier.weight(1f),
+            )
+          }
+        }
+      }
       // Glare warning banner (warning only — never blocks)
       if (currentPage != null && currentPage.hasGlareWarning) {
         Surface(
@@ -1685,6 +1773,113 @@ fun DocumentViewerScreen(
         }
       }
     }
+  }
+
+  // «آخر العمليات» dialog showing up to 5 reversible actions
+  if (showUndoHistoryDialog) {
+    AlertDialog(
+      onDismissRequest = { showUndoHistoryDialog = false },
+      icon = {
+        Icon(
+          imageVector = Icons.Outlined.History,
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.primary,
+        )
+      },
+      title = {
+        Text(
+          text = stringResource(R.string.undo_history_dialog_title),
+          style = MaterialTheme.typography.titleLarge,
+        )
+      },
+      text = {
+        Column(
+          modifier = Modifier.fillMaxWidth().testTag("viewer_undo_history_dialog"),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Text(
+            text = stringResource(R.string.undo_history_dialog_subtitle),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          if (undoHistory.isEmpty()) {
+            Surface(
+              shape = RoundedCornerShape(14.dp),
+              color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+              modifier = Modifier.fillMaxWidth().testTag("viewer_undo_history_empty"),
+            ) {
+              Text(
+                text = stringResource(R.string.undo_history_empty),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
+              )
+            }
+          } else {
+            undoHistory.forEachIndexed { idx, entry ->
+              Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)),
+                modifier = Modifier.fillMaxWidth().testTag("viewer_undo_row_$idx"),
+              ) {
+                Row(
+                  modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                  ) {
+                    Text(
+                      text = entry.labelText,
+                      style = MaterialTheme.typography.bodyMedium,
+                      fontWeight = FontWeight.SemiBold,
+                      color = MaterialTheme.colorScheme.onSurface,
+                      maxLines = 2,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                      text = ArabicUtils.formatRelativeTime(entry.createdAtMs),
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                  TextButton(
+                    onClick = {
+                      showUndoHistoryDialog = false
+                      onUndoActionClick(entry.id)
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("viewer_undo_item_$idx"),
+                  ) {
+                    Icon(
+                      imageVector = Icons.AutoMirrored.Rounded.Undo,
+                      contentDescription = null,
+                      modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                      text = stringResource(R.string.undo_action),
+                      fontWeight = FontWeight.Bold,
+                    )
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      confirmButton = {
+        TextButton(
+          onClick = { showUndoHistoryDialog = false },
+          modifier = Modifier.heightIn(min = 48.dp).testTag("viewer_undo_history_close_button"),
+        ) {
+          Text(stringResource(R.string.close))
+        }
+      },
+    )
   }
 }
 

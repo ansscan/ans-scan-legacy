@@ -88,8 +88,11 @@ import com.example.model.EraseStroke
 import com.example.model.ExportResolution
 import com.example.model.FilledInspectionRecord
 import com.example.model.FolderTemplate
+import com.example.model.HelpTopicId
 import com.example.model.InspectionFieldKey
 import com.example.model.InspectionTemplate
+import com.example.model.UndoActionEntry
+import com.example.model.UndoActionKind
 import com.example.model.LastWorkAction
 import com.example.model.LastWorkRecord
 import com.example.model.LongImageExportResult
@@ -186,6 +189,7 @@ sealed interface AppScreen {
   data object MergeSplit : AppScreen
   data class PageNote(val pageIndex: Int = 0) : AppScreen
   data object CameraAutoLaunch : AppScreen
+  data object Help : AppScreen
 }
 
 data class BackupUiState(
@@ -249,6 +253,7 @@ data class ActiveDraft(
 data class SnackbarEvent(
   val message: String,
   val sharePayload: PendingShare? = null,
+  val undoEntryId: String? = null,
 )
 
 data class SafSaveRequest(
@@ -408,6 +413,8 @@ data class ScannerAppState(
   val defaultCompressBytes: Long? = null,
   val defaultPageOrientation: PageOrientation = PageOrientation.PORTRAIT,
   val spaceWarningInfo: SpaceWarningInfo? = null,
+  val undoHistory: List<UndoActionEntry> = emptyList(),
+  val inspectionMode: Boolean = false,
 ) {
   fun isEffectivelyLocked(doc: ScannedDocument): Boolean =
     doc.isLocked && doc.id !in sessionUnlockedDocIds
@@ -532,6 +539,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
   private var pendingOpenBgJobId: String? = null
   private val initialOpenOnCamera = scanBehaviorPreferences.isOpenOnCameraEnabled()
   private val initialDefaultFolder = scanBehaviorPreferences.getDefaultFolder()
+  private val initialInspectionMode = scanBehaviorPreferences.isInspectionModeEnabled()
   private val scannerDefaultsPreferences = com.example.data.ScannerDefaultsPreferences(appContext)
   private var tesseractReleaseJob: Job? = null
 
@@ -725,6 +733,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         defaultCompressBytes = scannerDefaultsPreferences.getDefaultCompressTargetBytes(),
         defaultPageOrientation = scannerDefaultsPreferences.getDefaultPageOrientation(),
         bgJobProgress = BackgroundJobCoordinator.activeProgress.value,
+        inspectionMode = initialInspectionMode,
       )
     )
   val state: StateFlow<ScannerAppState> = _state.asStateFlow()
@@ -1202,6 +1211,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
       it.copy(
         activeDraft = ActiveDraft(document = doc, isNewDocument = false, hasUnsavedChanges = false),
         screen = AppScreen.DocumentViewer(initialPageIndex.coerceIn(0, (doc.pages.size - 1).coerceAtLeast(0))),
+        undoHistory = emptyList(),
       )
     }
   }
@@ -1765,6 +1775,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
           activeDraft = ActiveDraft(document = draftDoc, isNewDocument = true, hasUnsavedChanges = true),
           screen = AppScreen.DocumentViewer(0),
           showReviewBatchBar = true,
+          undoHistory = emptyList(),
         )
       }
       if (_state.value.afterScanAction == AfterScanAction.CONTINUE_SCANNING && pages.size < MAX_DOCUMENT_PAGES) {
@@ -2039,6 +2050,18 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
   }
 
   fun applyFilterToDocument(filter: ScanFilter) {
+    val currentDraft = _state.value.activeDraft ?: return
+    val prevDoc = currentDraft.document
+    val filterLabel = appContext.getString(filter.labelRes)
+    val entry =
+      UndoActionEntry(
+        id = UUID.randomUUID().toString(),
+        docId = prevDoc.id,
+        kind = UndoActionKind.FILTER_DOCUMENT,
+        labelText = appContext.getString(R.string.undo_label_filter_doc, filterLabel),
+        previousDocument = prevDoc,
+        restorePageIndex = currentViewerPageIndex(),
+      )
     _state.update { current ->
       val draft = current.activeDraft ?: return@update current
       val clearedOverrides = draft.document.pages.map { it.copy(filterOverride = null) }
@@ -2047,12 +2070,32 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
           draft.copy(
             document = draft.document.copy(filter = filter, pages = clearedOverrides),
             hasUnsavedChanges = true,
-          )
+          ),
+        undoHistory = (listOf(entry) + current.undoHistory.filter { it.docId == prevDoc.id }).take(MAX_UNDO_HISTORY),
       )
     }
+    emitSnackbar(
+      message = appContext.getString(R.string.undo_msg_filter_doc, filterLabel),
+      undoEntryId = entry.id,
+    )
   }
 
   fun applyFilterToPage(pageIndex: Int, filter: ScanFilter?) {
+    val currentDraft = _state.value.activeDraft ?: return
+    if (pageIndex !in currentDraft.document.pages.indices) return
+    val prevDoc = currentDraft.document
+    val filterLabel =
+      if (filter != null) appContext.getString(filter.labelRes)
+      else appContext.getString(R.string.saved_defaults_orient_auto)
+    val entry =
+      UndoActionEntry(
+        id = UUID.randomUUID().toString(),
+        docId = prevDoc.id,
+        kind = UndoActionKind.FILTER_PAGE,
+        labelText = appContext.getString(R.string.undo_label_filter_page, pageIndex + 1, filterLabel),
+        previousDocument = prevDoc,
+        restorePageIndex = pageIndex,
+      )
     _state.update { current ->
       val draft = current.activeDraft ?: return@update current
       if (pageIndex !in draft.document.pages.indices) return@update current
@@ -2065,12 +2108,33 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
           draft.copy(
             document = draft.document.copy(pages = pages),
             hasUnsavedChanges = true,
-          )
+          ),
+        undoHistory = (listOf(entry) + current.undoHistory.filter { it.docId == prevDoc.id }).take(MAX_UNDO_HISTORY),
       )
     }
+    val msg =
+      if (filter != null) appContext.getString(R.string.undo_msg_filter_page, filterLabel, pageIndex + 1)
+      else appContext.getString(R.string.undo_msg_filter_page_default, pageIndex + 1)
+    emitSnackbar(message = msg, undoEntryId = entry.id)
   }
 
   fun rotatePage(pageIndex: Int, deltaDegrees: Int) {
+    val currentDraft = _state.value.activeDraft ?: return
+    if (pageIndex !in currentDraft.document.pages.indices) return
+    val prevDoc = currentDraft.document
+    val dirLabel =
+      appContext.getString(
+        if (deltaDegrees >= 0) R.string.undo_label_rotate_right else R.string.undo_label_rotate_left
+      )
+    val entry =
+      UndoActionEntry(
+        id = UUID.randomUUID().toString(),
+        docId = prevDoc.id,
+        kind = UndoActionKind.ROTATE_PAGE,
+        labelText = appContext.getString(R.string.undo_label_rotate_page, pageIndex + 1, dirLabel),
+        previousDocument = prevDoc,
+        restorePageIndex = pageIndex,
+      )
     _state.update { current ->
       val draft = current.activeDraft ?: return@update current
       if (pageIndex !in draft.document.pages.indices) return@update current
@@ -2085,9 +2149,14 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
           draft.copy(
             document = draft.document.copy(pages = pages),
             hasUnsavedChanges = true,
-          )
+          ),
+        undoHistory = (listOf(entry) + current.undoHistory.filter { it.docId == prevDoc.id }).take(MAX_UNDO_HISTORY),
       )
     }
+    emitSnackbar(
+      message = appContext.getString(R.string.undo_msg_rotate_page, pageIndex + 1),
+      undoEntryId = entry.id,
+    )
   }
 
   fun movePage(pageIndex: Int, deltaIndex: Int) {
@@ -2203,6 +2272,18 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
   }
 
   fun deletePage(pageIndex: Int) {
+    val currentDraft = _state.value.activeDraft ?: return
+    if (pageIndex !in currentDraft.document.pages.indices) return
+    val prevDoc = currentDraft.document
+    val entry =
+      UndoActionEntry(
+        id = UUID.randomUUID().toString(),
+        docId = prevDoc.id,
+        kind = UndoActionKind.DELETE_PAGE,
+        labelText = appContext.getString(R.string.undo_label_delete_page, pageIndex + 1),
+        previousDocument = prevDoc,
+        restorePageIndex = pageIndex,
+      )
     _state.update { current ->
       val draft = current.activeDraft ?: return@update current
       if (pageIndex !in draft.document.pages.indices) return@update current
@@ -2216,8 +2297,13 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
             document = draft.document.copy(pages = mutable),
             hasUnsavedChanges = true,
           ),
+        undoHistory = (listOf(entry) + current.undoHistory.filter { it.docId == prevDoc.id }).take(MAX_UNDO_HISTORY),
       )
     }
+    emitSnackbar(
+      message = appContext.getString(R.string.undo_msg_delete_page, pageIndex + 1),
+      undoEntryId = entry.id,
+    )
   }
 
   fun saveActiveDraftAndExit(overrideName: String? = null) {
@@ -2230,6 +2316,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
             activeDraft = null,
             screen = AppScreen.MainTabs,
             sessionUnlockedDocIds = emptySet(),
+            undoHistory = emptyList(),
           )
         }
         return@launch
@@ -2246,6 +2333,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
           sessionUnlockedDocIds = emptySet(),
           showReviewBatchBar = false,
           retakePageIndex = null,
+          undoHistory = emptyList(),
         )
       }
       emitSnackbar(appContext.getString(R.string.document_saved_message))
@@ -2265,6 +2353,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
           sessionUnlockedDocIds = emptySet(),
           showReviewBatchBar = false,
           retakePageIndex = null,
+          undoHistory = emptyList(),
         )
       }
     }
@@ -4514,6 +4603,18 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
             emitSnackbar(appContext.getString(R.string.erase_apply_error))
             return@launch
           }
+          val prevDoc = _state.value.activeDraft?.document
+          val undoEntry =
+            prevDoc?.let { doc ->
+              UndoActionEntry(
+                id = UUID.randomUUID().toString(),
+                docId = doc.id,
+                kind = UndoActionKind.SMART_ERASE,
+                labelText = appContext.getString(R.string.undo_label_smart_erase, pageIndex + 1),
+                previousDocument = doc,
+                restorePageIndex = pageIndex,
+              )
+            }
           _state.update { current ->
             val currentDraft = current.activeDraft ?: return@update current.copy(isBusy = false)
             val pages =
@@ -4533,6 +4634,12 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                   )
                 } else p
               }
+            val nextHistory =
+              if (undoEntry != null) {
+                (listOf(undoEntry) + current.undoHistory.filter { it.docId == undoEntry.docId }).take(MAX_UNDO_HISTORY)
+              } else {
+                current.undoHistory
+              }
             current.copy(
               isBusy = false,
               screen = AppScreen.DocumentViewer(pageIndex),
@@ -4541,9 +4648,13 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                   document = currentDraft.document.copy(pages = pages),
                   hasUnsavedChanges = true,
                 ),
+              undoHistory = nextHistory,
             )
           }
-          emitSnackbar(appContext.getString(R.string.erase_applied_message))
+          emitSnackbar(
+            message = appContext.getString(R.string.undo_msg_smart_erase, pageIndex + 1),
+            undoEntryId = undoEntry?.id,
+          )
         }
         0 -> {
           _state.update { it.copy(isBusy = false) }
@@ -7644,8 +7755,12 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     }
   }
 
-  private fun emitSnackbar(message: String, sharePayload: PendingShare? = null) {
-    _snackbarEvents.tryEmit(SnackbarEvent(message, sharePayload))
+  private fun emitSnackbar(
+    message: String,
+    sharePayload: PendingShare? = null,
+    undoEntryId: String? = null,
+  ) {
+    _snackbarEvents.tryEmit(SnackbarEvent(message, sharePayload, undoEntryId))
   }
 
   // ---- 1) Duplicates («كشف المكرر») ----
@@ -8310,6 +8425,20 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
   ) {
     val draft = _state.value.activeDraft ?: return
     val targetPage = draft.document.pages.getOrNull(pageIndex) ?: return
+    val prevDoc = draft.document
+    val undoEntry =
+      UndoActionEntry(
+        id = UUID.randomUUID().toString(),
+        docId = prevDoc.id,
+        kind = UndoActionKind.PAGE_NOTE,
+        labelText =
+          appContext.getString(
+            if (note != null) R.string.undo_label_note_saved else R.string.undo_label_note_removed,
+            pageIndex + 1,
+          ),
+        previousDocument = prevDoc,
+        restorePageIndex = pageIndex,
+      )
     ImageProcessor.evictFile(pageFile(draft.document.id, targetPage.fileName))
 
     var shouldPersist = false
@@ -8335,6 +8464,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
             hasUnsavedChanges = if (curDraft.isNewDocument) true else curDraft.hasUnsavedChanges,
           ),
         screen = AppScreen.DocumentViewer(pageIndex),
+        undoHistory = (listOf(undoEntry) + current.undoHistory.filter { it.docId == prevDoc.id }).take(MAX_UNDO_HISTORY),
       )
     }
 
@@ -8342,7 +8472,14 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
       persistLibrary()
     }
     recordLastWork(draft.document.id, draft.document.name, LastWorkAction.EDIT, draft.document.pageCount)
-    emitSnackbar(appContext.getString(snackbarRes))
+    emitSnackbar(
+      message =
+        appContext.getString(
+          if (note != null) R.string.undo_msg_page_note_saved else R.string.undo_msg_page_note_removed,
+          pageIndex + 1,
+        ),
+      undoEntryId = undoEntry.id,
+    )
   }
 
   // ---- Batch: Save via System Picker («احفظ في…»: CreateDocument & OpenDocumentTree) ----
@@ -9166,6 +9303,151 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         _directShareEvents.emit(PendingShare.Pdf(paths.first(), result.outputFiles.first().docName))
       } else {
         _directShareEvents.emit(PendingShare.PdfList(paths, result.operationLabel))
+      }
+    }
+  }
+
+  // ---- Usability batch: Help screen, Real Undo History, Inspection Mode ----
+
+  private val MAX_UNDO_HISTORY = 5
+
+  private fun currentViewerPageIndex(): Int {
+    val s = _state.value.screen
+    return if (s is AppScreen.DocumentViewer) s.pageIndex else 0
+  }
+
+  fun isUndoEntryReversible(entry: UndoActionEntry): Boolean {
+    if (!entry.isReversible) return false
+    val active = _state.value.activeDraft ?: return false
+    if (active.document.id != entry.docId) return false
+    return entry.previousDocument.pages.all { page ->
+      pageFile(entry.docId, page.fileName).exists()
+    }
+  }
+
+  fun reversibleUndoHistoryForActiveDraft(): List<UndoActionEntry> {
+    val activeDocId = _state.value.activeDraft?.document?.id ?: return emptyList()
+    return _state.value.undoHistory
+      .filter { it.docId == activeDocId && isUndoEntryReversible(it) }
+      .take(MAX_UNDO_HISTORY)
+  }
+
+  fun undoDraftAction(entryId: String) {
+    val currentState = _state.value
+    val activeDraft = currentState.activeDraft ?: return
+    val idx = currentState.undoHistory.indexOfFirst { it.id == entryId && it.docId == activeDraft.document.id }
+    if (idx < 0) return
+    val entry = currentState.undoHistory[idx]
+    if (!isUndoEntryReversible(entry)) {
+      _state.update { it.copy(undoHistory = it.undoHistory.filterNot { item -> item.id == entryId }) }
+      emitSnackbar(appContext.getString(R.string.undo_unavailable_snackbar))
+      return
+    }
+
+    val restoredDoc = entry.previousDocument
+    // Evict cached bitmaps for affected files so thumbnails and viewer refresh immediately
+    (activeDraft.document.pages + restoredDoc.pages).forEach { p ->
+      ImageProcessor.evictFile(pageFile(restoredDoc.id, p.fileName))
+    }
+
+    val shouldPersist = !activeDraft.isNewDocument
+    val targetPageIndex = entry.restorePageIndex.coerceIn(0, (restoredDoc.pages.size - 1).coerceAtLeast(0))
+    val remainingHistory = currentState.undoHistory.drop(idx + 1).filter { it.docId == restoredDoc.id }
+
+    _state.update { cur ->
+      val curDraft = cur.activeDraft ?: return@update cur
+      if (curDraft.document.id != restoredDoc.id) return@update cur
+      val updatedDocs =
+        if (shouldPersist) cur.documents.map { if (it.id == restoredDoc.id) restoredDoc else it }
+        else cur.documents
+      cur.copy(
+        documents = updatedDocs,
+        activeDraft =
+          curDraft.copy(
+            document = restoredDoc,
+            hasUnsavedChanges = true,
+          ),
+        screen = AppScreen.DocumentViewer(targetPageIndex),
+        undoHistory = remainingHistory,
+      )
+    }
+
+    if (shouldPersist) {
+      persistLibrary()
+    }
+    emitSnackbar(appContext.getString(R.string.undo_done_snackbar))
+  }
+
+  fun setInspectionModeEnabled(enabled: Boolean) {
+    scanBehaviorPreferences.setInspectionModeEnabled(enabled)
+    _state.update { it.copy(inspectionMode = enabled) }
+  }
+
+  fun openSettingsTabFromIndicator() {
+    _state.update { it.copy(screen = AppScreen.MainTabs, currentTab = MainTab.ME) }
+  }
+
+  fun openHelpScreen() {
+    _state.update { it.copy(screen = AppScreen.Help) }
+  }
+
+  fun closeHelpScreen() {
+    _state.update { it.copy(screen = AppScreen.MainTabs) }
+  }
+
+  fun tryHelpTopic(topic: HelpTopicId, onStartScan: () -> Unit) {
+    val latestUnlocked =
+      _state.value.activeDocuments
+        .filterNot { _state.value.isEffectivelyLocked(it) || it.pages.isEmpty() }
+        .maxByOrNull { it.createdAt }
+    when (topic) {
+      HelpTopicId.SCAN -> {
+        _state.update { it.copy(screen = AppScreen.MainTabs, currentTab = MainTab.HOME) }
+        onStartScan()
+      }
+      HelpTopicId.FILTERS -> {
+        if (latestUnlocked != null) {
+          openDocument(latestUnlocked, 0)
+        } else {
+          _state.update { it.copy(screen = AppScreen.MainTabs, currentTab = MainTab.HOME) }
+          emitSnackbar(appContext.getString(R.string.help_no_doc_yet_toast))
+        }
+      }
+      HelpTopicId.OCR -> {
+        if (latestUnlocked != null) {
+          openDocument(latestUnlocked, 0)
+          openOcrScreen(0)
+        } else {
+          _state.update { it.copy(screen = AppScreen.MainTabs, currentTab = MainTab.HOME) }
+          emitSnackbar(appContext.getString(R.string.help_no_doc_yet_toast))
+        }
+      }
+      HelpTopicId.EXPORT -> {
+        if (latestUnlocked != null) {
+          _state.update { it.copy(screen = AppScreen.MainTabs, currentTab = MainTab.HOME) }
+          openShareSheet(latestUnlocked)
+        } else {
+          _state.update { it.copy(screen = AppScreen.MainTabs, currentTab = MainTab.HOME) }
+          emitSnackbar(appContext.getString(R.string.help_no_doc_yet_toast))
+        }
+      }
+      HelpTopicId.CASE_BUNDLE -> openCaseBundle()
+      HelpTopicId.CORRESPONDENCE -> openCorrespondenceTracker()
+      HelpTopicId.INSPECTION_TEMPLATES -> openInspectionTemplates()
+      HelpTopicId.STAMPS -> openStampLibraryFromHome()
+      HelpTopicId.DUPLICATES -> openDuplicatesScreen()
+      HelpTopicId.ZIP -> {
+        _state.update { it.copy(screen = AppScreen.MainTabs, currentTab = MainTab.FILES) }
+        emitSnackbar(appContext.getString(R.string.help_zip_hint_toast))
+      }
+      HelpTopicId.COMPRESS -> {
+        if (latestUnlocked != null) {
+          _state.update { it.copy(screen = AppScreen.MainTabs, currentTab = MainTab.HOME) }
+          openCompressToSizeDialog(latestUnlocked)
+        } else {
+          _state.update { it.copy(screen = AppScreen.MainTabs, currentTab = MainTab.HOME) }
+          emitSnackbar(appContext.getString(R.string.help_no_doc_yet_toast))
+        }
       }
     }
   }

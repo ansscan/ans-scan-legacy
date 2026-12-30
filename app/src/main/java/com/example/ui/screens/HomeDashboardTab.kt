@@ -63,9 +63,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.FolderSpecial
+import androidx.compose.material.icons.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -103,6 +105,8 @@ fun HomeDashboardTab(
   onInspectionTemplatesClick: () -> Unit,
   onDuplicatesClick: () -> Unit,
   onMergeSplitClick: () -> Unit,
+  onHelpClick: () -> Unit,
+  onQuickScanContinueClick: () -> Unit,
   onOpenDocumentByIdClick: (String) -> Unit,
   onChangeDefaultFolderClick: () -> Unit,
   onOpenAppSettingsClick: () -> Unit,
@@ -181,6 +185,37 @@ fun HomeDashboardTab(
                 }
               }
             }
+          }
+        }
+      }
+
+      // Quick one-handed «صوّر وكمّل» bar when Inspection Mode is on
+      if (state.inspectionMode) {
+        item(key = "home_inspection_quick_scan") {
+          Button(
+            onClick = onQuickScanContinueClick,
+            shape = RoundedCornerShape(18.dp),
+            colors =
+              ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+              ),
+            modifier =
+              Modifier.fillMaxWidth()
+                .height(60.dp)
+                .testTag("home_inspection_quick_scan_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.CameraAlt,
+              contentDescription = null,
+              modifier = Modifier.size(24.dp),
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(
+              text = stringResource(R.string.inspection_quick_scan_continue),
+              style = MaterialTheme.typography.titleMedium,
+              fontWeight = FontWeight.Bold,
+            )
           }
         }
       }
@@ -498,6 +533,17 @@ fun HomeDashboardTab(
               bgColor = Color(0x2460A5FA),
               onClick = onMergeSplitClick,
               tag = "home_tool_merge_split",
+              inspectionMode = state.inspectionMode,
+              modifier = Modifier.weight(1f),
+            )
+            HomeToolCard(
+              icon = Icons.Outlined.HelpOutline,
+              label = stringResource(R.string.help_home_entry_label),
+              tint = Color(0xFF2DD4BF),
+              bgColor = Color(0x242DD4BF),
+              onClick = onHelpClick,
+              tag = "home_tool_help",
+              inspectionMode = state.inspectionMode,
               modifier = Modifier.weight(1f),
             )
           }
@@ -596,6 +642,7 @@ private fun HomeToolCard(
   bgColor: Color,
   onClick: () -> Unit,
   tag: String,
+  inspectionMode: Boolean = false,
   modifier: Modifier = Modifier,
 ) {
   Surface(
@@ -603,7 +650,7 @@ private fun HomeToolCard(
     shape = RoundedCornerShape(20.dp),
     color = MaterialTheme.colorScheme.surface,
     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
-    modifier = modifier.height(104.dp).testTag(tag),
+    modifier = modifier.height(if (inspectionMode) 118.dp else 104.dp).testTag(tag),
   ) {
     Column(
       modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 12.dp),

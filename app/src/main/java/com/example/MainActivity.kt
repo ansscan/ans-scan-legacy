@@ -56,11 +56,13 @@ import androidx.compose.material.icons.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderCopy
 import androidx.compose.material.icons.outlined.FolderZip
+import androidx.compose.material.icons.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LibraryBooks
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CameraAlt
@@ -101,11 +103,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -172,6 +176,7 @@ import com.example.ui.screens.DocumentViewerScreen
 import com.example.ui.screens.DuplicatesScreen
 import com.example.ui.screens.FilesTab
 import com.example.ui.screens.FolderTemplatesScreen
+import com.example.ui.screens.HelpScreen
 import com.example.ui.screens.HomeDashboardTab
 import com.example.ui.screens.IdCardScreen
 import com.example.ui.screens.InspectionDictionaryScreen
@@ -307,21 +312,32 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
   var askedNotificationPerm by remember { mutableStateOf(false) }
 
   val shareLabel = stringResource(R.string.share)
+  val undoLabel = stringResource(R.string.undo_action)
 
-  // Snackbar events (including «مشاركة» action)
+  // Snackbar events (including «مشاركة» and «تراجع» actions)
   LaunchedEffect(viewModel) {
     viewModel.snackbarEvents.collect { event ->
+      val actionLabel =
+        when {
+          event.undoEntryId != null -> undoLabel
+          event.sharePayload != null -> shareLabel
+          else -> null
+        }
       val result =
         snackbarHostState.showSnackbar(
           message = event.message,
-          actionLabel = if (event.sharePayload != null) shareLabel else null,
+          actionLabel = actionLabel,
           duration =
-            if (event.sharePayload != null) SnackbarDuration.Long else SnackbarDuration.Short,
+            if (actionLabel != null) SnackbarDuration.Long else SnackbarDuration.Short,
         )
-      if (result == SnackbarResult.ActionPerformed && event.sharePayload != null) {
-        val launched = launchShareIntent(context, event.sharePayload)
-        if (!launched) {
-          snackbarHostState.showSnackbar(context.getString(R.string.share_error_no_app))
+      if (result == SnackbarResult.ActionPerformed) {
+        if (event.undoEntryId != null) {
+          viewModel.undoDraftAction(event.undoEntryId)
+        } else if (event.sharePayload != null) {
+          val launched = launchShareIntent(context, event.sharePayload)
+          if (!launched) {
+            snackbarHostState.showSnackbar(context.getString(R.string.share_error_no_app))
+          }
         }
       }
     }
@@ -871,14 +887,39 @@ private fun AnsScanScreenRouter(
   onOpenDialog: (ActiveDialog) -> Unit,
   onTriggerSaveDraft: (shareAfter: Boolean, buildPdfFirst: Boolean) -> Unit,
 ) {
+  val baseDensity = LocalDensity.current
+  val effectiveDensity =
+    remember(baseDensity, state.inspectionMode) {
+      if (state.inspectionMode) {
+        Density(
+          density = baseDensity.density,
+          fontScale = (baseDensity.fontScale * 1.14f).coerceAtMost(1.45f),
+        )
+      } else {
+        baseDensity
+      }
+    }
+  CompositionLocalProvider(LocalDensity provides effectiveDensity) {
   when (val screen = state.screen) {
       AppScreen.CameraAutoLaunch -> {
         CameraAutoLaunchScreen(
+          inspectionMode = state.inspectionMode,
           onOpenCameraClick = {
             val hasPerm =
               ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
                 PackageManager.PERMISSION_GRANTED
             if (hasPerm) {
+              startScanner(ScanLaunchMode.NEW_DOCUMENT)
+            } else {
+              onRequestCameraPermission("auto_launch")
+            }
+          },
+          onQuickScanContinueClick = {
+            val hasPerm =
+              ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                PackageManager.PERMISSION_GRANTED
+            if (hasPerm) {
+              viewModel.setAfterScanAction(com.example.model.AfterScanAction.CONTINUE_SCANNING)
               startScanner(ScanLaunchMode.NEW_DOCUMENT)
             } else {
               onRequestCameraPermission("auto_launch")
@@ -971,8 +1012,55 @@ private fun AnsScanScreenRouter(
                           MainTab.TOOLS -> stringResource(R.string.nav_tools)
                           MainTab.ME -> stringResource(R.string.nav_me)
                         },
-                      style = MaterialTheme.typography.headlineSmall,
+                      style =
+                        if (state.inspectionMode) MaterialTheme.typography.titleLarge
+                        else MaterialTheme.typography.headlineSmall,
                       color = MaterialTheme.colorScheme.onBackground,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                  }
+                },
+                actions = {
+                  if (state.inspectionMode) {
+                    Surface(
+                      onClick = viewModel::openSettingsTabFromIndicator,
+                      shape = RoundedCornerShape(999.dp),
+                      color = MaterialTheme.colorScheme.primaryContainer,
+                      modifier =
+                        Modifier.padding(end = 4.dp)
+                          .height(48.dp)
+                          .testTag("inspection_mode_indicator"),
+                    ) {
+                      Row(
+                        modifier = Modifier.padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                      ) {
+                        Icon(
+                          imageVector = Icons.Outlined.TouchApp,
+                          contentDescription = stringResource(R.string.inspection_mode_indicator_cd),
+                          tint = MaterialTheme.colorScheme.primary,
+                          modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                          text = stringResource(R.string.inspection_mode_indicator),
+                          style = MaterialTheme.typography.labelSmall,
+                          fontWeight = FontWeight.Bold,
+                          color = MaterialTheme.colorScheme.onPrimaryContainer,
+                          maxLines = 1,
+                        )
+                      }
+                    }
+                  }
+                  IconButton(
+                    onClick = viewModel::openHelpScreen,
+                    modifier = Modifier.testTag("top_bar_help_button"),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Outlined.HelpOutline,
+                      contentDescription = stringResource(R.string.help_screen_title),
+                      tint = MaterialTheme.colorScheme.onBackground,
                     )
                   }
                 },
@@ -1073,6 +1161,11 @@ private fun AnsScanScreenRouter(
                     onInspectionTemplatesClick = viewModel::openInspectionTemplates,
                     onDuplicatesClick = viewModel::openDuplicatesScreen,
                     onMergeSplitClick = viewModel::openMergeSplitScreen,
+                    onHelpClick = viewModel::openHelpScreen,
+                    onQuickScanContinueClick = {
+                      viewModel.setAfterScanAction(com.example.model.AfterScanAction.CONTINUE_SCANNING)
+                      startScanner(ScanLaunchMode.NEW_DOCUMENT)
+                    },
                     onOpenDocumentByIdClick = viewModel::openDocumentById,
                     onChangeDefaultFolderClick = { onOpenDialog(ActiveDialog.ChooseDefaultFolder) },
                     onOpenAppSettingsClick = { openAppSettings(context) },
@@ -1240,11 +1333,13 @@ private fun AnsScanScreenRouter(
                   biometricEnabled = state.biometricEnabled,
                   afterScanAction = state.afterScanAction,
                   openOnCamera = state.openOnCamera,
+                  inspectionMode = state.inspectionMode,
                   defaultFolder = state.defaultFolder,
                   autoNamingMode = state.autoNamingMode,
                   autoNamingDefaultType = state.autoNamingDefaultType,
                   onOpenDictionaryClick = viewModel::openInspectionDictionary,
                   onOpenBackupClick = viewModel::openBackupScreen,
+                  onOpenHelpClick = viewModel::openHelpScreen,
                   onBiometricToggle = viewModel::setBiometricUnlockEnabled,
                   onAfterScanActionChange = viewModel::setAfterScanAction,
                   onOpenOnCameraToggle = { enabled ->
@@ -1257,6 +1352,7 @@ private fun AnsScanScreenRouter(
                       onRequestCameraPermission("toggle_setting")
                     }
                   },
+                  onInspectionModeToggle = viewModel::setInspectionModeEnabled,
                   onChangeDefaultFolderClick = { onOpenDialog(ActiveDialog.ChooseDefaultFolder) },
                   onAutoNamingModeChange = viewModel::setAutoNamingMode,
                   onAutoNamingDefaultTypeChange = viewModel::setAutoNamingDefaultType,
@@ -1401,6 +1497,13 @@ private fun AnsScanScreenRouter(
             onCompressToSizeClick = { viewModel.openCompressToSizeDialog(draft.document) },
             onShareClick = { onTriggerSaveDraft(true, false) },
             onSavePdfClick = { onTriggerSaveDraft(true, true) },
+            undoHistory =
+              remember(state.undoHistory, draft.document.id) {
+                viewModel.reversibleUndoHistoryForActiveDraft()
+              },
+            inspectionMode = state.inspectionMode,
+            onUndoActionClick = viewModel::undoDraftAction,
+            onOpenSettingsFromIndicator = viewModel::openSettingsTabFromIndicator,
           )
         }
       }
@@ -1984,7 +2087,22 @@ private fun AnsScanScreenRouter(
           )
         }
       }
+
+      AppScreen.Help -> {
+        HelpScreen(
+          snackbarHostState = snackbarHostState,
+          inspectionMode = state.inspectionMode,
+          onBackClick = viewModel::closeHelpScreen,
+          onTryTopicClick = { topic ->
+            viewModel.tryHelpTopic(
+              topic = topic,
+              onStartScan = { startScanner(ScanLaunchMode.NEW_DOCUMENT) },
+            )
+          },
+        )
+      }
     }
+  }
 }
 
 @Composable
