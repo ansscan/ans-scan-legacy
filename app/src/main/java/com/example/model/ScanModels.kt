@@ -207,6 +207,10 @@ data class ScannedDocument(
   val ocrEngine: OcrEngine = OcrEngine.ON_DEVICE,
   val pages: List<ScannedPage> = emptyList(),
   val lock: DocumentLock? = null,
+  val tags: List<String> = emptyList(),
+  val isArchived: Boolean = false,
+  val archivedAtEpochMs: Long? = null,
+  val archivedByFolder: String? = null,
 ) {
   val pageCount: Int
     get() = pages.size
@@ -239,6 +243,7 @@ data class StorageStats(
   val libraryBytes: Long = 0L,
   val trashCount: Int = 0,
   val trashBytes: Long = 0L,
+  val archivedCount: Int = 0,
   val signaturesCount: Int = 0,
   val signaturesBytes: Long = 0L,
   val exportsBytes: Long = 0L,
@@ -610,3 +615,37 @@ data class FilledInspectionRecord(
   val updatedAt: Long = System.currentTimeMillis(),
 )
 
+// ---- Batch: Auto Naming, Tags, Folder Templates, Archive ----
+
+enum class AutoNamingMode(@param:StringRes val labelRes: Int) {
+  BY_TYPE_AND_DATE(R.string.auto_name_mode_type_date),
+  BY_FIRST_OCR_LINE(R.string.auto_name_mode_ocr_line),
+  BY_ENTITY_AND_NUMBER(R.string.auto_name_mode_entity_number),
+  ASK_EVERY_TIME(R.string.auto_name_mode_ask);
+
+  companion object {
+    fun fromKey(key: String?): AutoNamingMode =
+      entries.firstOrNull { it.name.equals(key, ignoreCase = true) } ?: BY_TYPE_AND_DATE
+  }
+}
+
+data class TagInfo(
+  val name: String,
+  val documentCount: Int,
+)
+
+data class FolderTemplate(
+  val id: String,
+  val name: String,
+  val paths: List<String>,
+  val createdAt: Long = System.currentTimeMillis(),
+)
+
+data class ArchivedFolderEntry(
+  val path: String,
+  val subPaths: List<String> = emptyList(),
+  val archivedAtEpochMs: Long = System.currentTimeMillis(),
+) {
+  val allPaths: List<String>
+    get() = (listOf(path) + subPaths).distinct()
+}

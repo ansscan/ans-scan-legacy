@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -24,7 +26,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -33,7 +37,9 @@ import androidx.compose.material.icons.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.FindInPage
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.FolderCopy
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.LocalOffer
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.PhotoLibrary
@@ -81,9 +87,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.DocumentTextSearchResult
+import com.example.data.FolderPathHelper
 import com.example.data.FullTextSearchHelper
 import com.example.data.PageTextHit
 import com.example.model.ScannedDocument
+import com.example.model.TagInfo
 import com.example.ui.FtsOcrProgressState
 import com.example.ui.ScannerAppState
 import com.example.ui.components.AsyncPageThumbnail
@@ -100,30 +108,41 @@ fun FilesTab(
   onCancelFtsOcrClick: () -> Unit,
   onSelectFolder: (String?) -> Unit,
   onCreateFolderClick: () -> Unit,
+  onCreateSubfolderClick: (String) -> Unit,
+  onApplyTemplateInFolderClick: (String) -> Unit,
+  onSaveFolderSubtreeTemplateClick: (String) -> Unit,
   onRenameFolderClick: (String) -> Unit,
+  onArchiveFolderClick: (String) -> Unit,
   onDeleteFolderClick: (String) -> Unit,
+  onSelectTagFilter: (String?) -> Unit,
+  onOpenTagsManagerClick: () -> Unit,
   onScanClick: () -> Unit,
   onImportImagesClick: () -> Unit,
   onDocumentClick: (ScannedDocument) -> Unit,
   onOpenDocumentAtPage: (ScannedDocument, Int) -> Unit,
   onToggleSelection: (String) -> Unit,
   onRenameDocumentClick: (ScannedDocument) -> Unit,
+  onTagsDocumentClick: (ScannedDocument) -> Unit,
   onMoveDocumentClick: (ScannedDocument) -> Unit,
+  onArchiveDocumentClick: (ScannedDocument) -> Unit,
   onShareDocumentClick: (ScannedDocument) -> Unit,
   onLockToggleDocumentClick: (ScannedDocument) -> Unit,
   onDeleteDocumentClick: (ScannedDocument) -> Unit,
+  archivedCount: Int,
+  onOpenArchiveClick: () -> Unit,
   trashCount: Int,
   onOpenTrashClick: () -> Unit,
 ) {
   val docs = state.visibleDocuments
+  val activeDocs = state.activeDocuments
   val selectionMode = state.isSelectionMode
   val isTextMode = state.isTextSearchMode
 
   val ftsSummary =
-    remember(state.documents, state.sessionUnlockedDocIds, state.searchQuery, isTextMode) {
+    remember(activeDocs, state.sessionUnlockedDocIds, state.searchQuery, isTextMode) {
       if (isTextMode) {
         FullTextSearchHelper.searchLibrary(
-          documents = state.documents,
+          documents = activeDocs,
           sessionUnlockedDocIds = state.sessionUnlockedDocIds,
           rawQuery = state.searchQuery,
         )
@@ -207,7 +226,7 @@ fun FilesTab(
 
       if (isTextMode && ftsSummary != null) {
         FullTextSearchContent(
-          hasAnyDocuments = state.documents.isNotEmpty(),
+          hasAnyDocuments = activeDocs.isNotEmpty(),
           query = state.searchQuery,
           summary = ftsSummary,
           ocrProgress = state.ftsOcrProgress,
@@ -217,14 +236,27 @@ fun FilesTab(
           onScanClick = onScanClick,
         )
       } else {
-        // Folders row
+        // Nested folders row
         FilesFoldersRow(
           folders = state.folders,
+          activeDocuments = activeDocs,
           selectedFolder = state.selectedFolder,
           onSelectFolder = onSelectFolder,
           onCreateFolderClick = onCreateFolderClick,
+          onCreateSubfolderClick = onCreateSubfolderClick,
+          onApplyTemplateInFolderClick = onApplyTemplateInFolderClick,
+          onSaveFolderSubtreeTemplateClick = onSaveFolderSubtreeTemplateClick,
           onRenameFolderClick = onRenameFolderClick,
+          onArchiveFolderClick = onArchiveFolderClick,
           onDeleteFolderClick = onDeleteFolderClick,
+        )
+
+        // Tag filter row
+        FilesTagFilterRow(
+          tags = state.allTags,
+          selectedTag = state.selectedTag,
+          onSelectTag = onSelectTagFilter,
+          onOpenTagsManagerClick = onOpenTagsManagerClick,
         )
 
         if (!state.isLoadingLibrary && docs.isEmpty()) {
@@ -233,12 +265,20 @@ fun FilesTab(
               FilesEmptyState(
                 hasSearch = state.searchQuery.isNotBlank(),
                 hasFolderFilter = state.selectedFolder != null,
+                hasTagFilter = state.selectedTag != null,
                 onScanClick = onScanClick,
                 onImportImagesClick = onImportImagesClick,
               )
             }
-            if (state.searchQuery.isBlank() && state.selectedFolder == null) {
-              Box(modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 96.dp)) {
+            if (state.searchQuery.isBlank() && state.selectedFolder == null && state.selectedTag == null) {
+              Column(
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 96.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+              ) {
+                ArchiveEntryCard(
+                  archivedCount = archivedCount,
+                  onClick = onOpenArchiveClick,
+                )
                 TrashEntryCard(
                   trashCount = trashCount,
                   onClick = onOpenTrashClick,
@@ -264,15 +304,24 @@ fun FilesTab(
                 },
                 onLongClick = { onToggleSelection(doc.id) },
                 onRenameClick = { onRenameDocumentClick(doc) },
+                onTagsClick = { onTagsDocumentClick(doc) },
                 onMoveClick = { onMoveDocumentClick(doc) },
+                onArchiveClick = { onArchiveDocumentClick(doc) },
                 onShareClick = { onShareDocumentClick(doc) },
                 onLockToggleClick = { onLockToggleDocumentClick(doc) },
                 onDeleteClick = { onDeleteDocumentClick(doc) },
               )
             }
 
-            item(key = "__trash_entry__") {
+            item(key = "__archive_entry__") {
               Spacer(modifier = Modifier.height(6.dp))
+              ArchiveEntryCard(
+                archivedCount = archivedCount,
+                onClick = onOpenArchiveClick,
+              )
+            }
+
+            item(key = "__trash_entry__") {
               TrashEntryCard(
                 trashCount = trashCount,
                 onClick = onOpenTrashClick,
@@ -650,133 +699,334 @@ private fun FtsEmptyStateBlock(
 @Composable
 private fun FilesFoldersRow(
   folders: List<String>,
+  activeDocuments: List<ScannedDocument>,
   selectedFolder: String?,
   onSelectFolder: (String?) -> Unit,
   onCreateFolderClick: () -> Unit,
+  onCreateSubfolderClick: (String) -> Unit,
+  onApplyTemplateInFolderClick: (String) -> Unit,
+  onSaveFolderSubtreeTemplateClick: (String) -> Unit,
   onRenameFolderClick: (String) -> Unit,
+  onArchiveFolderClick: (String) -> Unit,
   onDeleteFolderClick: (String) -> Unit,
 ) {
+  val childFolders =
+    remember(folders, selectedFolder) {
+      FolderPathHelper.directChildren(folders, selectedFolder)
+    }
+
   LazyRow(
-    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).testTag("folders_row"),
+    modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp).testTag("folders_row"),
     contentPadding = PaddingValues(horizontal = 16.dp),
     horizontalArrangement = Arrangement.spacedBy(8.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
-    item(key = "__all__") {
-      FilterChip(
-        selected = selectedFolder == null,
-        onClick = { onSelectFolder(null) },
-        label = { Text(stringResource(R.string.all_documents)) },
-        leadingIcon = {
-          Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-        },
-        colors =
-          FilterChipDefaults.filterChipColors(
-            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            selectedLeadingIconColor = MaterialTheme.colorScheme.primary,
-          ),
-        modifier = Modifier.height(48.dp).testTag("folder_chip_all"),
-      )
-    }
-
-    items(items = folders, key = { it }) { folderName ->
-      var showFolderMenu by remember { mutableStateOf(false) }
-      val isSelected = selectedFolder == folderName
-
-      Box {
-        Surface(
-          shape = RoundedCornerShape(12.dp),
-          color =
-            if (isSelected) MaterialTheme.colorScheme.primaryContainer
-            else MaterialTheme.colorScheme.surface,
-          border =
-            BorderStroke(
-              1.dp,
-              if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-              else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
+    if (selectedFolder == null) {
+      item(key = "__all__") {
+        FilterChip(
+          selected = true,
+          onClick = { onSelectFolder(null) },
+          label = { Text(stringResource(R.string.all_documents)) },
+          leadingIcon = {
+            Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+          },
+          colors =
+            FilterChipDefaults.filterChipColors(
+              selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+              selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+              selectedLeadingIconColor = MaterialTheme.colorScheme.primary,
             ),
-          modifier =
-            Modifier.height(48.dp)
-              .clip(RoundedCornerShape(12.dp))
-              .combinedClickable(
-                onClick = { onSelectFolder(folderName) },
-                onLongClick = { showFolderMenu = true },
-              ),
-        ) {
-          Row(
-            modifier = Modifier.padding(start = 12.dp, end = if (isSelected) 2.dp else 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-          ) {
+          modifier = Modifier.height(48.dp).testTag("folder_chip_all"),
+        )
+      }
+    } else {
+      item(key = "__up__") {
+        val parent = FolderPathHelper.parentOf(selectedFolder)
+        FilterChip(
+          selected = false,
+          onClick = { onSelectFolder(parent) },
+          label = { Text(stringResource(R.string.folder_up_parent)) },
+          leadingIcon = {
             Icon(
-              imageVector = Icons.Outlined.Folder,
+              Icons.AutoMirrored.Rounded.ArrowBack,
               contentDescription = null,
-              tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
               modifier = Modifier.size(18.dp),
             )
-            Text(
-              text = folderName,
-              style = MaterialTheme.typography.labelLarge,
-              color =
-                if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
-                else MaterialTheme.colorScheme.onSurface,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-            if (isSelected) {
-              IconButton(
-                onClick = { showFolderMenu = true },
-                modifier = Modifier.testTag("folder_options_button"),
-              ) {
-                Icon(
-                  imageVector = Icons.Rounded.MoreVert,
-                  contentDescription = stringResource(R.string.folder_options),
-                  modifier = Modifier.size(18.dp),
-                )
-              }
+          },
+          modifier = Modifier.height(48.dp).testTag("folder_chip_up_parent"),
+        )
+      }
+
+      item(key = "__current_folder__") {
+        val activeCount =
+          remember(activeDocuments, selectedFolder) {
+            activeDocuments.count { doc ->
+              val f = doc.folder
+              f != null && FolderPathHelper.isDescendantOrSelf(f, selectedFolder)
             }
           }
-        }
-
-        DropdownMenu(expanded = showFolderMenu, onDismissRequest = { showFolderMenu = false }) {
-          DropdownMenuItem(
-            text = { Text(stringResource(R.string.rename)) },
-            leadingIcon = { Icon(Icons.Outlined.DriveFileRenameOutline, contentDescription = null) },
-            onClick = {
-              showFolderMenu = false
-              onRenameFolderClick(folderName)
-            },
-          )
-          DropdownMenuItem(
-            text = { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) },
-            leadingIcon = {
-              Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error)
-            },
-            onClick = {
-              showFolderMenu = false
-              onDeleteFolderClick(folderName)
-            },
-          )
-        }
+        FolderChipItem(
+          folderPath = selectedFolder,
+          displayLabel = FolderPathHelper.displayBreadcrumb(selectedFolder),
+          activeDocCount = activeCount,
+          isSelected = true,
+          onSelect = { onSelectFolder(selectedFolder) },
+          onRenameClick = { onRenameFolderClick(selectedFolder) },
+          onCreateSubfolderClick = { onCreateSubfolderClick(selectedFolder) },
+          onApplyTemplateClick = { onApplyTemplateInFolderClick(selectedFolder) },
+          onSaveSubtreeTemplateClick = { onSaveFolderSubtreeTemplateClick(selectedFolder) },
+          onArchiveClick = { onArchiveFolderClick(selectedFolder) },
+          onDeleteClick = { onDeleteFolderClick(selectedFolder) },
+        )
       }
     }
 
-    item(key = "__add__") {
-      FilterChip(
-        selected = false,
-        onClick = onCreateFolderClick,
-        label = { Text(stringResource(R.string.new_folder)) },
-        leadingIcon = {
-          Icon(Icons.Outlined.CreateNewFolder, contentDescription = null, modifier = Modifier.size(18.dp))
-        },
-        modifier = Modifier.height(48.dp).testTag("create_folder_chip"),
+    items(items = childFolders, key = { it }) { folderPath ->
+      val activeCount =
+        remember(activeDocuments, folderPath) {
+          activeDocuments.count { doc ->
+            val f = doc.folder
+            f != null && FolderPathHelper.isDescendantOrSelf(f, folderPath)
+          }
+        }
+      FolderChipItem(
+        folderPath = folderPath,
+        displayLabel = FolderPathHelper.leafNameOf(folderPath),
+        activeDocCount = activeCount,
+        isSelected = false,
+        onSelect = { onSelectFolder(folderPath) },
+        onRenameClick = { onRenameFolderClick(folderPath) },
+        onCreateSubfolderClick = { onCreateSubfolderClick(folderPath) },
+        onApplyTemplateClick = { onApplyTemplateInFolderClick(folderPath) },
+        onSaveSubtreeTemplateClick = { onSaveFolderSubtreeTemplateClick(folderPath) },
+        onArchiveClick = { onArchiveFolderClick(folderPath) },
+        onDeleteClick = { onDeleteFolderClick(folderPath) },
       )
+    }
+
+    if (selectedFolder != null) {
+      item(key = "__add_sub__") {
+        FilterChip(
+          selected = false,
+          onClick = { onCreateSubfolderClick(selectedFolder) },
+          label = { Text(stringResource(R.string.folder_create_subfolder)) },
+          leadingIcon = {
+            Icon(Icons.Outlined.CreateNewFolder, contentDescription = null, modifier = Modifier.size(18.dp))
+          },
+          modifier = Modifier.height(48.dp).testTag("create_subfolder_chip"),
+        )
+      }
+    } else {
+      item(key = "__add__") {
+        FilterChip(
+          selected = false,
+          onClick = onCreateFolderClick,
+          label = { Text(stringResource(R.string.new_folder)) },
+          leadingIcon = {
+            Icon(Icons.Outlined.CreateNewFolder, contentDescription = null, modifier = Modifier.size(18.dp))
+          },
+          modifier = Modifier.height(48.dp).testTag("create_folder_chip"),
+        )
+      }
     }
   }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun FolderChipItem(
+  folderPath: String,
+  displayLabel: String,
+  activeDocCount: Int,
+  isSelected: Boolean,
+  onSelect: () -> Unit,
+  onRenameClick: () -> Unit,
+  onCreateSubfolderClick: () -> Unit,
+  onApplyTemplateClick: () -> Unit,
+  onSaveSubtreeTemplateClick: () -> Unit,
+  onArchiveClick: () -> Unit,
+  onDeleteClick: () -> Unit,
+) {
+  var showFolderMenu by remember { mutableStateOf(false) }
+  val leafName = FolderPathHelper.leafNameOf(folderPath)
+
+  Box {
+    Surface(
+      shape = RoundedCornerShape(12.dp),
+      color =
+        if (isSelected) MaterialTheme.colorScheme.primaryContainer
+        else MaterialTheme.colorScheme.surface,
+      border =
+        BorderStroke(
+          1.dp,
+          if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+          else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
+        ),
+      modifier =
+        Modifier.height(48.dp)
+          .clip(RoundedCornerShape(12.dp))
+          .combinedClickable(
+            onClick = onSelect,
+            onLongClick = { showFolderMenu = true },
+          )
+          .testTag("folder_chip_$folderPath"),
+    ) {
+      Row(
+        modifier = Modifier.padding(start = 12.dp, end = if (isSelected) 2.dp else 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        Icon(
+          imageVector = Icons.Outlined.Folder,
+          contentDescription = null,
+          tint =
+            if (isSelected) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.size(18.dp),
+        )
+        Text(
+          text = if (activeDocCount > 0) "$displayLabel ($activeDocCount)" else displayLabel,
+          style = MaterialTheme.typography.labelLarge,
+          color =
+            if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+            else MaterialTheme.colorScheme.onSurface,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        if (isSelected) {
+          IconButton(
+            onClick = { showFolderMenu = true },
+            modifier = Modifier.testTag("folder_options_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.MoreVert,
+              contentDescription = stringResource(R.string.folder_options),
+              modifier = Modifier.size(18.dp),
+            )
+          }
+        }
+      }
+    }
+
+    DropdownMenu(expanded = showFolderMenu, onDismissRequest = { showFolderMenu = false }) {
+      DropdownMenuItem(
+        text = { Text(stringResource(R.string.rename)) },
+        leadingIcon = { Icon(Icons.Outlined.DriveFileRenameOutline, contentDescription = null) },
+        onClick = {
+          showFolderMenu = false
+          onRenameClick()
+        },
+        modifier = Modifier.testTag("folder_menu_rename"),
+      )
+      DropdownMenuItem(
+        text = { Text(stringResource(R.string.folder_create_subfolder)) },
+        leadingIcon = { Icon(Icons.Outlined.CreateNewFolder, contentDescription = null) },
+        onClick = {
+          showFolderMenu = false
+          onCreateSubfolderClick()
+        },
+        modifier = Modifier.testTag("folder_menu_subfolder"),
+      )
+      DropdownMenuItem(
+        text = { Text(stringResource(R.string.folder_tmpl_apply_inside_action)) },
+        leadingIcon = { Icon(Icons.Outlined.FolderCopy, contentDescription = null) },
+        onClick = {
+          showFolderMenu = false
+          onApplyTemplateClick()
+        },
+        modifier = Modifier.testTag("folder_menu_apply_template"),
+      )
+      DropdownMenuItem(
+        text = { Text(stringResource(R.string.folder_tmpl_save_subtree, leafName)) },
+        leadingIcon = { Icon(Icons.Outlined.FolderCopy, contentDescription = null) },
+        onClick = {
+          showFolderMenu = false
+          onSaveSubtreeTemplateClick()
+        },
+        modifier = Modifier.testTag("folder_menu_save_template"),
+      )
+      DropdownMenuItem(
+        text = { Text(stringResource(R.string.archive_action)) },
+        leadingIcon = { Icon(Icons.Outlined.Archive, contentDescription = null) },
+        onClick = {
+          showFolderMenu = false
+          onArchiveClick()
+        },
+        modifier = Modifier.testTag("folder_menu_archive"),
+      )
+      HorizontalDivider()
+      DropdownMenuItem(
+        text = { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) },
+        leadingIcon = {
+          Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+        },
+        onClick = {
+          showFolderMenu = false
+          onDeleteClick()
+        },
+        modifier = Modifier.testTag("folder_menu_delete"),
+      )
+    }
+  }
+}
+
+@Composable
+private fun FilesTagFilterRow(
+  tags: List<TagInfo>,
+  selectedTag: String?,
+  onSelectTag: (String?) -> Unit,
+  onOpenTagsManagerClick: () -> Unit,
+) {
+  LazyRow(
+    modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp).testTag("tags_filter_row"),
+    contentPadding = PaddingValues(horizontal = 16.dp),
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    item(key = "__manage_tags__") {
+      FilterChip(
+        selected = false,
+        onClick = onOpenTagsManagerClick,
+        label = { Text(stringResource(R.string.tags_action)) },
+        leadingIcon = {
+          Icon(Icons.Outlined.LocalOffer, contentDescription = null, modifier = Modifier.size(16.dp))
+        },
+        modifier = Modifier.height(48.dp).testTag("files_manage_tags_chip"),
+      )
+    }
+    if (selectedTag != null) {
+      item(key = "__clear_tag__") {
+        FilterChip(
+          selected = false,
+          onClick = { onSelectTag(null) },
+          label = { Text(stringResource(R.string.tags_filter_clear)) },
+          leadingIcon = {
+            Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+          },
+          modifier = Modifier.height(48.dp).testTag("tag_filter_all"),
+        )
+      }
+    }
+    items(items = tags, key = { it.name }) { tag ->
+      val isSelected =
+        selectedTag != null &&
+          ArabicUtils.normalizeArabic(selectedTag) == ArabicUtils.normalizeArabic(tag.name)
+      FilterChip(
+        selected = isSelected,
+        onClick = { onSelectTag(if (isSelected) null else tag.name) },
+        label = { Text("${tag.name} (${tag.documentCount})", maxLines = 1) },
+        colors =
+          FilterChipDefaults.filterChipColors(
+            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+          ),
+        modifier = Modifier.height(48.dp).testTag("tag_filter_chip_${tag.name}"),
+      )
+    }
+  }
+}
+
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun DocumentListCard(
   document: ScannedDocument,
@@ -786,7 +1036,9 @@ fun DocumentListCard(
   onClick: () -> Unit,
   onLongClick: () -> Unit,
   onRenameClick: () -> Unit,
+  onTagsClick: () -> Unit,
   onMoveClick: () -> Unit,
+  onArchiveClick: () -> Unit,
   onShareClick: () -> Unit,
   onLockToggleClick: () -> Unit,
   onDeleteClick: () -> Unit,
@@ -969,11 +1221,49 @@ fun DocumentListCard(
                   modifier = Modifier.size(12.dp),
                 )
                 Text(
-                  text = document.folder,
+                  text = FolderPathHelper.displayBreadcrumb(document.folder),
                   style = MaterialTheme.typography.labelSmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                   maxLines = 1,
                   overflow = TextOverflow.Ellipsis,
+                )
+              }
+            }
+          }
+        }
+        if (document.tags.isNotEmpty()) {
+          val shownTags = document.tags.take(3)
+          val extraCount = (document.tags.size - shownTags.size).coerceAtLeast(0)
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.padding(top = 2.dp),
+          ) {
+            shownTags.forEach { tag ->
+              Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+              ) {
+                Text(
+                  text = tag,
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.primary,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+              }
+            }
+            if (extraCount > 0) {
+              Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+              ) {
+                Text(
+                  text = "+$extraCount",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                 )
               }
             }
@@ -1010,12 +1300,30 @@ fun DocumentListCard(
               },
             )
             DropdownMenuItem(
+              text = { Text(stringResource(R.string.tags_action)) },
+              leadingIcon = { Icon(Icons.Outlined.LocalOffer, contentDescription = null) },
+              onClick = {
+                showMenu = false
+                onTagsClick()
+              },
+              modifier = Modifier.testTag("doc_menu_tags_${document.id}"),
+            )
+            DropdownMenuItem(
               text = { Text(stringResource(R.string.move_to_folder)) },
               leadingIcon = { Icon(Icons.Outlined.DriveFileMove, contentDescription = null) },
               onClick = {
                 showMenu = false
                 onMoveClick()
               },
+            )
+            DropdownMenuItem(
+              text = { Text(stringResource(R.string.archive_action)) },
+              leadingIcon = { Icon(Icons.Outlined.Archive, contentDescription = null) },
+              onClick = {
+                showMenu = false
+                onArchiveClick()
+              },
+              modifier = Modifier.testTag("doc_menu_archive_${document.id}"),
             )
             DropdownMenuItem(
               text = {
@@ -1058,6 +1366,7 @@ fun DocumentListCard(
 private fun FilesEmptyState(
   hasSearch: Boolean,
   hasFolderFilter: Boolean,
+  hasTagFilter: Boolean,
   onScanClick: () -> Unit,
   onImportImagesClick: () -> Unit,
 ) {
@@ -1076,6 +1385,7 @@ private fun FilesEmptyState(
         imageVector =
           when {
             hasSearch -> Icons.Outlined.SearchOff
+            hasTagFilter -> Icons.Outlined.LocalOffer
             hasFolderFilter -> Icons.Outlined.FolderOpen
             else -> Icons.Rounded.DocumentScanner
           },
@@ -1089,7 +1399,7 @@ private fun FilesEmptyState(
       text =
         stringResource(
           when {
-            hasSearch -> R.string.empty_search_title
+            hasSearch || hasTagFilter -> R.string.empty_search_title
             hasFolderFilter -> R.string.empty_folder_title
             else -> R.string.empty_library_title
           }
@@ -1103,7 +1413,7 @@ private fun FilesEmptyState(
       text =
         stringResource(
           when {
-            hasSearch -> R.string.empty_search_subtitle
+            hasSearch || hasTagFilter -> R.string.empty_search_subtitle
             hasFolderFilter -> R.string.empty_folder_subtitle
             else -> R.string.empty_library_subtitle
           }
@@ -1112,7 +1422,7 @@ private fun FilesEmptyState(
       color = MaterialTheme.colorScheme.onSurfaceVariant,
       textAlign = TextAlign.Center,
     )
-    if (!hasSearch) {
+    if (!hasSearch && !hasTagFilter) {
       Spacer(modifier = Modifier.height(22.dp))
       Button(
         onClick = onScanClick,
@@ -1133,6 +1443,70 @@ private fun FilesEmptyState(
         Spacer(modifier = Modifier.width(8.dp))
         Text(stringResource(R.string.import_images), style = MaterialTheme.typography.titleMedium)
       }
+    }
+  }
+}
+
+@Composable
+private fun ArchiveEntryCard(
+  archivedCount: Int,
+  onClick: () -> Unit,
+) {
+  Surface(
+    onClick = onClick,
+    shape = RoundedCornerShape(20.dp),
+    color = MaterialTheme.colorScheme.surface,
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.42f)),
+    modifier = Modifier.fillMaxWidth().testTag("files_archive_entry_card"),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      Icon(
+        imageVector = Icons.Outlined.Archive,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.primary,
+      )
+      Column(
+        modifier = Modifier.weight(1f),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+      ) {
+        Text(
+          text = stringResource(R.string.archive_title),
+          style = MaterialTheme.typography.titleSmall,
+          fontWeight = FontWeight.Bold,
+          color = MaterialTheme.colorScheme.onSurface,
+        )
+        Text(
+          text = stringResource(R.string.archive_entry_subtitle),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+      if (archivedCount > 0) {
+        Surface(
+          shape = RoundedCornerShape(999.dp),
+          color = MaterialTheme.colorScheme.primaryContainer,
+          modifier = Modifier.testTag("files_archive_count_badge"),
+        ) {
+          Text(
+            text = archivedCount.toString(),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+          )
+        }
+      }
+      Icon(
+        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
     }
   }
 }

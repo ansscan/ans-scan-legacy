@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Approval
+import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Assignment
 import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.Badge
@@ -23,7 +24,9 @@ import androidx.compose.material.icons.outlined.Compare
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.FindInPage
+import androidx.compose.material.icons.outlined.FolderCopy
 import androidx.compose.material.icons.outlined.LibraryBooks
+import androidx.compose.material.icons.outlined.LocalOffer
 import androidx.compose.material.icons.outlined.MailOutline
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.PhotoLibrary
@@ -77,6 +80,9 @@ fun ToolsTab(
   onCompareVersionsClick: () -> Unit,
   onCorrespondenceClick: () -> Unit,
   onInspectionTemplatesClick: () -> Unit,
+  onTagsClick: () -> Unit,
+  onFolderTemplatesClick: () -> Unit,
+  onArchiveClick: () -> Unit,
 ) {
   Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     LazyColumn(
@@ -335,6 +341,39 @@ fun ToolsTab(
           bgColor = Color(0x2434D399),
           onClick = onInspectionTemplatesClick,
           tag = "tools_templates_card",
+        )
+      }
+      item {
+        ToolRowCard(
+          icon = Icons.Outlined.LocalOffer,
+          title = stringResource(R.string.tags_manage_title),
+          description = stringResource(R.string.tags_manage_desc),
+          tint = Color(0xFF19C396),
+          bgColor = Color(0x2419C396),
+          onClick = onTagsClick,
+          tag = "tools_tags_card",
+        )
+      }
+      item {
+        ToolRowCard(
+          icon = Icons.Outlined.FolderCopy,
+          title = stringResource(R.string.folder_templates_title),
+          description = stringResource(R.string.folder_templates_desc),
+          tint = Color(0xFF2DD4BF),
+          bgColor = Color(0x242DD4BF),
+          onClick = onFolderTemplatesClick,
+          tag = "tools_folder_templates_card",
+        )
+      }
+      item {
+        ToolRowCard(
+          icon = Icons.Outlined.Archive,
+          title = stringResource(R.string.archive_title),
+          description = stringResource(R.string.archive_entry_subtitle),
+          tint = Color(0xFF94A3B8),
+          bgColor = Color(0x2494A3B8),
+          onClick = onArchiveClick,
+          tag = "tools_archive_card",
         )
       }
     }

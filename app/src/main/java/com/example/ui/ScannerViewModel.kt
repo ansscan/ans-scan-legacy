@@ -6,6 +6,8 @@ import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
+import com.example.data.AutoNamingHelper
+import com.example.data.AutoNamingPreferences
 import com.example.data.BackupArchiveManager
 import com.example.data.BackupCreateOutcome
 import com.example.data.BackupFailureReason
@@ -22,6 +24,8 @@ import com.example.data.DocumentRepository
 import com.example.data.ExportOverlayPreferences
 import com.example.data.ExportOverlaySettings
 import com.example.data.FlattenOutcome
+import com.example.data.FolderPathHelper
+import com.example.data.FolderTemplateRepository
 import com.example.data.GeminiOcrEngine
 import com.example.data.GeminiTranslateEngine
 import com.example.data.ImageProcessor
@@ -50,12 +54,15 @@ import com.example.data.TextStampRepository
 import com.example.data.TranslateFailureException
 import com.example.data.VersionCompareComputation
 import com.example.model.AfterScanAction
+import com.example.model.ArchivedFolderEntry
+import com.example.model.AutoNamingMode
 import com.example.model.BarcodeScanRecord
 import com.example.model.CaseBundleResult
 import com.example.model.CorrespondenceEntry
 import com.example.model.CropQuad
 import com.example.model.EraseStroke
 import com.example.model.FilledInspectionRecord
+import com.example.model.FolderTemplate
 import com.example.model.InspectionFieldKey
 import com.example.model.InspectionTemplate
 import com.example.model.LongImageExportResult
@@ -79,6 +86,7 @@ import com.example.model.ScannedDocument
 import com.example.model.StampCorner
 import com.example.model.StampSize
 import com.example.model.StorageStats
+import com.example.model.TagInfo
 import com.example.model.TextStampColor
 import com.example.model.TranslatePageResult
 import com.example.model.TranslateRunResult
@@ -132,6 +140,9 @@ sealed interface AppScreen {
     val template: InspectionTemplate,
     val existingRecord: FilledInspectionRecord? = null,
   ) : AppScreen
+  data object Tags : AppScreen
+  data object FolderTemplates : AppScreen
+  data object Archive : AppScreen
 }
 
 data class BackupUiState(
@@ -185,6 +196,8 @@ data class ActiveDraft(
   val document: ScannedDocument,
   val isNewDocument: Boolean,
   val hasUnsavedChanges: Boolean,
+  val hasManualName: Boolean = false,
+  val typeHint: String? = null,
 )
 
 data class SnackbarEvent(
@@ -312,6 +325,11 @@ data class ScannerAppState(
   val correspondenceEntries: List<CorrespondenceEntry> = emptyList(),
   val inspectionTemplates: List<InspectionTemplate> = emptyList(),
   val filledInspectionRecords: List<FilledInspectionRecord> = emptyList(),
+  val archivedFolders: List<ArchivedFolderEntry> = emptyList(),
+  val selectedTag: String? = null,
+  val autoNamingMode: AutoNamingMode = AutoNamingMode.BY_TYPE_AND_DATE,
+  val autoNamingDefaultType: String = AutoNamingPreferences.DEFAULT_TYPE_FALLBACK,
+  val folderTemplates: List<FolderTemplate> = emptyList(),
 ) {
   fun isEffectivelyLocked(doc: ScannedDocument): Boolean =
     doc.isLocked && doc.id !in sessionUnlockedDocIds
@@ -319,10 +337,44 @@ data class ScannerAppState(
   val isSelectionMode: Boolean
     get() = selectedDocIds.isNotEmpty()
 
+  val activeDocuments: List<ScannedDocument>
+    get() = documents.filterNot { it.isArchived }
+
+  val archivedStandaloneDocuments: List<ScannedDocument>
+    get() =
+      documents
+        .filter { it.isArchived && it.archivedByFolder == null }
+        .sortedByDescending { it.archivedAtEpochMs ?: it.createdAt }
+
+  val archivedBadgeCount: Int
+    get() = archivedFolders.size + archivedStandaloneDocuments.size
+
+  val allTags: List<TagInfo>
+    get() {
+      val counts = LinkedHashMap<String, Pair<String, Int>>()
+      activeDocuments.forEach { doc ->
+        val seenInDoc = HashSet<String>()
+        doc.tags.forEach { tag ->
+          val trimmed = tag.trim()
+          if (trimmed.isNotEmpty()) {
+            val key = ArabicUtils.normalizeArabic(trimmed)
+            if (seenInDoc.add(key)) {
+              val prev = counts[key]
+              if (prev == null) counts[key] = trimmed to 1
+              else counts[key] = prev.first to (prev.second + 1)
+            }
+          }
+        }
+      }
+      return counts.values
+        .map { (name, count) -> TagInfo(name = name, documentCount = count) }
+        .sortedWith(compareByDescending<TagInfo> { it.documentCount }.thenBy { it.name })
+    }
+
   val recentDocuments: List<ScannedDocument>
     get() {
       val normalizedQuery = ArabicUtils.normalizeArabic(searchQuery)
-      return documents
+      return activeDocuments
         .asSequence()
         .filter { doc ->
           if (normalizedQuery.isEmpty()) true
@@ -336,10 +388,15 @@ data class ScannerAppState(
   val visibleDocuments: List<ScannedDocument>
     get() {
       val normalizedQuery = ArabicUtils.normalizeArabic(searchQuery)
-      return documents
+      val normalizedTag = selectedTag?.let { ArabicUtils.normalizeArabic(it) }
+      return activeDocuments
         .asSequence()
         .filter { doc ->
           selectedFolder == null || doc.folder == selectedFolder
+        }
+        .filter { doc ->
+          if (normalizedTag.isNullOrEmpty()) true
+          else doc.tags.any { ArabicUtils.normalizeArabic(it) == normalizedTag }
         }
         .filter { doc ->
           if (normalizedQuery.isEmpty()) true
@@ -350,7 +407,7 @@ data class ScannerAppState(
     }
 
   val latestDocument: ScannedDocument?
-    get() = documents.maxByOrNull { it.createdAt }
+    get() = activeDocuments.maxByOrNull { it.createdAt }
 }
 
 class ScannerViewModel(application: Application) : AndroidViewModel(application) {
@@ -361,6 +418,8 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
   private val textStampRepository = TextStampRepository(appContext)
   private val correspondenceRepository = CorrespondenceRepository(appContext)
   private val inspectionTemplateRepository = InspectionTemplateRepository(appContext)
+  private val folderTemplateRepository = FolderTemplateRepository(appContext)
+  private val autoNamingPreferences = AutoNamingPreferences(appContext)
   private val barcodeHistoryRepository = BarcodeHistoryRepository(appContext)
   private val ocrPreferences = OcrPreferences(appContext)
   private val dictionaryPreferences = InspectionDictionaryPreferences(appContext)
@@ -396,6 +455,8 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         biometricEnrolled = BiometricUnlockHelper.isBiometricEnrolled(appContext),
         biometricEnabled = biometricPreferences.isEnabled(),
         afterScanAction = scanBehaviorPreferences.getAfterScanAction(),
+        autoNamingMode = autoNamingPreferences.getMode(),
+        autoNamingDefaultType = autoNamingPreferences.getDefaultDocType(),
       )
     )
   val state: StateFlow<ScannerAppState> = _state.asStateFlow()
@@ -427,6 +488,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
       val correspondence = correspondenceRepository.loadEntries()
       val inspTemplates = inspectionTemplateRepository.loadTemplates()
       val inspRecords = inspectionTemplateRepository.loadRecords()
+      val folderTmpls = folderTemplateRepository.loadTemplates()
       val history = barcodeHistoryRepository.loadHistory()
       val stats =
         repository.computeStorageStats(
@@ -440,6 +502,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
           isLoadingLibrary = false,
           documents = library.documents,
           folders = library.folders,
+          archivedFolders = library.archivedFolders,
           trashedDocuments = keptTrash,
           savedSignatures = sigs,
           savedReceipts = receipts,
@@ -447,6 +510,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
           correspondenceEntries = correspondence,
           inspectionTemplates = inspTemplates,
           filledInspectionRecords = inspRecords,
+          folderTemplates = folderTmpls,
           barcodeHistory = history,
           storageStats = stats,
           hasGeminiApiKey = ocrPreferences.hasApiKey(),
@@ -598,7 +662,13 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
           .sortedByDescending { it.deletedAtEpochMs }
       repository.saveTrash(updatedTrash)
       val updatedDocs = _state.value.documents.filterNot { it.id in ids }
-      repository.saveLibrary(LibraryData(documents = updatedDocs, folders = _state.value.folders))
+      repository.saveLibrary(
+        LibraryData(
+          documents = updatedDocs,
+          folders = _state.value.folders,
+          archivedFolders = _state.value.archivedFolders,
+        )
+      )
       val stats = computeFullStorageStats(updatedDocs, trashCountOverride = updatedTrash.size)
       _state.update {
         it.copy(
@@ -662,18 +732,24 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
 
   // region Folder management
 
-  fun createFolder(rawName: String): String? {
-    val name = rawName.trim()
-    if (name.isEmpty()) return appContext.getString(R.string.name_cannot_be_empty)
+  fun createFolder(rawName: String, parentFolder: String? = null): String? {
+    val segment = FolderPathHelper.sanitizeSegment(rawName)
+    if (segment.isEmpty()) return appContext.getString(R.string.name_cannot_be_empty)
+    val fullPath = FolderPathHelper.join(parentFolder, segment)
     val current = _state.value.folders
-    if (current.any { ArabicUtils.normalizeArabic(it) == ArabicUtils.normalizeArabic(name) }) {
+    if (current.any { ArabicUtils.normalizeArabic(it) == ArabicUtils.normalizeArabic(fullPath) }) {
       return appContext.getString(R.string.folder_already_exists)
     }
-    val updatedFolders = current + name
+    val updatedFolders =
+      if (parentFolder != null && current.none { it == parentFolder }) {
+        current + parentFolder + fullPath
+      } else {
+        current + fullPath
+      }
     _state.update {
       it.copy(
         folders = updatedFolders,
-        selectedFolder = name,
+        selectedFolder = fullPath,
         currentTab = MainTab.FILES,
       )
     }
@@ -682,8 +758,10 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
   }
 
   fun renameFolder(oldName: String, rawNewName: String): String? {
-    val newName = rawNewName.trim()
-    if (newName.isEmpty()) return appContext.getString(R.string.name_cannot_be_empty)
+    val newLeaf = FolderPathHelper.sanitizeSegment(rawNewName)
+    if (newLeaf.isEmpty()) return appContext.getString(R.string.name_cannot_be_empty)
+    val parent = FolderPathHelper.parentOf(oldName)
+    val newName = FolderPathHelper.join(parent, newLeaf)
     if (oldName == newName) return null
     val current = _state.value.folders
     if (current.any {
@@ -692,22 +770,48 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     ) {
       return appContext.getString(R.string.folder_already_exists)
     }
-    val updatedFolders = current.map { if (it == oldName) newName else it }
+    val oldPrefix = "$oldName${FolderPathHelper.SEP}"
+    val updatedFolders =
+      current.map { f ->
+        when {
+          f == oldName -> newName
+          f.startsWith(oldPrefix) -> newName + f.removePrefix(oldName)
+          else -> f
+        }
+      }
     val updatedDocs =
       _state.value.documents.map { doc ->
-        if (doc.folder == oldName) doc.copy(folder = newName) else doc
+        val folder = doc.folder
+        when {
+          folder == oldName -> doc.copy(folder = newName)
+          folder != null && folder.startsWith(oldPrefix) ->
+            doc.copy(folder = newName + folder.removePrefix(oldName))
+          else -> doc
+        }
       }
     val updatedDraft =
       _state.value.activeDraft?.let { draft ->
-        if (draft.document.folder == oldName) {
-          draft.copy(document = draft.document.copy(folder = newName))
-        } else draft
+        val folder = draft.document.folder
+        when {
+          folder == oldName -> draft.copy(document = draft.document.copy(folder = newName))
+          folder != null && folder.startsWith(oldPrefix) ->
+            draft.copy(document = draft.document.copy(folder = newName + folder.removePrefix(oldName)))
+          else -> draft
+        }
+      }
+    val nextSelected =
+      _state.value.selectedFolder?.let { sel ->
+        when {
+          sel == oldName -> newName
+          sel.startsWith(oldPrefix) -> newName + sel.removePrefix(oldName)
+          else -> sel
+        }
       }
     _state.update {
       it.copy(
         folders = updatedFolders,
         documents = updatedDocs,
-        selectedFolder = if (it.selectedFolder == oldName) newName else it.selectedFolder,
+        selectedFolder = nextSelected,
         activeDraft = updatedDraft,
       )
     }
@@ -716,22 +820,28 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
   }
 
   fun deleteFolder(folderName: String) {
-    val updatedFolders = _state.value.folders.filterNot { it == folderName }
+    val updatedFolders =
+      _state.value.folders.filterNot { FolderPathHelper.isDescendantOrSelf(it, folderName) }
     val updatedDocs =
       _state.value.documents.map { doc ->
-        if (doc.folder == folderName) doc.copy(folder = null) else doc
+        val f = doc.folder
+        if (f != null && FolderPathHelper.isDescendantOrSelf(f, folderName)) doc.copy(folder = null)
+        else doc
       }
     val updatedDraft =
       _state.value.activeDraft?.let { draft ->
-        if (draft.document.folder == folderName) {
+        val f = draft.document.folder
+        if (f != null && FolderPathHelper.isDescendantOrSelf(f, folderName)) {
           draft.copy(document = draft.document.copy(folder = null))
         } else draft
       }
+    val nextSelected =
+      _state.value.selectedFolder?.takeUnless { FolderPathHelper.isDescendantOrSelf(it, folderName) }
     _state.update {
       it.copy(
         folders = updatedFolders,
         documents = updatedDocs,
-        selectedFolder = if (it.selectedFolder == folderName) null else it.selectedFolder,
+        selectedFolder = nextSelected,
         activeDraft = updatedDraft,
       )
     }
@@ -848,7 +958,13 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
           repository.deleteDocumentFiles(docId)
           _state.value.trashedDocuments
         }
-      repository.saveLibrary(LibraryData(documents = updatedDocs, folders = _state.value.folders))
+      repository.saveLibrary(
+        LibraryData(
+          documents = updatedDocs,
+          folders = _state.value.folders,
+          archivedFolders = _state.value.archivedFolders,
+        )
+      )
       val stats = computeFullStorageStats(updatedDocs, trashCountOverride = updatedTrash.size)
       _state.update { current ->
         current.copy(
@@ -894,7 +1010,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     _state.update { it.copy(shareSheetDocument = null) }
   }
 
-  fun saveActiveDraftAndOpenShareSheet(buildPdfFirst: Boolean = false) {
+  fun saveActiveDraftAndOpenShareSheet(buildPdfFirst: Boolean = false, overrideName: String? = null) {
     val draft = _state.value.activeDraft ?: return
     if (_state.value.isEffectivelyLocked(draft.document)) {
       emitLockedBlockedMessage()
@@ -906,7 +1022,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     }
     viewModelScope.launch {
       _state.update { it.copy(isBusy = true) }
-      val committed = persistActiveDraftInternal(draft)
+      val committed = persistActiveDraftInternal(draft, overrideName = overrideName)
       if (buildPdfFirst) {
         repository.exportDocumentPdf(committed, overlaySettings = activePdfOverlaySettings())
       }
@@ -1094,7 +1210,13 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
           isBusy = false,
           idCardFrontUri = null,
           idCardBackUri = null,
-          activeDraft = ActiveDraft(document = doc, isNewDocument = true, hasUnsavedChanges = true),
+          activeDraft =
+            ActiveDraft(
+              document = doc,
+              isNewDocument = true,
+              hasUnsavedChanges = true,
+              typeHint = appContext.getString(R.string.id_card_default_name),
+            ),
           screen = AppScreen.DocumentViewer(0),
         )
       }
@@ -1184,7 +1306,13 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
       _state.update {
         it.copy(
           isBusy = false,
-          activeDraft = ActiveDraft(document = draftDoc, isNewDocument = true, hasUnsavedChanges = true),
+          activeDraft =
+            ActiveDraft(
+              document = draftDoc,
+              isNewDocument = true,
+              hasUnsavedChanges = true,
+              typeHint = appContext.getString(R.string.tool_whiteboard),
+            ),
           screen = AppScreen.DocumentViewer(0),
         )
       }
@@ -1273,7 +1401,13 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
       _state.update {
         it.copy(
           isBusy = false,
-          activeDraft = ActiveDraft(document = draftDoc, isNewDocument = true, hasUnsavedChanges = true),
+          activeDraft =
+            ActiveDraft(
+              document = draftDoc,
+              isNewDocument = true,
+              hasUnsavedChanges = true,
+              typeHint = appContext.getString(R.string.book_default_name),
+            ),
           screen = AppScreen.DocumentViewer(0),
         )
       }
@@ -1365,7 +1499,12 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         } else current.documents
       current.copy(
         documents = updatedDocs,
-        activeDraft = draft.copy(document = updatedDoc, hasUnsavedChanges = true),
+        activeDraft =
+          draft.copy(
+            document = updatedDoc,
+            hasUnsavedChanges = true,
+            hasManualName = true,
+          ),
       )
     }
     if (_state.value.activeDraft?.isNewDocument == false) {
@@ -1555,7 +1694,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     }
   }
 
-  fun saveActiveDraftAndExit() {
+  fun saveActiveDraftAndExit(overrideName: String? = null) {
     val draft = _state.value.activeDraft ?: return
     viewModelScope.launch {
       if (draft.document.pages.isEmpty()) {
@@ -1570,7 +1709,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         return@launch
       }
       _state.update { it.copy(isBusy = true) }
-      persistActiveDraftInternal(draft)
+      persistActiveDraftInternal(draft, overrideName = overrideName)
       val stats = computeFullStorageStats(_state.value.documents)
       _state.update {
         it.copy(
@@ -1605,10 +1744,39 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     }
   }
 
-  private suspend fun persistActiveDraftInternal(draft: ActiveDraft): ScannedDocument {
+  private suspend fun persistActiveDraftInternal(
+    draft: ActiveDraft,
+    overrideName: String? = null,
+  ): ScannedDocument {
+    val currentState = _state.value
+    val docToCommit =
+      if (draft.isNewDocument) {
+        val otherNames =
+          currentState.documents
+            .filterNot { it.id == draft.document.id }
+            .map { it.name }
+        val resolvedName =
+          when {
+            !overrideName.isNullOrBlank() ->
+              AutoNamingHelper.ensureUniqueName(overrideName.trim(), otherNames)
+            draft.hasManualName ->
+              AutoNamingHelper.ensureUniqueName(draft.document.name, otherNames)
+            else ->
+              AutoNamingHelper.computeResolvedName(
+                doc = draft.document,
+                mode = currentState.autoNamingMode,
+                defaultDocType = currentState.autoNamingDefaultType,
+                existingNames = otherNames,
+                typeHint = draft.typeHint,
+              )
+          }
+        draft.document.copy(name = resolvedName)
+      } else {
+        draft.document
+      }
     val committed =
       repository.commitDocumentFiles(
-        doc = draft.document,
+        doc = docToCommit,
         isNewDocument = draft.isNewDocument,
       )
     val existing = _state.value.documents
@@ -1618,11 +1786,23 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
       } else {
         listOf(committed) + existing
       }.sortedByDescending { it.createdAt }
-    repository.saveLibrary(LibraryData(documents = updatedDocs, folders = _state.value.folders))
+    repository.saveLibrary(
+      LibraryData(
+        documents = updatedDocs,
+        folders = _state.value.folders,
+        archivedFolders = _state.value.archivedFolders,
+      )
+    )
     _state.update {
       it.copy(
         documents = updatedDocs,
-        activeDraft = draft.copy(document = committed, isNewDocument = false, hasUnsavedChanges = false),
+        activeDraft =
+          draft.copy(
+            document = committed,
+            isNewDocument = false,
+            hasUnsavedChanges = false,
+            hasManualName = true,
+          ),
       )
     }
     return committed
@@ -2706,7 +2886,13 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         else currentState.sessionUnlockedDocIds - doc.id
 
       if (existsInLibrary) {
-        repository.saveLibrary(LibraryData(documents = updatedDocs, folders = currentState.folders))
+        repository.saveLibrary(
+          LibraryData(
+            documents = updatedDocs,
+            folders = currentState.folders,
+            archivedFolders = currentState.archivedFolders,
+          )
+        )
       }
       _state.update {
         it.copy(
@@ -2752,7 +2938,13 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
           val lock = newLocksByDocId[doc.id]
           if (lock != null) doc.copy(lock = lock) else doc
         }
-      repository.saveLibrary(LibraryData(documents = updatedDocs, folders = _state.value.folders))
+      repository.saveLibrary(
+        LibraryData(
+          documents = updatedDocs,
+          folders = _state.value.folders,
+          archivedFolders = _state.value.archivedFolders,
+        )
+      )
       _state.update { current ->
         current.copy(
           documents = updatedDocs,
@@ -2848,7 +3040,13 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
             if (s.id == doc.id) s.copy(lock = null) else s
           }
         if (existsInLibrary) {
-          repository.saveLibrary(LibraryData(documents = updatedDocs, folders = currentState.folders))
+          repository.saveLibrary(
+            LibraryData(
+              documents = updatedDocs,
+              folders = currentState.folders,
+              archivedFolders = currentState.archivedFolders,
+            )
+          )
         }
         _state.update { current ->
           current.copy(
@@ -3256,7 +3454,13 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
           val committed = repository.commitDocumentFiles(updatedDoc, isNewDocument = false)
           val nextDocs =
             _state.value.documents.map { if (it.id == committed.id) committed else it }
-          repository.saveLibrary(LibraryData(documents = nextDocs, folders = _state.value.folders))
+          repository.saveLibrary(
+            LibraryData(
+              documents = nextDocs,
+              folders = _state.value.folders,
+              archivedFolders = _state.value.archivedFolders,
+            )
+          )
           _state.update { current ->
             current.copy(
               documents = nextDocs,
@@ -4510,7 +4714,13 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
           (listOf(restoredDoc) + currentState.documents.filterNot { it.id == docId })
             .sortedByDescending { it.createdAt }
         val updatedTrash = currentState.trashedDocuments.filterNot { it.document.id == docId }
-        repository.saveLibrary(LibraryData(documents = updatedDocs, folders = updatedFolders))
+        repository.saveLibrary(
+          LibraryData(
+            documents = updatedDocs,
+            folders = updatedFolders,
+            archivedFolders = currentState.archivedFolders,
+          )
+        )
         val stats = computeFullStorageStats(updatedDocs, trashCountOverride = updatedTrash.size)
         _state.update {
           it.copy(
@@ -4801,6 +5011,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
           it.copy(
             documents = library.documents,
             folders = library.folders,
+            archivedFolders = library.archivedFolders,
             trashedDocuments = trash,
             savedSignatures = sigs,
             dictEnabled = dictionaryPreferences.isEnabled(),
@@ -5255,7 +5466,13 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                 )
               _state.update {
                 it.copy(
-                  activeDraft = ActiveDraft(document = newDoc, isNewDocument = true, hasUnsavedChanges = true),
+                  activeDraft =
+                    ActiveDraft(
+                      document = newDoc,
+                      isNewDocument = true,
+                      hasUnsavedChanges = true,
+                      typeHint = appContext.getString(R.string.pdf_import_default_name),
+                    ),
                   screen = AppScreen.DocumentViewer(0),
                   showReviewBatchBar = false,
                 )
@@ -6189,10 +6406,473 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
 
   // endregion
 
+  // region Auto Naming, Tags, Folder Templates, Archive
+
+  fun setAutoNamingMode(mode: AutoNamingMode) {
+    autoNamingPreferences.setMode(mode)
+    _state.update { it.copy(autoNamingMode = mode) }
+  }
+
+  fun setAutoNamingDefaultType(rawType: String) {
+    val clean = rawType.trim().ifEmpty { AutoNamingPreferences.DEFAULT_TYPE_FALLBACK }.take(30)
+    autoNamingPreferences.setDefaultDocType(clean)
+    _state.update { it.copy(autoNamingDefaultType = clean) }
+  }
+
+  fun resolvePreviewAutoNameForActiveDraft(): String {
+    val currentState = _state.value
+    val draft = currentState.activeDraft ?: return ""
+    val otherNames = currentState.documents.filterNot { it.id == draft.document.id }.map { it.name }
+    return if (draft.hasManualName) {
+      draft.document.name
+    } else {
+      AutoNamingHelper.computeResolvedName(
+        doc = draft.document,
+        mode = currentState.autoNamingMode,
+        defaultDocType = currentState.autoNamingDefaultType,
+        existingNames = otherNames,
+        typeHint = draft.typeHint,
+      )
+    }
+  }
+
+  fun shouldPromptAskNameOnSave(): Boolean {
+    val currentState = _state.value
+    val draft = currentState.activeDraft ?: return false
+    return draft.isNewDocument &&
+      !draft.hasManualName &&
+      draft.document.pages.isNotEmpty() &&
+      currentState.autoNamingMode == AutoNamingMode.ASK_EVERY_TIME
+  }
+
+  fun shouldPromptEntityNumberOnSave(): Boolean {
+    val currentState = _state.value
+    val draft = currentState.activeDraft ?: return false
+    return draft.isNewDocument &&
+      !draft.hasManualName &&
+      draft.document.pages.isNotEmpty() &&
+      currentState.autoNamingMode == AutoNamingMode.BY_ENTITY_AND_NUMBER
+  }
+
+  fun resolveEntityNumberName(entity: String, number: String): String {
+    val currentState = _state.value
+    val draft = currentState.activeDraft ?: return ""
+    val otherNames = currentState.documents.filterNot { it.id == draft.document.id }.map { it.name }
+    val raw =
+      AutoNamingHelper.buildEntityNumberName(
+        entity = entity,
+        number = number,
+        fallbackType = draft.typeHint ?: currentState.autoNamingDefaultType,
+        epochMillis = draft.document.createdAt,
+      )
+    return AutoNamingHelper.ensureUniqueName(raw, otherNames)
+  }
+
+  // ---- Tags ----
+
+  fun openTagsScreen() {
+    _state.update { it.copy(screen = AppScreen.Tags, selectedDocIds = emptySet()) }
+  }
+
+  fun closeTagsScreen() {
+    _state.update { it.copy(screen = AppScreen.MainTabs) }
+  }
+
+  fun selectTagFilter(tag: String?) {
+    _state.update { it.copy(selectedTag = tag, selectedDocIds = emptySet()) }
+  }
+
+  fun openTagFilterFromManager(tag: String) {
+    _state.update {
+      it.copy(
+        screen = AppScreen.MainTabs,
+        currentTab = MainTab.FILES,
+        selectedTag = tag,
+        isTextSearchMode = false,
+        selectedDocIds = emptySet(),
+      )
+    }
+  }
+
+  fun updateDocumentTags(docId: String, rawTags: List<String>) {
+    val target = _state.value.documents.firstOrNull { it.id == docId } ?: _state.value.activeDraft?.document
+    if (target != null && _state.value.isEffectivelyLocked(target)) {
+      emitLockedBlockedMessage()
+      return
+    }
+    val deduped =
+      buildList {
+        val seen = HashSet<String>()
+        rawTags.forEach { t ->
+          val clean = t.trim()
+          if (clean.isNotEmpty() && seen.add(ArabicUtils.normalizeArabic(clean))) {
+            add(clean)
+          }
+        }
+      }
+    val updatedDocs =
+      _state.value.documents.map { doc ->
+        if (doc.id == docId) doc.copy(tags = deduped) else doc
+      }
+    val updatedDraft =
+      _state.value.activeDraft?.let { draft ->
+        if (draft.document.id == docId) {
+          draft.copy(document = draft.document.copy(tags = deduped), hasUnsavedChanges = true)
+        } else draft
+      }
+    val activeTagStillExists =
+      _state.value.selectedTag?.let { sel ->
+        val normSel = ArabicUtils.normalizeArabic(sel)
+        updatedDocs.any { !it.isArchived && it.tags.any { ArabicUtils.normalizeArabic(it) == normSel } }
+      } ?: false
+    _state.update {
+      it.copy(
+        documents = updatedDocs,
+        activeDraft = updatedDraft,
+        selectedTag = if (activeTagStillExists) it.selectedTag else null,
+      )
+    }
+    if (_state.value.documents.any { it.id == docId }) {
+      persistLibrary()
+    }
+    emitSnackbar(appContext.getString(R.string.tags_saved_message))
+  }
+
+  fun renameTagEverywhere(oldTag: String, rawNewTag: String): String? {
+    val newTag = rawNewTag.trim()
+    if (newTag.isEmpty()) return appContext.getString(R.string.name_cannot_be_empty)
+    val oldNorm = ArabicUtils.normalizeArabic(oldTag)
+    val newNorm = ArabicUtils.normalizeArabic(newTag)
+    if (oldNorm == newNorm && oldTag == newTag) return null
+    val updatedDocs =
+      _state.value.documents.map { doc ->
+        if (doc.tags.none { ArabicUtils.normalizeArabic(it) == oldNorm }) {
+          doc
+        } else {
+          val seen = HashSet<String>()
+          val nextTags =
+            buildList {
+              doc.tags.forEach { t ->
+                val replacement = if (ArabicUtils.normalizeArabic(t) == oldNorm) newTag else t
+                if (seen.add(ArabicUtils.normalizeArabic(replacement))) {
+                  add(replacement)
+                }
+              }
+            }
+          doc.copy(tags = nextTags)
+        }
+      }
+    val updatedDraft =
+      _state.value.activeDraft?.let { draft ->
+        if (draft.document.tags.none { ArabicUtils.normalizeArabic(it) == oldNorm }) draft
+        else {
+          val seen = HashSet<String>()
+          val nextTags =
+            buildList {
+              draft.document.tags.forEach { t ->
+                val replacement = if (ArabicUtils.normalizeArabic(t) == oldNorm) newTag else t
+                if (seen.add(ArabicUtils.normalizeArabic(replacement))) add(replacement)
+              }
+            }
+          draft.copy(document = draft.document.copy(tags = nextTags))
+        }
+      }
+    val nextSelectedTag =
+      _state.value.selectedTag?.let { sel ->
+        if (ArabicUtils.normalizeArabic(sel) == oldNorm) newTag else sel
+      }
+    _state.update {
+      it.copy(
+        documents = updatedDocs,
+        activeDraft = updatedDraft,
+        selectedTag = nextSelectedTag,
+      )
+    }
+    persistLibrary()
+    emitSnackbar(appContext.getString(R.string.tags_renamed_message))
+    return null
+  }
+
+  fun deleteTagEverywhere(tag: String) {
+    val norm = ArabicUtils.normalizeArabic(tag)
+    val updatedDocs =
+      _state.value.documents.map { doc ->
+        val filtered = doc.tags.filterNot { ArabicUtils.normalizeArabic(it) == norm }
+        if (filtered.size == doc.tags.size) doc else doc.copy(tags = filtered)
+      }
+    val updatedDraft =
+      _state.value.activeDraft?.let { draft ->
+        val filtered = draft.document.tags.filterNot { ArabicUtils.normalizeArabic(it) == norm }
+        if (filtered.size == draft.document.tags.size) draft
+        else draft.copy(document = draft.document.copy(tags = filtered))
+      }
+    val nextSelectedTag =
+      _state.value.selectedTag?.takeUnless { ArabicUtils.normalizeArabic(it) == norm }
+    _state.update {
+      it.copy(
+        documents = updatedDocs,
+        activeDraft = updatedDraft,
+        selectedTag = nextSelectedTag,
+      )
+    }
+    persistLibrary()
+    emitSnackbar(appContext.getString(R.string.tags_deleted_message))
+  }
+
+  // ---- Folder Templates ----
+
+  fun openFolderTemplatesScreen() {
+    _state.update { it.copy(screen = AppScreen.FolderTemplates, selectedDocIds = emptySet()) }
+  }
+
+  fun closeFolderTemplatesScreen() {
+    _state.update { it.copy(screen = AppScreen.MainTabs) }
+  }
+
+  fun saveCurrentFoldersAsTemplate(rawName: String, subtreeRoot: String?): String? {
+    val name = rawName.trim()
+    if (name.isEmpty()) return appContext.getString(R.string.name_cannot_be_empty)
+    val paths = FolderPathHelper.extractTemplatePaths(_state.value.folders, subtreeRoot)
+    if (paths.isEmpty()) return appContext.getString(R.string.folder_tmpl_no_folders_error)
+    viewModelScope.launch {
+      folderTemplateRepository.createTemplate(name, paths)
+      val updated = folderTemplateRepository.loadTemplates()
+      _state.update { it.copy(folderTemplates = updated) }
+      emitSnackbar(appContext.getString(R.string.folder_tmpl_saved))
+    }
+    return null
+  }
+
+  fun createManualFolderTemplate(rawName: String, rawPathsMultiline: String): String? {
+    val name = rawName.trim()
+    val rawLines =
+      rawPathsMultiline.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+    val normalized = FolderPathHelper.normalizeRelativePaths(rawLines)
+    if (name.isEmpty() || normalized.isEmpty()) {
+      return appContext.getString(R.string.folder_tmpl_validation)
+    }
+    viewModelScope.launch {
+      folderTemplateRepository.createTemplate(name, normalized)
+      val updated = folderTemplateRepository.loadTemplates()
+      _state.update { it.copy(folderTemplates = updated) }
+      emitSnackbar(appContext.getString(R.string.folder_tmpl_saved))
+    }
+    return null
+  }
+
+  fun deleteFolderTemplate(templateId: String) {
+    viewModelScope.launch {
+      val updated = folderTemplateRepository.deleteTemplate(templateId)
+      _state.update { it.copy(folderTemplates = updated) }
+      emitSnackbar(appContext.getString(R.string.folder_tmpl_deleted))
+    }
+  }
+
+  fun applyFolderTemplate(
+    template: FolderTemplate,
+    newRootName: String?,
+    existingParentFolder: String?,
+  ): String? {
+    val currentFolders = _state.value.folders
+    val targetParent =
+      when {
+        !existingParentFolder.isNullOrBlank() -> existingParentFolder.trim()
+        !newRootName.isNullOrBlank() -> FolderPathHelper.sanitizeSegment(newRootName)
+        else -> null
+      }
+    val expanded = FolderPathHelper.instantiateTemplatePaths(template.paths, targetParent)
+    val existingNorms = currentFolders.mapTo(HashSet()) { ArabicUtils.normalizeArabic(it) }
+    val toAdd = expanded.filter { ArabicUtils.normalizeArabic(it) !in existingNorms }
+    if (toAdd.isEmpty()) {
+      emitSnackbar(appContext.getString(R.string.folder_tmpl_applied_none))
+      return null
+    }
+    val updatedFolders = currentFolders + toAdd
+    val selectTarget =
+      if (!targetParent.isNullOrBlank()) targetParent else toAdd.firstOrNull()
+    _state.update {
+      it.copy(
+        folders = updatedFolders,
+        selectedFolder = selectTarget,
+        currentTab = MainTab.FILES,
+        screen = AppScreen.MainTabs,
+      )
+    }
+    persistLibrary()
+    emitSnackbar(appContext.getString(R.string.folder_tmpl_applied_format, toAdd.size))
+    return null
+  }
+
+  // ---- Archive («الأرشيف») ----
+
+  fun openArchiveScreen() {
+    _state.update { it.copy(screen = AppScreen.Archive, selectedDocIds = emptySet()) }
+  }
+
+  fun closeArchiveScreen() {
+    _state.update { it.copy(screen = AppScreen.MainTabs) }
+  }
+
+  fun archiveDocument(docId: String) {
+    val target = _state.value.documents.firstOrNull { it.id == docId } ?: return
+    if (_state.value.isEffectivelyLocked(target)) {
+      emitLockedBlockedMessage()
+      return
+    }
+    val now = System.currentTimeMillis()
+    val updatedDocs =
+      _state.value.documents.map { doc ->
+        if (doc.id == docId) {
+          doc.copy(isArchived = true, archivedAtEpochMs = now, archivedByFolder = null)
+        } else doc
+      }
+    _state.update { current ->
+      current.copy(
+        documents = updatedDocs,
+        selectedDocIds = current.selectedDocIds - docId,
+        shareSheetDocument =
+          if (current.shareSheetDocument?.id == docId) null else current.shareSheetDocument,
+        activeDraft = if (current.activeDraft?.document?.id == docId) null else current.activeDraft,
+        screen = if (current.activeDraft?.document?.id == docId) AppScreen.MainTabs else current.screen,
+      )
+    }
+    persistLibrary()
+    emitSnackbar(appContext.getString(R.string.archive_doc_done))
+  }
+
+  fun batchArchiveSelected() {
+    val ids = _state.value.selectedDocIds
+    if (ids.isEmpty()) return
+    val selectedDocs = _state.value.documents.filter { it.id in ids }
+    if (selectedDocs.any { _state.value.isEffectivelyLocked(it) }) {
+      emitLockedBlockedMessage()
+      return
+    }
+    val now = System.currentTimeMillis()
+    val updatedDocs =
+      _state.value.documents.map { doc ->
+        if (doc.id in ids) {
+          doc.copy(isArchived = true, archivedAtEpochMs = now, archivedByFolder = null)
+        } else doc
+      }
+    _state.update { it.copy(documents = updatedDocs, selectedDocIds = emptySet()) }
+    persistLibrary()
+    emitSnackbar(appContext.getString(R.string.archive_batch_done, ids.size))
+  }
+
+  fun archiveFolder(folderPath: String) {
+    val currentState = _state.value
+    val docsInSubtree =
+      currentState.documents.filter { doc ->
+        !doc.isArchived &&
+          doc.folder != null &&
+          FolderPathHelper.isDescendantOrSelf(doc.folder, folderPath)
+      }
+    if (docsInSubtree.any { currentState.isEffectivelyLocked(it) }) {
+      emitSnackbar(appContext.getString(R.string.folder_archived_locked_blocked))
+      return
+    }
+    val now = System.currentTimeMillis()
+    val subPaths = FolderPathHelper.descendantsOf(currentState.folders, folderPath)
+    val updatedFolders =
+      currentState.folders.filterNot { FolderPathHelper.isDescendantOrSelf(it, folderPath) }
+    val entry =
+      ArchivedFolderEntry(path = folderPath, subPaths = subPaths, archivedAtEpochMs = now)
+    val updatedArchivedFolders =
+      (listOf(entry) + currentState.archivedFolders.filterNot { it.path == folderPath })
+        .sortedByDescending { it.archivedAtEpochMs }
+    val updatedDocs =
+      currentState.documents.map { doc ->
+        val f = doc.folder
+        if (!doc.isArchived && f != null && FolderPathHelper.isDescendantOrSelf(f, folderPath)) {
+          doc.copy(isArchived = true, archivedAtEpochMs = now, archivedByFolder = folderPath)
+        } else {
+          doc
+        }
+      }
+    val nextSelectedFolder =
+      currentState.selectedFolder?.takeUnless { FolderPathHelper.isDescendantOrSelf(it, folderPath) }
+    _state.update {
+      it.copy(
+        folders = updatedFolders,
+        archivedFolders = updatedArchivedFolders,
+        documents = updatedDocs,
+        selectedFolder = nextSelectedFolder,
+        selectedDocIds = emptySet(),
+      )
+    }
+    persistLibrary()
+    emitSnackbar(
+      appContext.getString(
+        R.string.archive_folder_done,
+        FolderPathHelper.displayBreadcrumb(folderPath),
+      )
+    )
+  }
+
+  fun restoreDocumentFromArchive(docId: String) {
+    val currentState = _state.value
+    val target = currentState.documents.firstOrNull { it.id == docId } ?: return
+    val updatedDocs =
+      currentState.documents.map { doc ->
+        if (doc.id == docId) {
+          doc.copy(isArchived = false, archivedAtEpochMs = null, archivedByFolder = null)
+        } else doc
+      }
+    // Restore original folder entry if it no longer exists in active folders
+    val folderToEnsure = target.folder?.takeIf { it.isNotBlank() }
+    val updatedFolders =
+      if (folderToEnsure != null && currentState.folders.none { it == folderToEnsure }) {
+        val ancestors = FolderPathHelper.normalizeRelativePaths(listOf(folderToEnsure))
+        (currentState.folders + ancestors).distinct()
+      } else {
+        currentState.folders
+      }
+    _state.update { it.copy(documents = updatedDocs, folders = updatedFolders) }
+    persistLibrary()
+    emitSnackbar(appContext.getString(R.string.archive_doc_restored))
+  }
+
+  fun restoreFolderFromArchive(folderPath: String) {
+    val currentState = _state.value
+    val entry = currentState.archivedFolders.firstOrNull { it.path == folderPath } ?: return
+    val remainingArchived = currentState.archivedFolders.filterNot { it.path == folderPath }
+    val pathsToRestore = FolderPathHelper.normalizeRelativePaths(entry.allPaths)
+    val updatedFolders = (currentState.folders + pathsToRestore).distinct()
+    val updatedDocs =
+      currentState.documents.map { doc ->
+        if (doc.isArchived && doc.archivedByFolder == folderPath) {
+          doc.copy(isArchived = false, archivedAtEpochMs = null, archivedByFolder = null)
+        } else doc
+      }
+    _state.update {
+      it.copy(
+        folders = updatedFolders,
+        archivedFolders = remainingArchived,
+        documents = updatedDocs,
+      )
+    }
+    persistLibrary()
+    emitSnackbar(
+      appContext.getString(
+        R.string.archive_folder_restored,
+        FolderPathHelper.displayBreadcrumb(folderPath),
+      )
+    )
+  }
+
+  // endregion
+
   private fun persistLibrary() {
     val snapshot = _state.value
     viewModelScope.launch {
-      repository.saveLibrary(LibraryData(documents = snapshot.documents, folders = snapshot.folders))
+      repository.saveLibrary(
+        LibraryData(
+          documents = snapshot.documents,
+          folders = snapshot.folders,
+          archivedFolders = snapshot.archivedFolders,
+        )
+      )
       val stats = computeFullStorageStats(snapshot.documents)
       _state.update { it.copy(storageStats = stats) }
     }

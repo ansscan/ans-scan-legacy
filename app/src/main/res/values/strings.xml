@@ -1050,5 +1050,97 @@
     <string name="tmpl_pdf_unchecked_section">بنود سليمة / غير مرصودة</string>
     <string name="tmpl_pdf_no_checked">لم تُرصد أي مخالفات من القائمة</string>
     <string name="tmpl_pdf_signature_title">توقيع المفتش / المقر</string>
+
+    <!-- Batch: Auto Naming («تسمية تلقائية») -->
+    <string name="auto_name_setting_title">تسمية الملفات تلقائياً</string>
+    <string name="auto_name_setting_desc">اختار الطريقة اللي التطبيق يسمّي بيها أي مستند جديد لما تحفظه</string>
+    <string name="auto_name_mode_type_date">بالنوع والتاريخ</string>
+    <string name="auto_name_mode_ocr_line">بأول سطر من النص</string>
+    <string name="auto_name_mode_entity_number">بالجهة والرقم</string>
+    <string name="auto_name_mode_ask">اسألني كل مرة</string>
+    <string name="auto_name_default_type_label">نوع المستند الافتراضي (للتسمية بالنوع والتاريخ)</string>
+    <string name="auto_name_example_format">مثال: %1$s</string>
+    <string name="auto_name_ocr_fallback_note">لو لسه ما استخرجتش نص من الورقة هيتسمّى بالتاريخ تلقائياً</string>
+    <string name="auto_name_ask_title">تسمية المستند قبل الحفظ</string>
+    <string name="auto_name_entity_dialog_title">الجهة والرقم</string>
+    <string name="auto_name_entity_label">الجهة (اختياري)</string>
+    <string name="auto_name_number_label">الرقم (اختياري)</string>
+    <string name="auto_name_save_button">احفظ</string>
+
+    <!-- Batch: Tags («التاجات») -->
+    <string name="tags_action">التاجات</string>
+    <string name="tags_manage_title">إدارة التاجات</string>
+    <string name="tags_manage_desc">صنّف مستنداتك بعلامات زي «صيدلية النور» أو «مرور» أو «مهم» وفلتر بيها</string>
+    <string name="tags_add_label">تاج جديد</string>
+    <string name="tags_add_button">إضافة</string>
+    <string name="tags_existing_label">تاجات مستخدمة قبل كده</string>
+    <string name="tags_current_on_doc">تاجات المستند الحالي</string>
+    <string name="tags_none_on_doc">مفيش تاجات على المستند ده لسه</string>
+    <string name="tags_empty_title">مفيش تاجات لسه</string>
+    <string name="tags_empty_subtitle">افتح قائمة أي مستند واختار «التاجات» عشان تضيف علامات لتنظيم ملفاتك</string>
+    <string name="tags_filter_clear">كل التاجات</string>
+    <string name="tags_doc_count_format">%1$d مستند</string>
+    <string name="tags_rename_title">تغيير اسم التاج</string>
+    <string name="tags_rename_hint">الاسم الجديد للتاج</string>
+    <string name="tags_renamed_message">تم تغيير اسم التاج في كل المستندات</string>
+    <string name="tags_delete_title">مسح التاج؟</string>
+    <string name="tags_delete_message">التاج «%1$s» هيتشال من كل المستندات بس — المستندات نفسها مش هتتمسح.</string>
+    <string name="tags_deleted_message">تم مسح التاج من المستندات</string>
+    <string name="tags_saved_message">تم تحديث تاجات المستند</string>
+    <string name="tags_already_exists">في تاج تاني بنفس الاسم</string>
+
+    <!-- Batch: Folder Templates («قوالب المجلدات») -->
+    <string name="folder_templates_title">قوالب المجلدات</string>
+    <string name="folder_templates_desc">احفظ تقسيمة مجلداتك كقالب وأنشئ مجموعة كاملة بضغطة واحدة أو جوّه أي مجلد موجود</string>
+    <string name="folder_tmpl_save_current">احفظ الهيكل الحالي كقالب</string>
+    <string name="folder_tmpl_save_subtree">احفظ «%1$s» كقالب</string>
+    <string name="folder_tmpl_create_manual">قالب جديد بالكتابة</string>
+    <string name="folder_tmpl_name_label">اسم القالب</string>
+    <string name="folder_tmpl_paths_label">المجلدات الفرعية (سطر لكل مجلد — استخدم / للتفريع)</string>
+    <string name="folder_tmpl_paths_hint">محاضر\nإنذارات\nمراسلات</string>
+    <string name="folder_tmpl_saved">تم حفظ قالب المجلدات</string>
+    <string name="folder_tmpl_empty_title">مفيش قوالب مجلدات لسه</string>
+    <string name="folder_tmpl_empty_subtitle">احفظ تقسيمة مجلداتك الحالية كقالب أو اعمل قالب جديد بالكتابة عشان تكرره بسهولة</string>
+    <string name="folder_tmpl_no_folders_error">مفيش مجلدات حالياً عشان تحفظها كقالب — اعمل مجلدات الأول أو اكتب القالب يدوي</string>
+    <string name="folder_tmpl_validation">اكتب اسم القالب ومجلد واحد على الأقل</string>
+    <string name="folder_tmpl_apply_button">طبّق القالب</string>
+    <string name="folder_tmpl_apply_inside_action">طبّق قالب مجلدات هنا</string>
+    <string name="folder_tmpl_apply_dialog_title">تطبيق قالب «%1$s»</string>
+    <string name="folder_tmpl_apply_mode_new">مجموعة جديدة في الرئيسي</string>
+    <string name="folder_tmpl_apply_mode_inside">جوّه مجلد موجود</string>
+    <string name="folder_tmpl_root_name_label">اسم المجلد الرئيسي الجديد</string>
+    <string name="folder_tmpl_pick_parent_label">اختار المجلد اللي يتعمل جواه</string>
+    <string name="folder_tmpl_applied_format">تم إنشاء %1$d مجلد من القالب</string>
+    <string name="folder_tmpl_applied_none">كل مجلدات القالب دي موجودة بالفعل</string>
+    <string name="folder_tmpl_delete_title">مسح القالب؟</string>
+    <string name="folder_tmpl_delete_message">متأكد إنك عايز تمسح قالب «%1$s»؟ المجلدات اللي اتعملت قبل كده مش هتتمسح.</string>
+    <string name="folder_tmpl_deleted">تم مسح القالب</string>
+    <string name="folder_tmpl_count_format">%1$d مجلد</string>
+    <string name="folder_up_parent">رجوع للمجلد الأعلى</string>
+    <string name="folder_create_subfolder">مجلد فرعي</string>
+    <string name="folder_subfolders_label">مجلدات فرعية</string>
+
+    <!-- Batch: Archive («الأرشيف») -->
+    <string name="archive_title">الأرشيف</string>
+    <string name="archive_action">أرشفة</string>
+    <string name="archive_restore_action">رجّع من الأرشيف</string>
+    <string name="archive_entry_subtitle">مستندات ومجلدات مخبية بأمان وتقدر ترجّعها مكانها في أي وقت</string>
+    <string name="archive_desc">الأرشفة غير سلة المحذوفات: الملفات بتفضل محفوظة بكل بياناتها ومش بتظهر في المكتبة أو البحث لحد ما ترجّعها</string>
+    <string name="archive_folders_section">مجلدات مؤرشفة</string>
+    <string name="archive_docs_section">مستندات مؤرشفة</string>
+    <string name="archive_empty_title">الأرشيف فاضي</string>
+    <string name="archive_empty_subtitle">استخدم «أرشفة» من قائمة أي مستند أو مجلد عشان تخبّيه هنا وترجّعه وقت ما تحتاج</string>
+    <string name="archive_doc_done">تم نقل المستند للأرشيف</string>
+    <string name="archive_batch_done">تم أرشفة %1$d مستند</string>
+    <string name="archive_folder_done">تم أرشفة مجلد «%1$s»</string>
+    <string name="archive_doc_restored">تم استرجاع المستند من الأرشيف</string>
+    <string name="archive_folder_restored">تم استرجاع مجلد «%1$s» من الأرشيف</string>
+    <string name="archive_date_format">تاريخ الأرشفة: %1$s</string>
+    <string name="archive_folder_docs_count">%1$d مستند جواه</string>
+    <string name="archive_confirm_folder_title">أرشفة المجلد؟</string>
+    <string name="archive_confirm_folder_message">هيتأرشف مجلد «%1$s» وكل المجلدات الفرعية والمستندات اللي جواه. تقدر ترجّعهم كلهم من «الأرشيف» في أي وقت.</string>
+    <string name="storage_archived_label">مستندات في الأرشيف</string>
+    <string name="folder_archived_locked_blocked">فيه مستند مقفول جوه المجلد ده — افتحه أو شيل القفل الأول قبل ما تأرشف المجلد</string>
 </resources>
+
 

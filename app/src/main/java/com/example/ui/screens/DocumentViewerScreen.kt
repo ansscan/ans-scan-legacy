@@ -37,6 +37,7 @@ import androidx.compose.material.icons.automirrored.rounded.RotateRight
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.Approval
+import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.AutoFixOff
 import androidx.compose.material.icons.outlined.Badge
@@ -47,6 +48,7 @@ import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FormatListNumbered
 import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.LocalOffer
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.PhotoLibrary
@@ -172,6 +174,8 @@ fun DocumentViewerScreen(
   onExportToWordClick: () -> Unit,
   onExportToExcelClick: () -> Unit,
   onLockToggleClick: () -> Unit,
+  onTagsClick: () -> Unit,
+  onArchiveClick: () -> Unit,
   onRedactionClick: (Int) -> Unit,
   onReceiptClick: () -> Unit,
   onStampLibraryClick: (Int) -> Unit,
@@ -580,6 +584,25 @@ fun DocumentViewerScreen(
                   showOverflowMenu = false
                   onSaveLibraryClick()
                 },
+              )
+              DropdownMenuItem(
+                text = { Text(stringResource(R.string.tags_action)) },
+                leadingIcon = { Icon(Icons.Outlined.LocalOffer, contentDescription = null) },
+                onClick = {
+                  showOverflowMenu = false
+                  onTagsClick()
+                },
+                modifier = Modifier.testTag("viewer_menu_tags"),
+              )
+              DropdownMenuItem(
+                text = { Text(stringResource(R.string.archive_action)) },
+                leadingIcon = { Icon(Icons.Outlined.Archive, contentDescription = null) },
+                enabled = !draft.isNewDocument,
+                onClick = {
+                  showOverflowMenu = false
+                  onArchiveClick()
+                },
+                modifier = Modifier.testTag("viewer_menu_archive"),
               )
               DropdownMenuItem(
                 text = {

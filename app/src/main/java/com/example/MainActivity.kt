@@ -23,6 +23,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,13 +40,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.FolderCopy
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LibraryBooks
 import androidx.compose.material.icons.outlined.Lock
@@ -108,7 +113,9 @@ import com.example.model.ScanLaunchMode
 import com.example.model.ScannedDocument
 import com.example.data.BackupArchiveManager
 import com.example.data.BiometricUnlockHelper
+import com.example.data.FolderPathHelper
 import com.example.data.PdfPrintHelper
+import com.example.model.FolderTemplate
 import com.example.model.TrashedDocument
 import com.example.ui.AppScreen
 import com.example.ui.LockAttemptState
@@ -117,6 +124,8 @@ import com.example.ui.SafSaveRequest
 import com.example.ui.ScannerViewModel
 import com.example.ui.components.ChooseFolderDialog
 import com.example.ui.components.ConfirmActionDialog
+import com.example.ui.components.DocumentTagsDialog
+import com.example.ui.components.EntityNumberNameDialog
 import com.example.ui.components.ExportOverlaySheet
 import com.example.ui.components.ForgotPasswordDialog
 import com.example.ui.components.LongImageProgressDialog
@@ -127,6 +136,7 @@ import com.example.ui.components.PasswordVerifyDialog
 import com.example.ui.components.SetDocumentLockDialog
 import com.example.ui.components.ShareExportSheet
 import com.example.ui.components.TextInputDialog
+import com.example.ui.screens.ArchiveScreen
 import com.example.ui.screens.BackupScreen
 import com.example.ui.screens.BookSplitScreen
 import com.example.ui.screens.CaseBundleScreen
@@ -135,6 +145,7 @@ import com.example.ui.screens.CropScreen
 import com.example.ui.screens.DateStampScreen
 import com.example.ui.screens.DocumentViewerScreen
 import com.example.ui.screens.FilesTab
+import com.example.ui.screens.FolderTemplatesScreen
 import com.example.ui.screens.HomeDashboardTab
 import com.example.ui.screens.IdCardScreen
 import com.example.ui.screens.InspectionDictionaryScreen
@@ -150,6 +161,7 @@ import com.example.ui.screens.SignaturePadScreen
 import com.example.ui.screens.SignaturePlacementScreen
 import com.example.ui.screens.SmartEraseScreen
 import com.example.ui.screens.StampLibraryScreen
+import com.example.ui.screens.TagsScreen
 import com.example.ui.screens.TemplateFillerScreen
 import com.example.ui.screens.TextStampPlacementScreen
 import com.example.ui.screens.ToolsTab
@@ -193,6 +205,13 @@ private sealed interface ActiveDialog {
   data object WhiteboardInstruction : ActiveDialog
   data class ConfirmRereadReviewPage(val pageIndex: Int) : ActiveDialog
   data class ConfirmPermanentDeleteTrash(val item: TrashedDocument) : ActiveDialog
+  data class CreateSubfolder(val parent: String) : ActiveDialog
+  data class ConfirmArchiveFolder(val folderPath: String) : ActiveDialog
+  data class EditDocumentTags(val doc: ScannedDocument) : ActiveDialog
+  data class SaveFolderSubtreeTemplate(val folderPath: String) : ActiveDialog
+  data class ApplyTemplateInFolder(val parentFolder: String) : ActiveDialog
+  data class AskNameBeforeSave(val defaultName: String, val shareAfter: Boolean, val buildPdfFirst: Boolean) : ActiveDialog
+  data class EntityNumberBeforeSave(val fallbackPreview: String, val shareAfter: Boolean, val buildPdfFirst: Boolean) : ActiveDialog
 }
 
 class MainActivity : ComponentActivity() {
@@ -541,6 +560,31 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
     viewModel.clearSelection()
   }
 
+  fun triggerSaveDraft(shareAfter: Boolean, buildPdfFirst: Boolean) {
+    when {
+      viewModel.shouldPromptAskNameOnSave() -> {
+        dialogError = null
+        activeDialog =
+          ActiveDialog.AskNameBeforeSave(
+            defaultName = viewModel.resolvePreviewAutoNameForActiveDraft(),
+            shareAfter = shareAfter,
+            buildPdfFirst = buildPdfFirst,
+          )
+      }
+      viewModel.shouldPromptEntityNumberOnSave() -> {
+        dialogError = null
+        activeDialog =
+          ActiveDialog.EntityNumberBeforeSave(
+            fallbackPreview = viewModel.resolvePreviewAutoNameForActiveDraft(),
+            shareAfter = shareAfter,
+            buildPdfFirst = buildPdfFirst,
+          )
+      }
+      shareAfter -> viewModel.saveActiveDraftAndOpenShareSheet(buildPdfFirst = buildPdfFirst)
+      else -> viewModel.saveActiveDraftAndExit()
+    }
+  }
+
   Box(modifier = Modifier.fillMaxSize()) {
     when (val screen = state.screen) {
       AppScreen.MainTabs -> {
@@ -664,6 +708,7 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
                 onShareClick = viewModel::batchShareSelectedPdfs,
                 onCaseBundleClick = { viewModel.openCaseBundle(state.selectedDocIds.toList()) },
                 onMoveClick = { activeDialog = ActiveDialog.BatchMoveSelected },
+                onArchiveClick = viewModel::batchArchiveSelected,
                 onLockClick = viewModel::requestBatchLockSelected,
                 onDeleteClick = { activeDialog = ActiveDialog.ConfirmBatchDelete },
               )
@@ -711,9 +756,19 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
                       activeDialog = ActiveDialog.RenameDocument(doc)
                     }
                   },
+                  onTagsDocumentClick = { doc ->
+                    if (viewModel.ensureUnlockedForAction(doc)) {
+                      activeDialog = ActiveDialog.EditDocumentTags(doc)
+                    }
+                  },
                   onMoveDocumentClick = { doc ->
                     if (viewModel.ensureUnlockedForAction(doc)) {
                       activeDialog = ActiveDialog.MoveDocument(doc)
+                    }
+                  },
+                  onArchiveDocumentClick = { doc ->
+                    if (viewModel.ensureUnlockedForAction(doc)) {
+                      viewModel.archiveDocument(doc.id)
                     }
                   },
                   onShareDocumentClick = viewModel::openShareSheet,
@@ -739,13 +794,33 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
                     dialogError = null
                     activeDialog = ActiveDialog.CreateFolder
                   },
+                  onCreateSubfolderClick = { parent ->
+                    dialogError = null
+                    activeDialog = ActiveDialog.CreateSubfolder(parent)
+                  },
+                  onApplyTemplateInFolderClick = { parent ->
+                    if (state.folderTemplates.isEmpty()) {
+                      viewModel.openFolderTemplatesScreen()
+                    } else {
+                      activeDialog = ActiveDialog.ApplyTemplateInFolder(parent)
+                    }
+                  },
+                  onSaveFolderSubtreeTemplateClick = { folder ->
+                    dialogError = null
+                    activeDialog = ActiveDialog.SaveFolderSubtreeTemplate(folder)
+                  },
                   onRenameFolderClick = { folder ->
                     dialogError = null
                     activeDialog = ActiveDialog.RenameFolder(folder)
                   },
+                  onArchiveFolderClick = { folder ->
+                    activeDialog = ActiveDialog.ConfirmArchiveFolder(folder)
+                  },
                   onDeleteFolderClick = { folder ->
                     activeDialog = ActiveDialog.ConfirmDeleteFolder(folder)
                   },
+                  onSelectTagFilter = viewModel::selectTagFilter,
+                  onOpenTagsManagerClick = viewModel::openTagsScreen,
                   onScanClick = { startScanner(ScanLaunchMode.NEW_DOCUMENT) },
                   onImportImagesClick = { startImageImport(ScanLaunchMode.NEW_DOCUMENT) },
                   onDocumentClick = viewModel::openDocument,
@@ -757,9 +832,19 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
                       activeDialog = ActiveDialog.RenameDocument(doc)
                     }
                   },
+                  onTagsDocumentClick = { doc ->
+                    if (viewModel.ensureUnlockedForAction(doc)) {
+                      activeDialog = ActiveDialog.EditDocumentTags(doc)
+                    }
+                  },
                   onMoveDocumentClick = { doc ->
                     if (viewModel.ensureUnlockedForAction(doc)) {
                       activeDialog = ActiveDialog.MoveDocument(doc)
+                    }
+                  },
+                  onArchiveDocumentClick = { doc ->
+                    if (viewModel.ensureUnlockedForAction(doc)) {
+                      viewModel.archiveDocument(doc.id)
                     }
                   },
                   onShareDocumentClick = viewModel::openShareSheet,
@@ -769,6 +854,8 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
                       activeDialog = ActiveDialog.ConfirmDeleteDocument(doc)
                     }
                   },
+                  archivedCount = state.archivedBadgeCount,
+                  onOpenArchiveClick = viewModel::openArchiveScreen,
                   trashCount = state.trashedDocuments.size,
                   onOpenTrashClick = viewModel::openTrashScreen,
                 )
@@ -808,6 +895,9 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
                   onCompareVersionsClick = viewModel::openVersionCompare,
                   onCorrespondenceClick = viewModel::openCorrespondenceTracker,
                   onInspectionTemplatesClick = viewModel::openInspectionTemplates,
+                  onTagsClick = viewModel::openTagsScreen,
+                  onFolderTemplatesClick = viewModel::openFolderTemplatesScreen,
+                  onArchiveClick = viewModel::openArchiveScreen,
                 )
               }
 
@@ -822,10 +912,14 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
                   biometricEnrolled = state.biometricEnrolled,
                   biometricEnabled = state.biometricEnabled,
                   afterScanAction = state.afterScanAction,
+                  autoNamingMode = state.autoNamingMode,
+                  autoNamingDefaultType = state.autoNamingDefaultType,
                   onOpenDictionaryClick = viewModel::openInspectionDictionary,
                   onOpenBackupClick = viewModel::openBackupScreen,
                   onBiometricToggle = viewModel::setBiometricUnlockEnabled,
                   onAfterScanActionChange = viewModel::setAfterScanAction,
+                  onAutoNamingModeChange = viewModel::setAutoNamingMode,
+                  onAutoNamingDefaultTypeChange = viewModel::setAutoNamingDefaultType,
                   onSaveApiKey = viewModel::saveGeminiApiKey,
                   onDeleteApiKeyRequest = { activeDialog = ActiveDialog.ConfirmDeleteApiKey },
                   onOpenAiStudioLink = {
@@ -889,7 +983,7 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
             onDeleteDocumentRequest = {
               activeDialog = ActiveDialog.ConfirmDeleteDocument(draft.document)
             },
-            onSaveLibraryClick = viewModel::saveActiveDraftAndExit,
+            onSaveLibraryClick = { triggerSaveDraft(shareAfter = false, buildPdfFirst = false) },
             onOcrClick = viewModel::openOcrScreen,
             onReviewTextClick = viewModel::openOcrReview,
             onTranslateClick = { idx ->
@@ -927,12 +1021,22 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
             onExportToWordClick = { viewModel.exportActiveDraftToOffice(OfficeExportFormat.WORD) },
             onExportToExcelClick = { viewModel.exportActiveDraftToOffice(OfficeExportFormat.EXCEL) },
             onLockToggleClick = { viewModel.requestLockOrUnlockDocument(draft.document) },
+            onTagsClick = {
+              if (viewModel.ensureUnlockedForAction(draft.document)) {
+                activeDialog = ActiveDialog.EditDocumentTags(draft.document)
+              }
+            },
+            onArchiveClick = {
+              if (viewModel.ensureUnlockedForAction(draft.document)) {
+                viewModel.archiveDocument(draft.document.id)
+              }
+            },
             onRedactionClick = viewModel::openRedactionForPage,
             onReceiptClick = viewModel::openReceiptForActiveDraft,
             onStampLibraryClick = viewModel::openStampLibraryForPage,
             onUndoTextStampClick = viewModel::undoTextStampOnPage,
-            onShareClick = { viewModel.saveActiveDraftAndOpenShareSheet(buildPdfFirst = false) },
-            onSavePdfClick = { viewModel.saveActiveDraftAndOpenShareSheet(buildPdfFirst = true) },
+            onShareClick = { triggerSaveDraft(shareAfter = true, buildPdfFirst = false) },
+            onSavePdfClick = { triggerSaveDraft(shareAfter = true, buildPdfFirst = true) },
           )
         }
       }
@@ -1266,8 +1370,8 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
 
       is AppScreen.CaseBundle -> {
         val unlockedDocs =
-          remember(state.documents, state.sessionUnlockedDocIds) {
-            state.documents.filter { !state.isEffectivelyLocked(it) && it.pages.isNotEmpty() }
+          remember(state.activeDocuments, state.sessionUnlockedDocIds) {
+            state.activeDocuments.filter { !state.isEffectivelyLocked(it) && it.pages.isNotEmpty() }
           }
         CaseBundleScreen(
           unlockedDocuments = unlockedDocs,
@@ -1360,8 +1464,8 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
 
       AppScreen.VersionCompare -> {
         val unlockedDocs =
-          remember(state.documents, state.sessionUnlockedDocIds) {
-            state.documents.filter { !state.isEffectivelyLocked(it) && it.pages.isNotEmpty() }
+          remember(state.activeDocuments, state.sessionUnlockedDocIds) {
+            state.activeDocuments.filter { !state.isEffectivelyLocked(it) && it.pages.isNotEmpty() }
           }
         VersionCompareScreen(
           unlockedDocuments = unlockedDocs,
@@ -1425,6 +1529,41 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
               printAfter = printAfter,
             )
           },
+        )
+      }
+
+      AppScreen.Tags -> {
+        TagsScreen(
+          tags = state.allTags,
+          onBackClick = viewModel::closeTagsScreen,
+          onTagFilterClick = viewModel::openTagFilterFromManager,
+          onRenameTag = viewModel::renameTagEverywhere,
+          onDeleteTag = viewModel::deleteTagEverywhere,
+        )
+      }
+
+      AppScreen.FolderTemplates -> {
+        FolderTemplatesScreen(
+          templates = state.folderTemplates,
+          currentFolders = state.folders,
+          onBackClick = viewModel::closeFolderTemplatesScreen,
+          onSaveCurrentStructure = { name -> viewModel.saveCurrentFoldersAsTemplate(name, null) },
+          onCreateManualTemplate = viewModel::createManualFolderTemplate,
+          onApplyTemplate = { tmpl, rootName, parent ->
+            viewModel.applyFolderTemplate(tmpl, rootName, parent)
+          },
+          onDeleteTemplate = viewModel::deleteFolderTemplate,
+        )
+      }
+
+      AppScreen.Archive -> {
+        ArchiveScreen(
+          archivedFolders = state.archivedFolders,
+          allDocuments = state.documents,
+          pageFileProvider = viewModel::pageFile,
+          onBackClick = viewModel::closeArchiveScreen,
+          onRestoreFolder = viewModel::restoreFolderFromArchive,
+          onRestoreDocument = viewModel::restoreDocumentFromArchive,
         )
       }
     }
@@ -2222,6 +2361,191 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
       )
     }
 
+    is ActiveDialog.CreateSubfolder -> {
+      TextInputDialog(
+        title = stringResource(R.string.folder_create_subfolder),
+        label = stringResource(R.string.folder_name_hint),
+        initialValue = "",
+        confirmLabel = stringResource(R.string.create),
+        errorText = dialogError,
+        onDismiss = {
+          dialogError = null
+          activeDialog = null
+        },
+        onConfirm = { name ->
+          val err = viewModel.createFolder(name, parentFolder = dialog.parent)
+          if (err == null) {
+            dialogError = null
+            activeDialog = null
+          } else {
+            dialogError = err
+          }
+        },
+      )
+    }
+
+    is ActiveDialog.ConfirmArchiveFolder -> {
+      val display = FolderPathHelper.displayBreadcrumb(dialog.folderPath)
+      ConfirmActionDialog(
+        title = stringResource(R.string.archive_confirm_folder_title),
+        message = stringResource(R.string.archive_confirm_folder_message, display),
+        confirmLabel = stringResource(R.string.archive_action),
+        isDestructive = false,
+        onDismiss = { activeDialog = null },
+        onConfirm = {
+          val path = dialog.folderPath
+          activeDialog = null
+          viewModel.archiveFolder(path)
+        },
+      )
+    }
+
+    is ActiveDialog.EditDocumentTags -> {
+      DocumentTagsDialog(
+        documentName = dialog.doc.name,
+        initialTags = dialog.doc.tags,
+        allExistingTags = state.allTags.map { it.name },
+        onDismiss = { activeDialog = null },
+        onSave = { tags ->
+          val docId = dialog.doc.id
+          activeDialog = null
+          viewModel.updateDocumentTags(docId, tags)
+        },
+      )
+    }
+
+    is ActiveDialog.SaveFolderSubtreeTemplate -> {
+      val leaf = FolderPathHelper.leafNameOf(dialog.folderPath)
+      TextInputDialog(
+        title = stringResource(R.string.folder_tmpl_save_subtree, leaf),
+        label = stringResource(R.string.folder_tmpl_name_label),
+        initialValue = leaf,
+        confirmLabel = stringResource(R.string.save),
+        errorText = dialogError,
+        onDismiss = {
+          dialogError = null
+          activeDialog = null
+        },
+        onConfirm = { name ->
+          val err = viewModel.saveCurrentFoldersAsTemplate(name, subtreeRoot = dialog.folderPath)
+          if (err == null) {
+            dialogError = null
+            activeDialog = null
+          } else {
+            dialogError = err
+          }
+        },
+      )
+    }
+
+    is ActiveDialog.ApplyTemplateInFolder -> {
+      AlertDialog(
+        onDismissRequest = { activeDialog = null },
+        title = { Text(stringResource(R.string.folder_tmpl_apply_inside_action)) },
+        text = {
+          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+              text = FolderPathHelper.displayBreadcrumb(dialog.parentFolder),
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            state.folderTemplates.forEach { tmpl: FolderTemplate ->
+              Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                modifier =
+                  Modifier.fillMaxWidth()
+                    .clickable {
+                      val parent = dialog.parentFolder
+                      activeDialog = null
+                      viewModel.applyFolderTemplate(tmpl, null, parent)
+                    }
+                    .testTag("pick_tmpl_for_folder_${tmpl.id}"),
+              ) {
+                Row(
+                  modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                  Icon(
+                    imageVector = Icons.Outlined.FolderCopy,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp),
+                  )
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                      text = tmpl.name,
+                      style = MaterialTheme.typography.titleSmall,
+                      fontWeight = FontWeight.SemiBold,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                      text = stringResource(R.string.folder_tmpl_count_format, tmpl.paths.size),
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                }
+              }
+            }
+          }
+        },
+        confirmButton = {
+          TextButton(onClick = { activeDialog = null }) {
+            Text(stringResource(R.string.cancel))
+          }
+        },
+        modifier = Modifier.testTag("pick_tmpl_for_folder_dialog"),
+      )
+    }
+
+    is ActiveDialog.AskNameBeforeSave -> {
+      TextInputDialog(
+        title = stringResource(R.string.auto_name_ask_title),
+        label = stringResource(R.string.document_name_hint),
+        initialValue = dialog.defaultName,
+        confirmLabel = stringResource(R.string.auto_name_save_button),
+        errorText = dialogError,
+        onDismiss = {
+          dialogError = null
+          activeDialog = null
+        },
+        onConfirm = { chosen ->
+          val clean = chosen.trim().ifEmpty { dialog.defaultName }
+          val shareAfter = dialog.shareAfter
+          val buildPdfFirst = dialog.buildPdfFirst
+          dialogError = null
+          activeDialog = null
+          if (shareAfter) {
+            viewModel.saveActiveDraftAndOpenShareSheet(buildPdfFirst = buildPdfFirst, overrideName = clean)
+          } else {
+            viewModel.saveActiveDraftAndExit(overrideName = clean)
+          }
+        },
+      )
+    }
+
+    is ActiveDialog.EntityNumberBeforeSave -> {
+      EntityNumberNameDialog(
+        previewFallback = dialog.fallbackPreview,
+        onDismiss = { activeDialog = null },
+        onConfirm = { entity, number ->
+          val resolved = viewModel.resolveEntityNumberName(entity, number)
+          val shareAfter = dialog.shareAfter
+          val buildPdfFirst = dialog.buildPdfFirst
+          activeDialog = null
+          if (shareAfter) {
+            viewModel.saveActiveDraftAndOpenShareSheet(buildPdfFirst = buildPdfFirst, overrideName = resolved)
+          } else {
+            viewModel.saveActiveDraftAndExit(overrideName = resolved)
+          }
+        },
+      )
+    }
+
     null -> Unit
   }
 }
@@ -2382,6 +2706,7 @@ private fun BatchSelectionBar(
   onShareClick: () -> Unit,
   onCaseBundleClick: () -> Unit,
   onMoveClick: () -> Unit,
+  onArchiveClick: () -> Unit,
   onLockClick: () -> Unit,
   onDeleteClick: () -> Unit,
 ) {
@@ -2393,8 +2718,11 @@ private fun BatchSelectionBar(
     Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding()) {
       HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
       Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp, horizontal = 2.dp),
-        horizontalArrangement = Arrangement.SpaceEvenly,
+        modifier =
+          Modifier.fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(vertical = 8.dp, horizontal = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
         BatchActionItem(
@@ -2417,6 +2745,13 @@ private fun BatchSelectionBar(
           tint = MaterialTheme.colorScheme.onSurface,
           onClick = onMoveClick,
           tag = "batch_move_button",
+        )
+        BatchActionItem(
+          icon = Icons.Outlined.Archive,
+          label = stringResource(R.string.archive_action),
+          tint = MaterialTheme.colorScheme.onSurface,
+          onClick = onArchiveClick,
+          tag = "batch_archive_button",
         )
         BatchActionItem(
           icon = Icons.Outlined.Lock,

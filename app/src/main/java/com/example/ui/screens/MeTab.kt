@@ -4,6 +4,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,6 +24,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.CloudQueue
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.MenuBook
@@ -59,10 +62,14 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.AutoNamingHelper
+import com.example.data.AutoNamingPreferences
 import com.example.model.AfterScanAction
+import com.example.model.AutoNamingMode
 import com.example.model.StorageStats
 import com.example.util.ArabicUtils
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MeTab(
   versionName: String,
@@ -74,10 +81,14 @@ fun MeTab(
   biometricEnrolled: Boolean,
   biometricEnabled: Boolean,
   afterScanAction: AfterScanAction,
+  autoNamingMode: AutoNamingMode,
+  autoNamingDefaultType: String,
   onOpenDictionaryClick: () -> Unit,
   onOpenBackupClick: () -> Unit,
   onBiometricToggle: (Boolean) -> Unit,
   onAfterScanActionChange: (AfterScanAction) -> Unit,
+  onAutoNamingModeChange: (AutoNamingMode) -> Unit,
+  onAutoNamingDefaultTypeChange: (String) -> Unit,
   onSaveApiKey: (String) -> Unit,
   onDeleteApiKeyRequest: () -> Unit,
   onOpenAiStudioLink: () -> Unit,
@@ -390,6 +401,102 @@ fun MeTab(
         }
       }
 
+      // Auto naming setting («تسمية الملفات تلقائياً»)
+      item {
+        Surface(
+          shape = RoundedCornerShape(20.dp),
+          color = MaterialTheme.colorScheme.surface,
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.42f)),
+          modifier = Modifier.fillMaxWidth().testTag("me_auto_naming_card"),
+        ) {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Outlined.DriveFileRenameOutline,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+              )
+              Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                  text = stringResource(R.string.auto_name_setting_title),
+                  style = MaterialTheme.typography.titleMedium,
+                  fontWeight = FontWeight.Bold,
+                  color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                  text = stringResource(R.string.auto_name_setting_desc),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
+            FlowRow(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              AutoNamingMode.entries.forEach { mode ->
+                val selected = autoNamingMode == mode
+                FilterChip(
+                  selected = selected,
+                  onClick = { onAutoNamingModeChange(mode) },
+                  label = { Text(stringResource(mode.labelRes), maxLines = 1) },
+                  modifier =
+                    Modifier.height(48.dp)
+                      .testTag("me_auto_name_mode_${mode.name.lowercase()}"),
+                )
+              }
+            }
+
+            if (autoNamingMode == AutoNamingMode.BY_TYPE_AND_DATE) {
+              Text(
+                text = stringResource(R.string.auto_name_default_type_label),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+              FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+              ) {
+                AutoNamingPreferences.PRESET_TYPES.forEach { preset ->
+                  val selected = autoNamingDefaultType == preset
+                  FilterChip(
+                    selected = selected,
+                    onClick = { onAutoNamingDefaultTypeChange(preset) },
+                    label = { Text(preset, maxLines = 1) },
+                    modifier = Modifier.height(48.dp).testTag("me_auto_name_type_$preset"),
+                  )
+                }
+              }
+              val example =
+                AutoNamingHelper.buildTypeDateName(
+                  autoNamingDefaultType,
+                  System.currentTimeMillis(),
+                )
+              Text(
+                text = stringResource(R.string.auto_name_example_format, example),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.testTag("me_auto_name_example"),
+              )
+            } else if (autoNamingMode == AutoNamingMode.BY_FIRST_OCR_LINE) {
+              Text(
+                text = stringResource(R.string.auto_name_ocr_fallback_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+          }
+        }
+      }
+
       // Online OCR (Gemini API key) settings card
       item {
         Surface(
@@ -598,6 +705,12 @@ fun MeTab(
                 ArabicUtils.formatFileSize(context, stats.trashBytes)
               },
             )
+            if (stats.archivedCount > 0) {
+              MeStatRow(
+                stringResource(R.string.storage_archived_label),
+                stats.archivedCount.toString(),
+              )
+            }
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
             MeStatRow(
               label = stringResource(R.string.storage_total_label),

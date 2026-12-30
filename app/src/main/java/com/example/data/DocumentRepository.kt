@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.Context
 import android.net.Uri
+import com.example.model.ArchivedFolderEntry
 import com.example.model.CaseBundleResult
 import com.example.model.CorrespondenceEntry
 import com.example.model.CropQuad
@@ -32,6 +33,7 @@ import org.json.JSONObject
 data class LibraryData(
   val documents: List<ScannedDocument> = emptyList(),
   val folders: List<String> = emptyList(),
+  val archivedFolders: List<ArchivedFolderEntry> = emptyList(),
 )
 
 /**
@@ -67,17 +69,40 @@ class DocumentRepository(private val context: Context) {
           }
         }
 
+        val archivedFoldersArray = root.optJSONArray("archivedFolders") ?: JSONArray()
+        val archivedFolders = mutableListOf<ArchivedFolderEntry>()
+        for (i in 0 until archivedFoldersArray.length()) {
+          val aObj = archivedFoldersArray.optJSONObject(i) ?: continue
+          val path = aObj.optString("path").trim().takeIf { it.isNotEmpty() } ?: continue
+          val subArr = aObj.optJSONArray("subPaths") ?: JSONArray()
+          val subPaths = mutableListOf<String>()
+          for (j in 0 until subArr.length()) {
+            val sp = subArr.optString(j).trim()
+            if (sp.isNotEmpty()) subPaths.add(sp)
+          }
+          val archivedAt = aObj.optLong("archivedAtEpochMs", System.currentTimeMillis())
+          if (archivedFolders.none { it.path == path }) {
+            archivedFolders.add(
+              ArchivedFolderEntry(path = path, subPaths = subPaths, archivedAtEpochMs = archivedAt)
+            )
+          }
+        }
+
+        val allKnownFolders =
+          (folders + archivedFolders.flatMap { it.allPaths }).distinct()
+
         val docsArray = root.optJSONArray("documents") ?: JSONArray()
         val docs = mutableListOf<ScannedDocument>()
         for (i in 0 until docsArray.length()) {
           val obj = docsArray.optJSONObject(i) ?: continue
-          val parsed = documentFromJson(obj, documentsDir, validFolders = folders)
+          val parsed = documentFromJson(obj, documentsDir, validFolders = allKnownFolders)
           if (parsed != null) docs.add(parsed)
         }
 
         LibraryData(
           documents = docs.sortedByDescending { it.createdAt },
           folders = folders,
+          archivedFolders = archivedFolders.sortedByDescending { it.archivedAtEpochMs },
         )
       } catch (_: Exception) {
         LibraryData()
@@ -90,6 +115,19 @@ class DocumentRepository(private val context: Context) {
       val foldersArray = JSONArray()
       data.folders.forEach { foldersArray.put(it) }
       root.put("folders", foldersArray)
+
+      val archivedFoldersArray = JSONArray()
+      data.archivedFolders.forEach { entry ->
+        val subArr = JSONArray()
+        entry.subPaths.forEach { subArr.put(it) }
+        archivedFoldersArray.put(
+          JSONObject()
+            .put("path", entry.path)
+            .put("subPaths", subArr)
+            .put("archivedAtEpochMs", entry.archivedAtEpochMs)
+        )
+      }
+      root.put("archivedFolders", archivedFoldersArray)
 
       val docsArray = JSONArray()
       data.documents
@@ -122,6 +160,27 @@ class DocumentRepository(private val context: Context) {
           iterations = lockIterations,
         )
       } else null
+    val tagsArray = obj.optJSONArray("tags")
+    val tags =
+      if (tagsArray != null) {
+        buildList {
+          for (t in 0 until tagsArray.length()) {
+            val tag = tagsArray.optString(t).trim()
+            if (tag.isNotEmpty() && none { ArabicUtils.normalizeArabic(it) == ArabicUtils.normalizeArabic(tag) }) {
+              add(tag)
+            }
+          }
+        }
+      } else {
+        emptyList()
+      }
+    val isArchived = obj.optBoolean("isArchived", false)
+    val archivedAtEpochMs =
+      if (!obj.has("archivedAtEpochMs") || obj.isNull("archivedAtEpochMs")) null
+      else obj.optLong("archivedAtEpochMs").takeIf { it > 0L }
+    val archivedByFolder =
+      if (!obj.has("archivedByFolder") || obj.isNull("archivedByFolder")) null
+      else obj.optString("archivedByFolder").trim().takeIf { it.isNotEmpty() }
 
     val docFolder = File(baseDir, id)
     val pagesArray = obj.optJSONArray("pages") ?: JSONArray()
@@ -322,6 +381,10 @@ class DocumentRepository(private val context: Context) {
       ocrEngine = ocrEngine,
       pages = pages,
       lock = docLock,
+      tags = tags,
+      isArchived = isArchived,
+      archivedAtEpochMs = archivedAtEpochMs,
+      archivedByFolder = archivedByFolder,
     )
   }
 
@@ -334,6 +397,12 @@ class DocumentRepository(private val context: Context) {
     docObj.put("pageCount", doc.pageCount)
     docObj.put("filter", doc.filter.name)
     docObj.put("ocrEngine", doc.ocrEngine.name)
+    val tagsArr = JSONArray()
+    doc.tags.forEach { tagsArr.put(it) }
+    docObj.put("tags", tagsArr)
+    docObj.put("isArchived", doc.isArchived)
+    docObj.put("archivedAtEpochMs", doc.archivedAtEpochMs ?: JSONObject.NULL)
+    docObj.put("archivedByFolder", doc.archivedByFolder ?: JSONObject.NULL)
     doc.lock?.let { lock ->
       docObj.put("lockSalt", lock.saltBase64)
       docObj.put("lockHash", lock.hashBase64)
@@ -1367,15 +1436,18 @@ class DocumentRepository(private val context: Context) {
       val libraryBytes = directorySizeBytes(documentsDir) + (if (indexFile.exists()) indexFile.length() else 0L)
       val trashBytes = directorySizeBytes(trashDir) + (if (trashIndexFile.exists()) trashIndexFile.length() else 0L)
       val exportsBytes = directorySizeBytes(exportsDir)
+      val activeDocs = documents.filterNot { it.isArchived }
+      val archivedCount = documents.count { it.isArchived }
       StorageStats(
-        documentCount = documents.size,
-        totalPages = documents.sumOf { it.pageCount },
+        documentCount = activeDocs.size,
+        totalPages = activeDocs.sumOf { it.pageCount },
         libraryBytes = libraryBytes,
         signaturesCount = signaturesCount,
         signaturesBytes = signaturesBytes,
         exportsBytes = exportsBytes,
         trashCount = trashCount,
         trashBytes = trashBytes,
+        archivedCount = archivedCount,
       )
     }
 
