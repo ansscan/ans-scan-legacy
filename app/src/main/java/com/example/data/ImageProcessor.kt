@@ -26,6 +26,7 @@ import androidx.core.content.res.ResourcesCompat
 import com.example.R
 import com.example.model.CropQuad
 import com.example.model.EraseStroke
+import com.example.model.PageNoteAnnotation
 import com.example.model.RestoreEnhanceParams
 import com.example.model.ScanFilter
 import com.example.model.StampCorner
@@ -164,10 +165,13 @@ object ImageProcessor {
     filter: ScanFilter,
     maxDimension: Int,
     useCache: Boolean = true,
+    context: Context? = null,
+    noteAnnotation: PageNoteAnnotation? = null,
   ): Bitmap? {
     if (!file.exists() || !file.isFile) return null
     val normalizedRotation = normalizeRotation(rotationDegrees)
-    val cacheKey = "${file.absolutePath}|${file.lastModified()}|$normalizedRotation|${filter.name}|$maxDimension"
+    val noteKey = noteAnnotation?.takeIf { it.text.isNotBlank() }?.cacheKey() ?: "none"
+    val cacheKey = "${file.absolutePath}|${file.lastModified()}|$normalizedRotation|${filter.name}|$maxDimension|$noteKey"
     if (useCache) {
       bitmapCache.get(cacheKey)?.let { cached ->
         if (!cached.isRecycled) return cached
@@ -175,9 +179,20 @@ object ImageProcessor {
     }
 
     val decoded = decodeSampledBitmap(file, maxDimension) ?: return null
-    val processed = transformBitmap(decoded, normalizedRotation, filter)
+    var processed = transformBitmap(decoded, normalizedRotation, filter)
     if (processed !== decoded) {
       decoded.recycle()
+    }
+    if (noteAnnotation != null && noteAnnotation.text.isNotBlank()) {
+      val mutable =
+        if (processed.isMutable) processed
+        else {
+          val copy = processed.copy(Bitmap.Config.ARGB_8888, true)
+          if (copy != null && copy !== processed) processed.recycle()
+          copy ?: processed
+        }
+      PageNoteRenderer.drawNoteOnBitmap(context, mutable, noteAnnotation)
+      processed = mutable
     }
     if (useCache) {
       bitmapCache.put(cacheKey, processed)
@@ -611,6 +626,8 @@ object ImageProcessor {
             filter = spec.filter,
             maxDimension = 2048,
             useCache = false,
+            context = context,
+            noteAnnotation = spec.noteAnnotation,
           ) ?: return@forEachIndexed
 
         try {
@@ -755,6 +772,7 @@ object ImageProcessor {
           filter = spec.filter,
           maxDimension = 2400,
           useCache = false,
+          noteAnnotation = spec.noteAnnotation,
         ) ?: return@forEachIndexed
       try {
         val pageNumber = (index + 1).toString().padStart(2, '0')
@@ -1458,7 +1476,24 @@ object ImageProcessor {
 
         var processed: Bitmap? = null
         try {
-          processed = transformBitmap(raw, normRot, spec.filter)
+          val transformed = transformBitmap(raw, normRot, spec.filter)
+          val note = spec.noteAnnotation
+          processed =
+            if (note != null && note.text.isNotBlank()) {
+              val mutable =
+                if (transformed.isMutable) transformed
+                else {
+                  val copy = transformed.copy(Bitmap.Config.ARGB_8888, true)
+                  if (copy != null && copy !== transformed && transformed !== raw) {
+                    transformed.recycle()
+                  }
+                  copy ?: transformed
+                }
+              PageNoteRenderer.drawNoteOnBitmap(null, mutable, note)
+              mutable
+            } else {
+              transformed
+            }
           val destRect = RectF(0f, currentY, chosenWidth.toFloat(), currentY + targetH.toFloat())
           canvas.drawBitmap(processed, null, destRect, drawPaint)
         } finally {
@@ -1699,6 +1734,7 @@ data class ExportPageSpec(
   val file: File,
   val rotationDegrees: Int,
   val filter: ScanFilter,
+  val noteAnnotation: PageNoteAnnotation? = null,
 )
 
 enum class LongImageFailureKind {

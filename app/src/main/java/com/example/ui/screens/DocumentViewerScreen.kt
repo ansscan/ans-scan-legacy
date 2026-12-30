@@ -41,6 +41,7 @@ import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.AutoFixOff
 import androidx.compose.material.icons.outlined.Badge
+import androidx.compose.material.icons.outlined.Compress
 import androidx.compose.material.icons.outlined.Crop
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
@@ -59,6 +60,7 @@ import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.StickyNote2
 import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material.icons.outlined.TextSnippet
 import androidx.compose.material.icons.outlined.Translate
@@ -180,6 +182,8 @@ fun DocumentViewerScreen(
   onReceiptClick: () -> Unit,
   onStampLibraryClick: (Int) -> Unit,
   onUndoTextStampClick: (Int) -> Unit,
+  onPageNoteClick: (Int) -> Unit,
+  onCompressToSizeClick: () -> Unit,
   onShareClick: () -> Unit,
   onSavePdfClick: () -> Unit,
 ) {
@@ -519,6 +523,33 @@ fun DocumentViewerScreen(
                 )
               }
               DropdownMenuItem(
+                text = {
+                  Text(
+                    stringResource(
+                      if (currentPage?.noteAnnotation != null) R.string.page_note_edit_action
+                      else R.string.page_note_action
+                    )
+                  )
+                },
+                leadingIcon = { Icon(Icons.Outlined.StickyNote2, contentDescription = null) },
+                enabled = currentPage != null,
+                onClick = {
+                  showOverflowMenu = false
+                  onPageNoteClick(safeIndex)
+                },
+                modifier = Modifier.testTag("viewer_menu_page_note"),
+              )
+              DropdownMenuItem(
+                text = { Text(stringResource(R.string.compress_size_action)) },
+                leadingIcon = { Icon(Icons.Outlined.Compress, contentDescription = null) },
+                enabled = doc.pages.isNotEmpty(),
+                onClick = {
+                  showOverflowMenu = false
+                  onCompressToSizeClick()
+                },
+                modifier = Modifier.testTag("viewer_menu_compress_size"),
+              )
+              DropdownMenuItem(
                 text = { Text(stringResource(R.string.overlay_action_title)) },
                 leadingIcon = { Icon(Icons.Outlined.FormatListNumbered, contentDescription = null) },
                 enabled = doc.pages.isNotEmpty(),
@@ -827,6 +858,7 @@ fun DocumentViewerScreen(
                       contentDescription = stringResource(R.string.page_thumbnail_desc, index + 1),
                       maxDimension = 220,
                       contentScale = ContentScale.Crop,
+                      noteAnnotation = page.noteAnnotation,
                       modifier = Modifier.fillMaxSize(),
                     )
                     Surface(
@@ -1280,6 +1312,51 @@ fun DocumentViewerScreen(
         }
       }
 
+      // Small note-on-page status line with quick edit
+      if (currentPage != null && currentPage.noteAnnotation != null) {
+        Surface(
+          color = viewerPanel,
+          modifier = Modifier.fillMaxWidth().testTag("viewer_page_note_indicator"),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+              modifier = Modifier.weight(1f),
+            ) {
+              Icon(
+                imageVector = Icons.Outlined.StickyNote2,
+                contentDescription = null,
+                tint = viewerAccent,
+                modifier = Modifier.size(15.dp),
+              )
+              Text(
+                text = currentPage.noteAnnotation.text,
+                style = MaterialTheme.typography.labelMedium,
+                color = viewerText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+            TextButton(
+              onClick = { onPageNoteClick(safeIndex) },
+              contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+              modifier = Modifier.height(48.dp).testTag("viewer_edit_page_note_button"),
+            ) {
+              Text(
+                text = stringResource(R.string.page_note_edit_action),
+                style = MaterialTheme.typography.labelSmall,
+                color = viewerAccent,
+              )
+            }
+          }
+        }
+      }
+
       // Small restore/enhance status line with undo button
       if (currentPage != null && currentPage.isRestored) {
         Surface(
@@ -1454,6 +1531,7 @@ fun DocumentViewerScreen(
             contentScale = ContentScale.Fit,
             backgroundColor = viewerBg,
             showLoadingSpinner = true,
+            noteAnnotation = currentPage.noteAnnotation,
             modifier =
               Modifier.fillMaxSize()
                 .padding(14.dp)

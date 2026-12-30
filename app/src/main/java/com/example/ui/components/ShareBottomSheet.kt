@@ -18,9 +18,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Compress
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FormatListNumbered
@@ -70,6 +73,7 @@ fun ShareExportSheet(
   onExportLongImage: () -> Unit,
   onExportToWord: () -> Unit,
   onExportToExcel: () -> Unit,
+  onCompressToSize: () -> Unit,
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -82,6 +86,7 @@ fun ShareExportSheet(
     Column(
       modifier =
         Modifier.fillMaxWidth()
+          .verticalScroll(rememberScrollState())
           .navigationBarsPadding()
           .padding(bottom = 16.dp)
           .testTag("share_export_sheet"),
@@ -126,6 +131,7 @@ fun ShareExportSheet(
                 contentDescription = stringResource(R.string.page_thumbnail_desc, index + 1),
                 maxDimension = 280,
                 contentScale = ContentScale.Crop,
+                noteAnnotation = page.noteAnnotation,
                 modifier = Modifier.fillMaxSize(),
               )
               Surface(
@@ -222,6 +228,12 @@ fun ShareExportSheet(
         title = stringResource(R.string.export_to_word),
         onClick = onExportToWord,
         tag = "share_option_word",
+      )
+      ShareOptionRow(
+        icon = Icons.Outlined.Compress,
+        title = stringResource(R.string.compress_size_action),
+        onClick = onCompressToSize,
+        tag = "share_option_compress_size",
       )
       ShareOptionRow(
         icon = Icons.Outlined.TableChart,

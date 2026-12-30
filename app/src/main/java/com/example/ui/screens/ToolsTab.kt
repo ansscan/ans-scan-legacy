@@ -20,6 +20,7 @@ import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Assignment
 import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.Badge
+import androidx.compose.material.icons.outlined.CallSplit
 import androidx.compose.material.icons.outlined.Compare
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.CreateNewFolder
@@ -35,6 +36,7 @@ import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.StickyNote2
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.outlined.Tv
 import androidx.compose.material.icons.outlined.UploadFile
@@ -84,6 +86,8 @@ fun ToolsTab(
   onTagsClick: () -> Unit,
   onFolderTemplatesClick: () -> Unit,
   onDuplicatesClick: () -> Unit,
+  onMergeSplitClick: () -> Unit,
+  onPageNoteClick: () -> Unit,
   onArchiveClick: () -> Unit,
 ) {
   Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -365,6 +369,28 @@ fun ToolsTab(
           bgColor = Color(0x242DD4BF),
           onClick = onFolderTemplatesClick,
           tag = "tools_folder_templates_card",
+        )
+      }
+      item {
+        ToolRowCard(
+          icon = Icons.Outlined.CallSplit,
+          title = stringResource(R.string.tool_merge_split),
+          description = stringResource(R.string.tool_merge_split_desc),
+          tint = Color(0xFF60A5FA),
+          bgColor = Color(0x2460A5FA),
+          onClick = onMergeSplitClick,
+          tag = "tools_merge_split_card",
+        )
+      }
+      item {
+        ToolRowCard(
+          icon = Icons.Outlined.StickyNote2,
+          title = stringResource(R.string.page_note_action),
+          description = stringResource(R.string.page_note_hint),
+          tint = Color(0xFFFDE047),
+          bgColor = Color(0x24FDE047),
+          onClick = onPageNoteClick,
+          tag = "tools_page_note_card",
         )
       }
       item {

@@ -433,6 +433,7 @@ object CaseBundleGenerator {
               filter = sp.effectiveFilter(doc.filter),
               maxDimension = MAX_PAGE_RENDER_DIM,
               useCache = false,
+              noteAnnotation = sp.noteAnnotation,
             ) ?: return@forEach
           try {
             createdPageNumber++

@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Approval
 import androidx.compose.material.icons.outlined.Assignment
 import androidx.compose.material.icons.outlined.Badge
+import androidx.compose.material.icons.outlined.CallSplit
 import androidx.compose.material.icons.outlined.Compare
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Draw
@@ -96,6 +97,7 @@ fun HomeDashboardTab(
   onCorrespondenceClick: () -> Unit,
   onInspectionTemplatesClick: () -> Unit,
   onDuplicatesClick: () -> Unit,
+  onMergeSplitClick: () -> Unit,
   onOpenDocumentByIdClick: (String) -> Unit,
   onViewAllClick: () -> Unit,
   onDocumentClick: (ScannedDocument) -> Unit,
@@ -377,6 +379,15 @@ fun HomeDashboardTab(
               bgColor = Color(0x24F87171),
               onClick = onDuplicatesClick,
               tag = "home_tool_duplicates",
+              modifier = Modifier.weight(1f),
+            )
+            HomeToolCard(
+              icon = Icons.Outlined.CallSplit,
+              label = stringResource(R.string.tool_merge_split),
+              tint = Color(0xFF60A5FA),
+              bgColor = Color(0x2460A5FA),
+              onClick = onMergeSplitClick,
+              tag = "home_tool_merge_split",
               modifier = Modifier.weight(1f),
             )
           }

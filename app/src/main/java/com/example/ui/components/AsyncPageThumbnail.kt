@@ -19,8 +19,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.example.data.ImageProcessor
+import com.example.model.PageNoteAnnotation
 import com.example.model.ScanFilter
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -37,13 +39,15 @@ fun AsyncPageThumbnail(
   contentScale: ContentScale = ContentScale.Crop,
   backgroundColor: Color = Color.White,
   showLoadingSpinner: Boolean = false,
+  noteAnnotation: PageNoteAnnotation? = null,
 ) {
+  val appContext = LocalContext.current.applicationContext
   val bitmapState by
     produceState<Bitmap?>(
       initialValue = null,
       key1 = file.absolutePath,
       key2 = rotationDegrees,
-      key3 = filter to maxDimension,
+      key3 = Triple(filter, maxDimension, noteAnnotation),
     ) {
       value =
         withContext(Dispatchers.IO) {
@@ -53,6 +57,8 @@ fun AsyncPageThumbnail(
             filter = filter,
             maxDimension = maxDimension,
             useCache = true,
+            context = appContext,
+            noteAnnotation = noteAnnotation,
           )
         }
     }

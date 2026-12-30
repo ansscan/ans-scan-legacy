@@ -158,6 +158,7 @@ data class ScannedPage(
   val preTextStampRotationDegrees: Int = 0,
   val preTextStampFilterOverride: ScanFilter? = null,
   val isTextStamped: Boolean = false,
+  val noteAnnotation: PageNoteAnnotation? = null,
 ) {
   val hasPreviousExtractedText: Boolean
     get() = previousExtractedText != null
@@ -710,3 +711,99 @@ data class LastWorkRecord(
   val timestampEpochMs: Long = System.currentTimeMillis(),
   val pageCount: Int = 1,
 )
+
+// ---- Note on Page («ملاحظة على الصفحة») ----
+
+enum class NoteFontSize(
+  @param:StringRes val labelRes: Int,
+  val widthFractionScale: Float,
+) {
+  SMALL(R.string.page_note_size_small, 0.026f),
+  MEDIUM(R.string.page_note_size_medium, 0.036f),
+  LARGE(R.string.page_note_size_large, 0.048f);
+
+  companion object {
+    fun fromKey(key: String?): NoteFontSize =
+      entries.firstOrNull { it.name.equals(key, ignoreCase = true) } ?: MEDIUM
+  }
+}
+
+data class PageNoteAnnotation(
+  val text: String,
+  val centerXFraction: Float = 0.5f,
+  val centerYFraction: Float = 0.16f,
+  val fontSize: NoteFontSize = NoteFontSize.MEDIUM,
+  val hasLightBackground: Boolean = true,
+) {
+  fun cacheKey(): String =
+    "${text.hashCode()}_${(centerXFraction * 1000).toInt()}_${(centerYFraction * 1000).toInt()}_${fontSize.name}_$hasLightBackground"
+}
+
+// ---- Compress to Target Size («ضغط لحجم معين») ----
+
+data class CompressPdfProgressState(
+  val isRunning: Boolean = false,
+  val pass: Int = 0,
+  val maxPasses: Int = 4,
+  val currentPage: Int = 0,
+  val totalPages: Int = 0,
+)
+
+data class CompressPdfResult(
+  val docId: String,
+  val docName: String,
+  val targetBytes: Long,
+  val actualBytes: Long,
+  val filePath: String,
+  val displayName: String,
+  val reachedTarget: Boolean,
+  val pageCount: Int,
+  val savedToDownloads: Boolean = false,
+)
+
+// ---- Merge & Split («دمج وتقسيم») ----
+
+data class MergeItem(
+  val id: String,
+  val docId: String,
+  val docName: String,
+  val pageIndices: List<Int>,
+  val isWholeDoc: Boolean,
+) {
+  val totalPages: Int get() = pageIndices.size
+}
+
+enum class SplitMode(@param:StringRes val labelRes: Int) {
+  BY_RANGES(R.string.merge_split_mode_ranges),
+  EACH_PAGE_ALONE(R.string.merge_split_mode_each_page),
+}
+
+data class PageRangeSpec(
+  val startPage: Int, // 1-based inclusive
+  val endPage: Int,   // 1-based inclusive
+) {
+  val pageCount: Int get() = (endPage - startPage + 1).coerceAtLeast(0)
+}
+
+data class MergeSplitProgressState(
+  val isRunning: Boolean = false,
+  val isMerge: Boolean = true,
+  val currentStep: Int = 0,
+  val totalSteps: Int = 0,
+)
+
+data class SplitOutputEntry(
+  val filePath: String,
+  val displayName: String,
+  val pageCount: Int,
+  val sizeBytes: Long,
+)
+
+data class MergeSplitResult(
+  val isMerge: Boolean,
+  val outputFiles: List<SplitOutputEntry>,
+  val totalPages: Int,
+  val totalBytes: Long,
+  val savedToDownloads: Boolean = false,
+)
+

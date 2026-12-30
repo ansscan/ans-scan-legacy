@@ -43,10 +43,12 @@ import com.example.data.OfficePageText
 import com.example.data.OrientationDetector
 import com.example.data.OrientationFixOutcome
 import com.example.data.OverlayApplyTarget
+import com.example.data.PageNoteRenderer
 import com.example.data.PdfImportErrorKind
 import com.example.data.PdfImportOutcome
 import com.example.data.PdfInspectOutcome
 import com.example.data.PdfPageImporter
+import com.example.data.PdfSizeCompressor
 import com.example.data.ReceiptRepository
 import com.example.data.ScanBehaviorPreferences
 import com.example.data.SignatureRepository
@@ -60,6 +62,8 @@ import com.example.model.ArchivedFolderEntry
 import com.example.model.AutoNamingMode
 import com.example.model.BarcodeScanRecord
 import com.example.model.CaseBundleResult
+import com.example.model.CompressPdfProgressState
+import com.example.model.CompressPdfResult
 import com.example.model.CorrespondenceEntry
 import com.example.model.CropQuad
 import com.example.model.DuplicateGroup
@@ -74,12 +78,17 @@ import com.example.model.LastWorkRecord
 import com.example.model.LongImageExportResult
 import com.example.model.MAX_DOCUMENT_PAGES
 import com.example.model.MainTab
+import com.example.model.MergeItem
+import com.example.model.MergeSplitProgressState
+import com.example.model.MergeSplitResult
 import com.example.model.OcrEngine
 import com.example.model.OcrPageResult
 import com.example.model.OcrRange
 import com.example.model.OcrRunResult
 import com.example.model.OfficeExportFormat
 import com.example.model.OfficeExportResult
+import com.example.model.PageNoteAnnotation
+import com.example.model.PageRangeSpec
 import com.example.model.PendingShare
 import com.example.model.ReceiptPlacement
 import com.example.model.ReceiptRecord
@@ -89,6 +98,7 @@ import com.example.model.SavedSignature
 import com.example.model.SavedTextStamp
 import com.example.model.ScanFilter
 import com.example.model.ScannedDocument
+import com.example.model.SplitMode
 import com.example.model.StampCorner
 import com.example.model.StampSize
 import com.example.model.StorageStats
@@ -152,6 +162,8 @@ sealed interface AppScreen {
   data object FolderTemplates : AppScreen
   data object Archive : AppScreen
   data object Duplicates : AppScreen
+  data object MergeSplit : AppScreen
+  data class PageNote(val pageIndex: Int = 0) : AppScreen
 }
 
 data class BackupUiState(
@@ -345,6 +357,11 @@ data class ScannerAppState(
   val zipExportResult: ZipExportResult? = null,
   val latestWorkRecord: LastWorkRecord? = null,
   val recentWorkList: List<LastWorkRecord> = emptyList(),
+  val compressTargetDocument: ScannedDocument? = null,
+  val compressProgress: CompressPdfProgressState = CompressPdfProgressState(),
+  val compressResult: CompressPdfResult? = null,
+  val mergeSplitProgress: MergeSplitProgressState = MergeSplitProgressState(),
+  val mergeSplitResult: MergeSplitResult? = null,
 ) {
   fun isEffectivelyLocked(doc: ScannedDocument): Boolean =
     doc.isLocked && doc.id !in sessionUnlockedDocIds
@@ -461,6 +478,10 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
   private val lastWorkStore = LastWorkStore(appContext)
   private var zipExportJob: Job? = null
   private val zipExportCancelled = AtomicBoolean(false)
+  private var compressPdfJob: Job? = null
+  private val compressPdfCancelled = AtomicBoolean(false)
+  private var mergeSplitJob: Job? = null
+  private val mergeSplitCancelled = AtomicBoolean(false)
   private var pendingOpenDocId: String? = null
 
   private val _state =
@@ -496,6 +517,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
   val continueScanEvents: SharedFlow<Unit> = _continueScanEvents.asSharedFlow()
 
   init {
+    PageNoteRenderer.init(appContext)
     viewModelScope.launch {
       repository.cleanupStaleStaging()
       val (keptTrash, purgedCount) = repository.purgeExpiredTrash()
@@ -7208,5 +7230,378 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         openArchiveScreen()
       }
     }
+  }
+
+  // ---- Batch: Compress to Target Size («ضغط لحجم معين») ----
+
+  fun openCompressToSizeDialog(doc: ScannedDocument) {
+    if (!ensureUnlockedForAction(doc)) return
+    if (doc.pages.isEmpty()) return
+    _state.update { it.copy(shareSheetDocument = null, compressTargetDocument = doc) }
+  }
+
+  fun dismissCompressToSizeDialog() {
+    _state.update { it.copy(compressTargetDocument = null) }
+  }
+
+  fun startCompressPdfToTarget(doc: ScannedDocument, targetBytes: Long) {
+    if (!ensureUnlockedForAction(doc)) return
+    if (doc.pages.isEmpty()) return
+    compressPdfCancelled.set(false)
+    compressPdfJob?.cancel()
+    compressPdfJob = viewModelScope.launch {
+      val effectiveDoc =
+        if (_state.value.activeDraft?.document?.id == doc.id && _state.value.activeDraft?.isNewDocument == true) {
+          persistActiveDraftInternal(_state.value.activeDraft!!)
+        } else {
+          doc
+        }
+      _state.update {
+        it.copy(
+          compressTargetDocument = null,
+          compressResult = null,
+          compressProgress =
+            CompressPdfProgressState(
+              isRunning = true,
+              pass = 1,
+              maxPasses = 4,
+              currentPage = 1,
+              totalPages = effectiveDoc.pages.size,
+            ),
+        )
+      }
+      val result =
+        repository.compressDocumentPdfToTarget(
+          doc = effectiveDoc,
+          targetBytes = targetBytes,
+          overlaySettings = activePdfOverlaySettings(),
+          isCancelled = { compressPdfCancelled.get() },
+          onProgress = { pass, maxPasses, currentPage, totalPages ->
+            _state.update { st ->
+              st.copy(
+                compressProgress =
+                  CompressPdfProgressState(
+                    isRunning = true,
+                    pass = pass,
+                    maxPasses = maxPasses,
+                    currentPage = currentPage,
+                    totalPages = totalPages,
+                  )
+              )
+            }
+          },
+        )
+      val stats = computeFullStorageStats(_state.value.documents)
+      _state.update {
+        it.copy(
+          compressProgress = CompressPdfProgressState(),
+          compressResult = result,
+          storageStats = stats,
+        )
+      }
+      if (result == null && !compressPdfCancelled.get()) {
+        emitSnackbar(appContext.getString(R.string.compress_size_error))
+      }
+    }
+  }
+
+  fun cancelCompressPdf() {
+    compressPdfCancelled.set(true)
+    compressPdfJob?.cancel()
+    _state.update { it.copy(compressProgress = CompressPdfProgressState()) }
+  }
+
+  fun saveCompressedPdfToDownloads(result: CompressPdfResult) {
+    viewModelScope.launch {
+      val file = File(result.filePath)
+      if (!file.exists()) {
+        emitSnackbar(appContext.getString(R.string.saved_to_downloads_error))
+        return@launch
+      }
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val uri =
+          withContext(Dispatchers.IO) {
+            ImageProcessor.savePdfToPublicDownloads(appContext, file, result.displayName)
+          }
+        if (uri != null) {
+          recordLastWork(result.docId, result.docName, LastWorkAction.EXPORT, result.pageCount)
+          val sizeLabel = PdfSizeCompressor.formatSizeLabel(appContext, result.actualBytes)
+          _state.update { st ->
+            st.copy(
+              compressResult =
+                if (st.compressResult?.filePath == result.filePath) {
+                  result.copy(savedToDownloads = true)
+                } else st.compressResult
+            )
+          }
+          emitSnackbar(appContext.getString(R.string.compress_size_saved_downloads, sizeLabel))
+        } else {
+          emitSnackbar(appContext.getString(R.string.saved_to_downloads_error))
+        }
+      } else {
+        _safSaveEvents.emit(
+          SafSaveRequest(result.filePath, "${result.displayName}.pdf", "application/pdf")
+        )
+      }
+    }
+  }
+
+  fun shareCompressedPdf(result: CompressPdfResult) {
+    viewModelScope.launch {
+      recordLastWork(result.docId, result.docName, LastWorkAction.EXPORT, result.pageCount)
+      _directShareEvents.emit(PendingShare.Pdf(result.filePath, result.displayName))
+    }
+  }
+
+  fun dismissCompressResult(deleteFile: Boolean = false) {
+    val current = _state.value.compressResult
+    _state.update { it.copy(compressResult = null) }
+    if (deleteFile && current != null) {
+      viewModelScope.launch {
+        withContext(Dispatchers.IO) { File(current.filePath).delete() }
+        val stats = computeFullStorageStats(_state.value.documents)
+        _state.update { it.copy(storageStats = stats) }
+      }
+    }
+  }
+
+  // ---- Batch: Merge & Split («دمج وتقسيم») ----
+
+  fun openMergeSplitScreen() {
+    _state.update { it.copy(screen = AppScreen.MergeSplit) }
+  }
+
+  fun closeMergeSplitScreen() {
+    _state.update { it.copy(screen = AppScreen.MainTabs, mergeSplitResult = null) }
+  }
+
+  fun runMergePdf(items: List<MergeItem>, outputName: String) {
+    if (items.isEmpty()) return
+    val unlockedById =
+      _state.value.activeDocuments
+        .filterNot { _state.value.isEffectivelyLocked(it) }
+        .associateBy { it.id }
+
+    mergeSplitCancelled.set(false)
+    mergeSplitJob?.cancel()
+    mergeSplitJob = viewModelScope.launch {
+      _state.update {
+        it.copy(
+          mergeSplitResult = null,
+          mergeSplitProgress = MergeSplitProgressState(isRunning = true, isMerge = true, currentStep = 1, totalSteps = 1),
+        )
+      }
+      val rawResult =
+        repository.mergePdfItems(
+          items = items,
+          outputBaseName = outputName,
+          documentsById = unlockedById,
+          overlaySettings = activePdfOverlaySettings(),
+          isCancelled = { mergeSplitCancelled.get() },
+          onProgress = { step, total ->
+            _state.update { st ->
+              st.copy(mergeSplitProgress = MergeSplitProgressState(isRunning = true, isMerge = true, currentStep = step, totalSteps = total))
+            }
+          },
+        )
+      val finalResult =
+        if (rawResult != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+          val allSaved =
+            withContext(Dispatchers.IO) {
+              rawResult.outputFiles.all { entry ->
+                ImageProcessor.savePdfToPublicDownloads(appContext, File(entry.filePath), entry.displayName) != null
+              }
+            }
+          rawResult.copy(savedToDownloads = allSaved)
+        } else {
+          rawResult
+        }
+      val stats = computeFullStorageStats(_state.value.documents)
+      _state.update {
+        it.copy(
+          mergeSplitProgress = MergeSplitProgressState(),
+          mergeSplitResult = finalResult,
+          storageStats = stats,
+        )
+      }
+      if (finalResult != null) {
+        if (!finalResult.savedToDownloads && finalResult.outputFiles.size == 1) {
+          val first = finalResult.outputFiles.first()
+          _safSaveEvents.tryEmit(SafSaveRequest(first.filePath, "${first.displayName}.pdf", "application/pdf"))
+        }
+        items.firstOrNull()?.let { firstItem ->
+          recordLastWork(firstItem.docId, firstItem.docName, LastWorkAction.EXPORT, finalResult.totalPages)
+        }
+      } else if (!mergeSplitCancelled.get()) {
+        emitSnackbar(appContext.getString(R.string.merge_split_error))
+      }
+    }
+  }
+
+  fun runSplitPdf(doc: ScannedDocument, mode: SplitMode, ranges: List<PageRangeSpec>) {
+    if (!ensureUnlockedForAction(doc)) return
+    mergeSplitCancelled.set(false)
+    mergeSplitJob?.cancel()
+    mergeSplitJob = viewModelScope.launch {
+      val totalSteps = if (mode == SplitMode.EACH_PAGE_ALONE) doc.pageCount else ranges.size
+      _state.update {
+        it.copy(
+          mergeSplitResult = null,
+          mergeSplitProgress =
+            MergeSplitProgressState(
+              isRunning = true,
+              isMerge = false,
+              currentStep = 1,
+              totalSteps = totalSteps.coerceAtLeast(1),
+            ),
+        )
+      }
+      val rawResult =
+        repository.splitDocumentPdfs(
+          doc = doc,
+          mode = mode,
+          ranges = ranges,
+          overlaySettings = activePdfOverlaySettings(),
+          isCancelled = { mergeSplitCancelled.get() },
+          onProgress = { step, total ->
+            _state.update { st ->
+              st.copy(mergeSplitProgress = MergeSplitProgressState(isRunning = true, isMerge = false, currentStep = step, totalSteps = total))
+            }
+          },
+        )
+      val finalResult =
+        if (rawResult != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+          val allSaved =
+            withContext(Dispatchers.IO) {
+              rawResult.outputFiles.all { entry ->
+                ImageProcessor.savePdfToPublicDownloads(appContext, File(entry.filePath), entry.displayName) != null
+              }
+            }
+          rawResult.copy(savedToDownloads = allSaved)
+        } else {
+          rawResult
+        }
+      val stats = computeFullStorageStats(_state.value.documents)
+      _state.update {
+        it.copy(
+          mergeSplitProgress = MergeSplitProgressState(),
+          mergeSplitResult = finalResult,
+          storageStats = stats,
+        )
+      }
+      if (finalResult != null) {
+        if (!finalResult.savedToDownloads && finalResult.outputFiles.size == 1) {
+          val first = finalResult.outputFiles.first()
+          _safSaveEvents.tryEmit(SafSaveRequest(first.filePath, "${first.displayName}.pdf", "application/pdf"))
+        }
+        recordLastWork(doc.id, doc.name, LastWorkAction.EXPORT, doc.pageCount)
+      } else if (!mergeSplitCancelled.get()) {
+        emitSnackbar(appContext.getString(R.string.merge_split_error))
+      }
+    }
+  }
+
+  fun cancelMergeSplit() {
+    mergeSplitCancelled.set(true)
+    mergeSplitJob?.cancel()
+    _state.update { it.copy(mergeSplitProgress = MergeSplitProgressState()) }
+  }
+
+  fun shareMergeSplitResult(result: MergeSplitResult) {
+    viewModelScope.launch {
+      if (result.outputFiles.size == 1) {
+        val single = result.outputFiles.first()
+        _directShareEvents.emit(PendingShare.Pdf(single.filePath, single.displayName))
+      } else if (result.outputFiles.size > 1) {
+        _directShareEvents.emit(
+          PendingShare.PdfList(
+            paths = result.outputFiles.map { it.filePath },
+            displayName = result.outputFiles.first().displayName,
+          )
+        )
+      }
+    }
+  }
+
+  fun dismissMergeSplitResult() {
+    _state.update { it.copy(mergeSplitResult = null) }
+  }
+
+  // ---- Batch: Note on Page («ملاحظة على الصفحة») ----
+
+  fun openPageNoteForPage(pageIndex: Int) {
+    val draft = _state.value.activeDraft ?: return
+    if (draft.document.pages.isEmpty()) return
+    val safe = pageIndex.coerceIn(0, draft.document.pages.lastIndex)
+    _state.update { it.copy(screen = AppScreen.PageNote(safe)) }
+  }
+
+  fun openPageNoteForLatestDocument() {
+    val doc =
+      _state.value.activeDocuments.firstOrNull { !_state.value.isEffectivelyLocked(it) && it.pages.isNotEmpty() }
+    if (doc == null) {
+      emitSnackbar(appContext.getString(R.string.redaction_no_document))
+      return
+    }
+    _state.update {
+      it.copy(
+        activeDraft = ActiveDraft(document = doc, isNewDocument = false, hasUnsavedChanges = false),
+        screen = AppScreen.PageNote(0),
+      )
+    }
+  }
+
+  fun closePageNote(pageIndex: Int) {
+    _state.update { it.copy(screen = AppScreen.DocumentViewer(pageIndex)) }
+  }
+
+  fun savePageNote(pageIndex: Int, note: PageNoteAnnotation) {
+    applyPageNoteChange(pageIndex, note, R.string.page_note_saved_snackbar)
+  }
+
+  fun removePageNote(pageIndex: Int) {
+    applyPageNoteChange(pageIndex, null, R.string.page_note_removed_snackbar)
+  }
+
+  private fun applyPageNoteChange(
+    pageIndex: Int,
+    note: PageNoteAnnotation?,
+    snackbarRes: Int,
+  ) {
+    val draft = _state.value.activeDraft ?: return
+    val targetPage = draft.document.pages.getOrNull(pageIndex) ?: return
+    ImageProcessor.evictFile(pageFile(draft.document.id, targetPage.fileName))
+
+    var shouldPersist = false
+    _state.update { current ->
+      val curDraft = current.activeDraft ?: return@update current
+      val updatedPages =
+        curDraft.document.pages.mapIndexed { idx, p ->
+          if (idx == pageIndex) p.copy(noteAnnotation = note) else p
+        }
+      val updatedDoc = curDraft.document.copy(pages = updatedPages)
+      val updatedDocs =
+        if (!curDraft.isNewDocument) {
+          shouldPersist = true
+          current.documents.map { if (it.id == updatedDoc.id) updatedDoc else it }
+        } else {
+          current.documents
+        }
+      current.copy(
+        documents = updatedDocs,
+        activeDraft =
+          curDraft.copy(
+            document = updatedDoc,
+            hasUnsavedChanges = if (curDraft.isNewDocument) true else curDraft.hasUnsavedChanges,
+          ),
+        screen = AppScreen.DocumentViewer(pageIndex),
+      )
+    }
+
+    if (shouldPersist) {
+      persistLibrary()
+    }
+    recordLastWork(draft.document.id, draft.document.name, LastWorkAction.EDIT, draft.document.pageCount)
+    emitSnackbar(appContext.getString(snackbarRes))
   }
 }

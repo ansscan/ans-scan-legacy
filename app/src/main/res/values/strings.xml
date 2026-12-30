@@ -1195,6 +1195,104 @@
     <string name="last_work_action_export">تصدير</string>
     <string name="done_action">تم</string>
     <string name="widget_last_work_title">Ans scan — آخر شغل</string>
+
+    <!-- Batch: Compress to Target Size («ضغط لحجم معين») -->
+    <string name="compress_size_action">اضغط لحجم</string>
+    <string name="compress_size_dialog_title">ضغط الـPDF لحجم معين</string>
+    <string name="compress_size_presets_label">اختار الحجم المطلوب:</string>
+    <string name="compress_size_preset_1">1 ميجا</string>
+    <string name="compress_size_preset_2">2 ميجا</string>
+    <string name="compress_size_preset_5">5 ميجا</string>
+    <string name="compress_size_preset_10">10 ميجا</string>
+    <string name="compress_size_custom_label">أو اكتب حجم مخصص (بالميجابايت)</string>
+    <string name="compress_size_custom_hint">مثلاً 1.5</string>
+    <string name="compress_size_invalid_target">اكتب رقم صحيح للحجم بين 0.1 و 250 ميجابايت</string>
+    <string name="compress_size_start_button">اضغط الآن</string>
+    <string name="compress_size_progress_title">جاري ضغط ملف الـPDF...</string>
+    <string name="compress_size_progress_pass">محاولة %1$d من %2$d — صفحة %3$d من %4$d</string>
+    <string name="compress_size_success_title">تم ضغط الملف بنجاح</string>
+    <string name="compress_size_success_summary">الحجم المطلوب: %1$s\nالحجم الفعلي بعد الضغط: %2$s (%3$d صفحة)</string>
+    <string name="compress_size_unreachable_title">مقدرناش نوصل للحجم المطلوب</string>
+    <string name="compress_size_unreachable_summary">الوصول لحجم %1$s هيخرّب وضوح النص في الصفحات (%2$d صفحة).\nأصغر حجم مقروء قدرنا نوصله هو %3$s.</string>
+    <string name="compress_size_save_smallest_button">احفظ أصغر حجم (%1$s)</string>
+    <string name="compress_size_share_smallest_button">مشاركة أصغر حجم</string>
+    <string name="compress_size_discard_button">تجاهل</string>
+    <string name="compress_size_saved_downloads">تم حفظ الملف المضغوط في التنزيلات (%1$s)</string>
+    <string name="compress_size_error">مقدرناش نضغط الملف — جرّب تاني</string>
+    <string name="compress_size_mb_format">%1$.2f ميجا</string>
+    <string name="compress_size_kb_format">%1$d ك.ب</string>
+
+    <!-- Batch: Merge & Split («دمج وتقسيم») -->
+    <string name="tool_merge_split">دمج وتقسيم</string>
+    <string name="tool_merge_split_desc">اجمع مستندات أو صفحات في ملف PDF واحد بترتيبك، أو قسّم مستند لعدة ملفات</string>
+    <string name="merge_split_title">دمج وتقسيم</string>
+    <string name="merge_tab_title">دمج</string>
+    <string name="split_tab_title">تقسيم</string>
+    <string name="merge_output_name_label">اسم الملف الناتج</string>
+    <string name="merge_default_output_name">ملف_مدمج_%1$s</string>
+    <string name="merge_add_doc_button">أضف مستند كامل</string>
+    <string name="merge_add_pages_button">أضف صفحات محددة</string>
+    <string name="merge_empty_hint">اختار مستندات أو صفحات من مكتبتك عشان تدمجهم في ملف PDF واحد</string>
+    <string name="merge_pick_doc_title">اختار مستند</string>
+    <string name="merge_pick_pages_title">اختار صفحات من «%1$s»</string>
+    <string name="merge_pick_pages_confirm">أضف %1$d صفحة</string>
+    <string name="merge_move_up">فوق</string>
+    <string name="merge_move_down">تحت</string>
+    <string name="merge_remove_item">إزالة</string>
+    <string name="merge_item_whole_doc">المستند كله (%1$d صفحة)</string>
+    <string name="merge_item_selected_pages">صفحات محددة: %1$s (%2$d صفحة)</string>
+    <string name="merge_preview_summary">الناتج: ملف PDF واحد من %1$d صفحة</string>
+    <string name="merge_action_button">ادمج واحفظ PDF</string>
+    <string name="merge_no_unlocked_docs">مفيش مستندات مفتوحة متاحة — افتح القفل الأول عشان تقدر تدمجها</string>
+    <string name="split_pick_doc_label">المستند اللي هيتقسم:</string>
+    <string name="split_choose_doc_button">اختار مستند</string>
+    <string name="split_change_doc_button">تغيير</string>
+    <string name="split_doc_pages_info">%1$s — %2$d صفحة</string>
+    <string name="split_no_multipage_docs">مفيش مستندات مفتوحة فيها أكتر من صفحة واحدة عشان تتقسم</string>
+    <string name="merge_split_mode_ranges">تقسيم بنطاقات الصفحات</string>
+    <string name="merge_split_mode_each_page">كل صفحة لوحدها</string>
+    <string name="split_ranges_label">اكتب نطاقات الصفحات (مثلاً 1-3، 4-6)</string>
+    <string name="split_ranges_hint">1-3، 4-6</string>
+    <string name="split_ranges_error_empty">اكتب نطاق واحد على الأقل زي 1-3، 4-6</string>
+    <string name="split_ranges_error_syntax">الصيغة مش مظبوطة في الجزء «%1$s» — استخدم رقم أو رقم-رقم</string>
+    <string name="split_ranges_error_order">بداية النطاق أكبر من نهايته في «%1$s»</string>
+    <string name="split_ranges_error_bounds">رقم الصفحة بره حدود المستند (من 1 إلى %1$d) في «%2$s»</string>
+    <string name="split_preview_header">هيتعمل %1$d ملفات PDF قبل الحفظ:</string>
+    <string name="split_preview_file_line">• %1$s (%2$d صفحة)</string>
+    <string name="split_action_button">قسّم واحفظ (%1$d ملف)</string>
+    <string name="merge_progress_title">جاري دمج الصفحات في PDF...</string>
+    <string name="split_progress_title">جاري تقسيم المستند...</string>
+    <string name="merge_split_progress_step">خطوة %1$d من %2$d</string>
+    <string name="merge_result_title">تم الدمج بنجاح</string>
+    <string name="split_result_title">تم التقسيم بنجاح</string>
+    <string name="merge_result_summary">اتعمل ملف واحد (%1$d صفحة) بحجم %2$s</string>
+    <string name="split_result_summary">اتعمل %1$d ملفات PDF بإجمالي %2$d صفحة وحجم %3$s</string>
+    <string name="merge_split_saved_downloads">تم الحفظ في التنزيلات أيضاً</string>
+    <string name="merge_split_share_all">مشاركة</string>
+    <string name="merge_split_error">مقدرناش نكمّل العملية — تأكد إن الصفحات موجودة</string>
+
+    <!-- Batch: Note on Page («ملاحظة على الصفحة») -->
+    <string name="page_note_action">ملاحظة على الصفحة</string>
+    <string name="page_note_edit_action">تعديل الملاحظة</string>
+    <string name="page_note_screen_title">ملاحظة على الصفحة</string>
+    <string name="page_note_hint">اسحب الملاحظة لمكانها على الصفحة، والملاحظة هتتطبع في التصدير</string>
+    <string name="page_note_input_label">نص الملاحظة</string>
+    <string name="page_note_input_placeholder">اكتب ملاحظتك هنا...</string>
+    <string name="page_note_size_label">حجم الخط:</string>
+    <string name="page_note_size_small">صغير</string>
+    <string name="page_note_size_medium">وسط</string>
+    <string name="page_note_size_large">كبير</string>
+    <string name="page_note_style_label">شكل الملاحظة:</string>
+    <string name="page_note_style_boxed">خلفية فاتحة</string>
+    <string name="page_note_style_bare">نص بدون خلفية</string>
+    <string name="page_note_undo_button">تراجع</string>
+    <string name="page_note_clear_button">مسح الملاحظة</string>
+    <string name="page_note_save_button">حفظ الملاحظة</string>
+    <string name="page_note_empty_error">اكتب نص الملاحظة الأول أو اضغط مسح لو عايز تشيلها</string>
+    <string name="page_note_saved_snackbar">تم حفظ الملاحظة على الصفحة</string>
+    <string name="page_note_removed_snackbar">تم مسح الملاحظة من الصفحة</string>
+    <string name="page_note_badge">عليه ملاحظة</string>
 </resources>
+
 
 

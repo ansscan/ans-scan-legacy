@@ -4,19 +4,26 @@ import android.content.Context
 import android.net.Uri
 import com.example.model.ArchivedFolderEntry
 import com.example.model.CaseBundleResult
+import com.example.model.CompressPdfResult
 import com.example.model.CorrespondenceEntry
 import com.example.model.CropQuad
 import com.example.model.DocumentLock
 import com.example.model.EraseStroke
 import com.example.model.FilledInspectionRecord
+import com.example.model.MergeItem
+import com.example.model.MergeSplitResult
+import com.example.model.NoteFontSize
 import com.example.model.OcrEngine
 import com.example.model.OfficeExportFormat
+import com.example.model.PageNoteAnnotation
+import com.example.model.PageRangeSpec
 import com.example.model.RedactionBox
 import com.example.model.RestoreEnhanceParams
 import com.example.model.SavedTextStamp
 import com.example.model.ScanFilter
 import com.example.model.ScannedDocument
 import com.example.model.ScannedPage
+import com.example.model.SplitMode
 import com.example.model.StampCorner
 import com.example.model.StampSize
 import com.example.model.StorageStats
@@ -314,6 +321,20 @@ class DocumentRepository(private val context: Context) {
       val preTextStampFilter =
         preTextStampFilterKey?.takeIf { it.isNotBlank() }?.let { ScanFilter.fromKey(it) }
       val isTextStamped = pageObj.optBoolean("isTextStamped", false)
+      val noteObj = pageObj.optJSONObject("noteAnnotation")
+      val noteAnnotation =
+        if (noteObj != null) {
+          val noteText = noteObj.optString("text", "").trim()
+          if (noteText.isNotEmpty()) {
+            PageNoteAnnotation(
+              text = noteText,
+              centerXFraction = noteObj.optDouble("centerXFraction", 0.5).toFloat().coerceIn(0.05f, 0.95f),
+              centerYFraction = noteObj.optDouble("centerYFraction", 0.16).toFloat().coerceIn(0.05f, 0.95f),
+              fontSize = NoteFontSize.fromKey(noteObj.optString("fontSize")),
+              hasLightBackground = noteObj.optBoolean("hasLightBackground", true),
+            )
+          } else null
+        } else null
 
       if (File(docFolder, fileName).exists()) {
         val validBackup = originalFileName?.takeIf { File(docFolder, it).exists() }
@@ -369,6 +390,7 @@ class DocumentRepository(private val context: Context) {
             preTextStampRotationDegrees = if (validPreTextStampBackup != null) preTextStampRotation else 0,
             preTextStampFilterOverride = if (validPreTextStampBackup != null) preTextStampFilter else null,
             isTextStamped = isTextStamped,
+            noteAnnotation = noteAnnotation,
           )
         )
       }
@@ -462,6 +484,20 @@ class DocumentRepository(private val context: Context) {
       pageObj.put("preTextStampRotationDegrees", ImageProcessor.normalizeRotation(page.preTextStampRotationDegrees))
       pageObj.put("preTextStampFilterOverride", page.preTextStampFilterOverride?.name ?: JSONObject.NULL)
       pageObj.put("isTextStamped", page.isTextStamped)
+      val note = page.noteAnnotation?.takeIf { it.text.isNotBlank() }
+      if (note != null) {
+        pageObj.put(
+          "noteAnnotation",
+          JSONObject()
+            .put("text", note.text)
+            .put("centerXFraction", note.centerXFraction.toDouble())
+            .put("centerYFraction", note.centerYFraction.toDouble())
+            .put("fontSize", note.fontSize.name)
+            .put("hasLightBackground", note.hasLightBackground),
+        )
+      } else {
+        pageObj.put("noteAnnotation", JSONObject.NULL)
+      }
       pagesArray.put(pageObj)
     }
     docObj.put("pages", pagesArray)
@@ -738,6 +774,7 @@ class DocumentRepository(private val context: Context) {
               file = file,
               rotationDegrees = page.rotationDegrees,
               filter = page.effectiveFilter(doc.filter),
+              noteAnnotation = page.noteAnnotation,
             )
           )
         }
@@ -1326,6 +1363,7 @@ class DocumentRepository(private val context: Context) {
               file = file,
               rotationDegrees = page.rotationDegrees,
               filter = page.effectiveFilter(doc.filter),
+              noteAnnotation = page.noteAnnotation,
             )
           )
         }
@@ -1394,6 +1432,7 @@ class DocumentRepository(private val context: Context) {
             file = pageFile(doc.id, page.fileName),
             rotationDegrees = page.rotationDegrees,
             filter = page.effectiveFilter(doc.filter),
+            noteAnnotation = page.noteAnnotation,
           )
         }
 
@@ -1423,6 +1462,7 @@ class DocumentRepository(private val context: Context) {
               file = file,
               rotationDegrees = page.rotationDegrees,
               filter = page.effectiveFilter(doc.filter),
+              noteAnnotation = page.noteAnnotation,
             )
           } else {
             null
@@ -1675,6 +1715,127 @@ class DocumentRepository(private val context: Context) {
         zipFile.delete()
         null
       }
+    }
+
+  suspend fun compressDocumentPdfToTarget(
+    doc: ScannedDocument,
+    targetBytes: Long,
+    overlaySettings: ExportOverlaySettings? = null,
+    isCancelled: () -> Boolean,
+    onProgress: (pass: Int, maxPasses: Int, currentPage: Int, totalPages: Int) -> Unit,
+  ): CompressPdfResult? =
+    withContext(Dispatchers.IO) {
+      exportsDir.mkdirs()
+      val tempDir = File(exportsDir, "_compress_tmp_${UUID.randomUUID()}").apply { mkdirs() }
+      try {
+        val baseName = ArabicUtils.sanitizeFileName("${doc.name}_مضغوط", "compressed_${doc.id.take(6)}")
+        val outFile = uniqueExportFile(exportsDir, baseName, "pdf")
+        val specs = mutableListOf<ExportPageSpec>()
+        val skipIndices = mutableSetOf<Int>()
+        doc.pages.forEach { page ->
+          val file = pageFile(doc.id, page.fileName)
+          if (file.exists()) {
+            if (page.hasExportOverlay) skipIndices.add(specs.size)
+            specs.add(
+              ExportPageSpec(
+                file = file,
+                rotationDegrees = page.rotationDegrees,
+                filter = page.effectiveFilter(doc.filter),
+                noteAnnotation = page.noteAnnotation,
+              )
+            )
+          }
+        }
+        val outcome =
+          PdfSizeCompressor.compressToTargetSize(
+            pageSpecs = specs,
+            targetBytes = targetBytes,
+            outputFile = outFile,
+            tempDir = tempDir,
+            context = context,
+            overlaySettings = overlaySettings,
+            skipOverlayIndices = skipIndices,
+            isCancelled = isCancelled,
+            onProgress = onProgress,
+          ) ?: return@withContext null
+
+        CompressPdfResult(
+          docId = doc.id,
+          docName = doc.name,
+          targetBytes = outcome.targetBytes,
+          actualBytes = outcome.actualBytes,
+          filePath = outcome.outputFile.absolutePath,
+          displayName = outcome.outputFile.nameWithoutExtension,
+          reachedTarget = outcome.reachedTarget,
+          pageCount = specs.size,
+        )
+      } finally {
+        tempDir.deleteRecursively()
+      }
+    }
+
+  suspend fun mergePdfItems(
+    items: List<MergeItem>,
+    outputBaseName: String,
+    documentsById: Map<String, ScannedDocument>,
+    overlaySettings: ExportOverlaySettings? = null,
+    isCancelled: () -> Boolean,
+    onProgress: (step: Int, totalSteps: Int) -> Unit,
+  ): MergeSplitResult? =
+    withContext(Dispatchers.IO) {
+      exportsDir.mkdirs()
+      val safeBase = ArabicUtils.sanitizeFileName(outputBaseName, "merged_document")
+      val outFile = uniqueExportFile(exportsDir, safeBase, "pdf")
+      val entry =
+        MergeSplitEngine.mergeItemsToPdf(
+          items = items,
+          documentsById = documentsById,
+          pageFileProvider = ::pageFile,
+          outputFile = outFile,
+          context = context,
+          overlaySettings = overlaySettings,
+          isCancelled = isCancelled,
+          onProgress = onProgress,
+        ) ?: return@withContext null
+      MergeSplitResult(
+        isMerge = true,
+        outputFiles = listOf(entry),
+        totalPages = entry.pageCount,
+        totalBytes = entry.sizeBytes,
+      )
+    }
+
+  suspend fun splitDocumentPdfs(
+    doc: ScannedDocument,
+    mode: SplitMode,
+    ranges: List<PageRangeSpec>,
+    overlaySettings: ExportOverlaySettings? = null,
+    isCancelled: () -> Boolean,
+    onProgress: (step: Int, totalSteps: Int) -> Unit,
+  ): MergeSplitResult? =
+    withContext(Dispatchers.IO) {
+      exportsDir.mkdirs()
+      val baseName = ArabicUtils.sanitizeFileName(doc.name, "document_${doc.id.take(6)}")
+      val targetDir = uniqueExportDir(exportsDir, "${baseName}_split")
+      val entries =
+        MergeSplitEngine.splitDocumentToPdfs(
+          doc = doc,
+          mode = mode,
+          ranges = ranges,
+          pageFileProvider = ::pageFile,
+          outputDir = targetDir,
+          context = context,
+          overlaySettings = overlaySettings,
+          isCancelled = isCancelled,
+          onProgress = onProgress,
+        )
+      if (entries.isEmpty()) return@withContext null
+      MergeSplitResult(
+        isMerge = false,
+        outputFiles = entries,
+        totalPages = entries.sumOf { it.pageCount },
+        totalBytes = entries.sumOf { it.sizeBytes },
+      )
     }
 
   private fun uniqueExportFile(dir: File, baseName: String, ext: String): File {

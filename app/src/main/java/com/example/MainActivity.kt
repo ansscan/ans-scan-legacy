@@ -124,6 +124,9 @@ import com.example.ui.LockPromptState
 import com.example.ui.SafSaveRequest
 import com.example.ui.ScannerViewModel
 import com.example.ui.components.ChooseFolderDialog
+import com.example.ui.components.CompressProgressDialog
+import com.example.ui.components.CompressResultDialog
+import com.example.ui.components.CompressTargetSizeDialog
 import com.example.ui.components.ConfirmActionDialog
 import com.example.ui.components.DocumentTagsDialog
 import com.example.ui.components.EntityNumberNameDialog
@@ -156,8 +159,10 @@ import com.example.ui.screens.IdCardScreen
 import com.example.ui.screens.InspectionDictionaryScreen
 import com.example.ui.screens.InspectionTemplatesScreen
 import com.example.ui.screens.MeTab
+import com.example.ui.screens.MergeSplitScreen
 import com.example.ui.screens.OcrReviewScreen
 import com.example.ui.screens.OcrScreen
+import com.example.ui.screens.PageNoteScreen
 import com.example.ui.screens.QrResultScreen
 import com.example.ui.screens.ReceiptOfOriginalScreen
 import com.example.ui.screens.RedactionScreen
@@ -789,6 +794,7 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
                   onCorrespondenceClick = viewModel::openCorrespondenceTracker,
                   onInspectionTemplatesClick = viewModel::openInspectionTemplates,
                   onDuplicatesClick = viewModel::openDuplicatesScreen,
+                  onMergeSplitClick = viewModel::openMergeSplitScreen,
                   onOpenDocumentByIdClick = viewModel::openDocumentById,
                   onViewAllClick = { viewModel.selectTab(MainTab.FILES) },
                   onDocumentClick = viewModel::openDocument,
@@ -950,6 +956,8 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
                   onFolderTemplatesClick = viewModel::openFolderTemplatesScreen,
                   onDuplicatesClick = viewModel::openDuplicatesScreen,
                   onArchiveClick = viewModel::openArchiveScreen,
+                  onMergeSplitClick = viewModel::openMergeSplitScreen,
+                  onPageNoteClick = viewModel::openPageNoteForLatestDocument,
                 )
               }
 
@@ -1087,6 +1095,8 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
             onReceiptClick = viewModel::openReceiptForActiveDraft,
             onStampLibraryClick = viewModel::openStampLibraryForPage,
             onUndoTextStampClick = viewModel::undoTextStampOnPage,
+            onPageNoteClick = viewModel::openPageNoteForPage,
+            onCompressToSizeClick = { viewModel.openCompressToSizeDialog(draft.document) },
             onShareClick = { triggerSaveDraft(shareAfter = true, buildPdfFirst = false) },
             onSavePdfClick = { triggerSaveDraft(shareAfter = true, buildPdfFirst = true) },
           )
@@ -1632,6 +1642,42 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
           onOpenDocument = viewModel::openDocumentById,
         )
       }
+
+      AppScreen.MergeSplit -> {
+        val unlockedDocs =
+          remember(state.activeDocuments, state.sessionUnlockedDocIds) {
+            state.activeDocuments.filterNot { state.isEffectivelyLocked(it) }
+          }
+        MergeSplitScreen(
+          unlockedDocuments = unlockedDocs,
+          pageFileProvider = viewModel::pageFile,
+          progress = state.mergeSplitProgress,
+          result = state.mergeSplitResult,
+          onBack = viewModel::closeMergeSplitScreen,
+          onRunMerge = viewModel::runMergePdf,
+          onRunSplit = viewModel::runSplitPdf,
+          onCancelWork = viewModel::cancelMergeSplit,
+          onShareResult = viewModel::shareMergeSplitResult,
+          onDismissResult = viewModel::dismissMergeSplitResult,
+        )
+      }
+
+      is AppScreen.PageNote -> {
+        val draft = state.activeDraft
+        val targetPage = draft?.document?.pages?.getOrNull(screen.pageIndex)
+        if (draft != null && targetPage != null) {
+          PageNoteScreen(
+            pageFile = viewModel.pageFile(draft.document.id, targetPage.fileName),
+            pageRotationDegrees = targetPage.rotationDegrees,
+            effectiveFilter = targetPage.effectiveFilter(draft.document.filter),
+            initialNote = targetPage.noteAnnotation,
+            snackbarHostState = snackbarHostState,
+            onCancel = { viewModel.closePageNote(screen.pageIndex) },
+            onSaveNote = { note -> viewModel.savePageNote(screen.pageIndex, note) },
+            onRemoveNote = { viewModel.removePageNote(screen.pageIndex) },
+          )
+        }
+      }
     }
 
     // Subtle blocking overlay during PDF/JPG export, ID card composition, or disk copy
@@ -1676,6 +1722,7 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
       onExportLongImage = { viewModel.exportDocumentLongImage(shareDoc) },
       onExportToWord = { viewModel.exportDocumentToOffice(shareDoc, OfficeExportFormat.WORD) },
       onExportToExcel = { viewModel.exportDocumentToOffice(shareDoc, OfficeExportFormat.EXCEL) },
+      onCompressToSize = { viewModel.openCompressToSizeDialog(shareDoc) },
     )
   }
 
@@ -1984,6 +2031,32 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
       result = zipResult,
       onShare = { viewModel.shareZipResult(zipResult) },
       onDismiss = viewModel::dismissZipResult,
+    )
+  }
+
+  // Compress PDF to target size dialogs
+  state.compressTargetDocument?.let { targetDoc ->
+    CompressTargetSizeDialog(
+      document = targetDoc,
+      onDismiss = viewModel::dismissCompressToSizeDialog,
+      onStartCompress = { targetBytes -> viewModel.startCompressPdfToTarget(targetDoc, targetBytes) },
+    )
+  }
+
+  if (state.compressProgress.isRunning) {
+    CompressProgressDialog(
+      progress = state.compressProgress,
+      onCancel = viewModel::cancelCompressPdf,
+    )
+  }
+
+  state.compressResult?.let { compressResult ->
+    CompressResultDialog(
+      result = compressResult,
+      onSaveToDownloads = { viewModel.saveCompressedPdfToDownloads(compressResult) },
+      onShare = { viewModel.shareCompressedPdf(compressResult) },
+      onDismiss = { viewModel.dismissCompressResult(deleteFile = false) },
+      onDiscardSmallest = { viewModel.dismissCompressResult(deleteFile = true) },
     )
   }
 
