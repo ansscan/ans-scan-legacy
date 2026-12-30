@@ -124,6 +124,51 @@ object OfficeExportGenerator {
     }
   }
 
+  /**
+   * Reusable RTL OOXML spreadsheet writer for arbitrary structured tables
+   * (used by «دفتر متابعة» correspondence register export).
+   */
+  fun writeTableXlsx(
+    headers: List<String>,
+    rows: List<List<String>>,
+    sheetName: String,
+    columnWidths: List<Int>,
+    outputFile: File,
+  ): Boolean {
+    if (headers.isEmpty()) return false
+    outputFile.parentFile?.mkdirs()
+    val tmpFile = File(outputFile.parentFile, "${outputFile.name}.tmp")
+    return try {
+      val safeSheetName = sanitizeExcelSheetName(sheetName)
+      ZipOutputStream(FileOutputStream(tmpFile)).use { zip ->
+        putXml(zip, "[Content_Types].xml", xlsxContentTypesXml())
+        putXml(zip, "_rels/.rels", rootRelsFor("xl/workbook.xml"))
+        putXml(zip, "xl/_rels/workbook.xml.rels", xlsxWorkbookRelsXml())
+        putXml(zip, "xl/workbook.xml", xlsxWorkbookXml(safeSheetName))
+        putXml(zip, "xl/styles.xml", xlsxStylesXml())
+        putXml(
+          zip,
+          "xl/worksheets/sheet1.xml",
+          xlsxGenericTableSheetXml(headers = headers, rows = rows, columnWidths = columnWidths),
+        )
+      }
+      if (!tmpFile.exists() || tmpFile.length() == 0L) {
+        tmpFile.delete()
+        return false
+      }
+      if (outputFile.exists()) outputFile.delete()
+      if (!tmpFile.renameTo(outputFile)) {
+        tmpFile.copyTo(outputFile, overwrite = true)
+        tmpFile.delete()
+      }
+      outputFile.exists() && outputFile.length() > 0L
+    } catch (_: Exception) {
+      tmpFile.delete()
+      outputFile.delete()
+      false
+    }
+  }
+
   private fun putXml(zip: ZipOutputStream, entryName: String, content: String) {
     val entry = ZipEntry(entryName)
     zip.putNextEntry(entry)
@@ -393,6 +438,54 @@ object OfficeExportGenerator {
       sb.append("""</row>""")
     }
 
+    sb.append(
+      """
+  </sheetData>
+</worksheet>"""
+    )
+    return sb.toString()
+  }
+
+  private fun xlsxGenericTableSheetXml(
+    headers: List<String>,
+    rows: List<List<String>>,
+    columnWidths: List<Int>,
+  ): String {
+    val sb = StringBuilder(4096)
+    sb.append(
+      """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetViews>
+    <sheetView rightToLeft="1" workbookViewId="0"/>
+  </sheetViews>
+  <cols>"""
+    )
+    headers.indices.forEach { idx ->
+      val colNum = idx + 1
+      val width = columnWidths.getOrNull(idx) ?: 22
+      sb.append("""<col min="$colNum" max="$colNum" width="$width" customWidth="1"/>""")
+    }
+    sb.append(
+      """
+  </cols>
+  <sheetData>"""
+    )
+    // Header row
+    sb.append("""<row r="1">""")
+    headers.forEachIndexed { colIdx, label ->
+      sb.append(xlsxInlineStringCell("${excelColumnName(colIdx)}1", label, styleIndex = 1))
+    }
+    sb.append("""</row>""")
+    // Data rows
+    rows.forEachIndexed { rowIdx, cells ->
+      val rowNum = rowIdx + 2
+      sb.append("""<row r="$rowNum">""")
+      headers.indices.forEach { colIdx ->
+        val value = cells.getOrNull(colIdx).orEmpty()
+        sb.append(xlsxInlineStringCell("${excelColumnName(colIdx)}$rowNum", value, styleIndex = 2))
+      }
+      sb.append("""</row>""")
+    }
     sb.append(
       """
   </sheetData>

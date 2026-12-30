@@ -130,6 +130,7 @@ import com.example.ui.components.TextInputDialog
 import com.example.ui.screens.BackupScreen
 import com.example.ui.screens.BookSplitScreen
 import com.example.ui.screens.CaseBundleScreen
+import com.example.ui.screens.CorrespondenceScreen
 import com.example.ui.screens.CropScreen
 import com.example.ui.screens.DateStampScreen
 import com.example.ui.screens.DocumentViewerScreen
@@ -137,6 +138,7 @@ import com.example.ui.screens.FilesTab
 import com.example.ui.screens.HomeDashboardTab
 import com.example.ui.screens.IdCardScreen
 import com.example.ui.screens.InspectionDictionaryScreen
+import com.example.ui.screens.InspectionTemplatesScreen
 import com.example.ui.screens.MeTab
 import com.example.ui.screens.OcrReviewScreen
 import com.example.ui.screens.OcrScreen
@@ -148,10 +150,12 @@ import com.example.ui.screens.SignaturePadScreen
 import com.example.ui.screens.SignaturePlacementScreen
 import com.example.ui.screens.SmartEraseScreen
 import com.example.ui.screens.StampLibraryScreen
+import com.example.ui.screens.TemplateFillerScreen
 import com.example.ui.screens.TextStampPlacementScreen
 import com.example.ui.screens.ToolsTab
 import com.example.ui.screens.TranslateScreen
 import com.example.ui.screens.TrashScreen
+import com.example.ui.screens.VersionCompareScreen
 import com.example.ui.screens.isSafeHttpUrl
 import com.example.ui.theme.AnsScanTheme
 import com.google.mlkit.vision.barcode.common.Barcode
@@ -696,6 +700,9 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
                   onCaseBundleClick = { viewModel.openCaseBundle() },
                   onReceiptClick = viewModel::openReceiptStandalone,
                   onStampLibraryClick = viewModel::openStampLibraryFromHome,
+                  onCompareVersionsClick = viewModel::openVersionCompare,
+                  onCorrespondenceClick = viewModel::openCorrespondenceTracker,
+                  onInspectionTemplatesClick = viewModel::openInspectionTemplates,
                   onViewAllClick = { viewModel.selectTab(MainTab.FILES) },
                   onDocumentClick = viewModel::openDocument,
                   onRenameDocumentClick = { doc ->
@@ -798,6 +805,9 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
                   onCaseBundleClick = { viewModel.openCaseBundle() },
                   onReceiptClick = viewModel::openReceiptStandalone,
                   onStampLibraryClick = viewModel::openStampLibraryFromHome,
+                  onCompareVersionsClick = viewModel::openVersionCompare,
+                  onCorrespondenceClick = viewModel::openCorrespondenceTracker,
+                  onInspectionTemplatesClick = viewModel::openInspectionTemplates,
                 )
               }
 
@@ -1346,6 +1356,76 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
             },
           )
         }
+      }
+
+      AppScreen.VersionCompare -> {
+        val unlockedDocs =
+          remember(state.documents, state.sessionUnlockedDocIds) {
+            state.documents.filter { !state.isEffectivelyLocked(it) && it.pages.isNotEmpty() }
+          }
+        VersionCompareScreen(
+          unlockedDocuments = unlockedDocs,
+          pageFileProvider = viewModel::pageFile,
+          onBack = viewModel::closeVersionCompare,
+          onSaveImage = viewModel::saveComparisonAsImage,
+          onSavePdf = viewModel::saveComparisonAsPdf,
+        )
+      }
+
+      AppScreen.CorrespondenceTracker -> {
+        CorrespondenceScreen(
+          entries = state.correspondenceEntries,
+          onBack = viewModel::closeCorrespondenceTracker,
+          onSaveEntry = viewModel::saveCorrespondenceEntry,
+          onDeleteEntry = viewModel::deleteCorrespondenceEntry,
+          onExportPdf = viewModel::exportCorrespondencePdf,
+          onExportXlsx = viewModel::exportCorrespondenceXlsx,
+        )
+      }
+
+      AppScreen.InspectionTemplates -> {
+        InspectionTemplatesScreen(
+          templates = state.inspectionTemplates,
+          records = state.filledInspectionRecords,
+          onBack = viewModel::closeInspectionTemplates,
+          onSelectTemplate = { tmpl -> viewModel.openTemplateFiller(tmpl, null) },
+          onCreateCustomTemplate = viewModel::createCustomInspectionTemplate,
+          onDeleteCustomTemplate = viewModel::deleteCustomInspectionTemplate,
+          onOpenRecord = viewModel::openSavedInspectionRecord,
+          onExportRecordPdf = viewModel::exportExistingRecordPdf,
+          onDeleteRecord = viewModel::deleteInspectionRecord,
+        )
+      }
+
+      is AppScreen.TemplateFiller -> {
+        TemplateFillerScreen(
+          template = screen.template,
+          existingRecord = screen.existingRecord,
+          onBack = viewModel::closeTemplateFiller,
+          onSaveRecord = { values, checked, unchecked, sigBmp ->
+            viewModel.saveFilledInspectionRecord(
+              existingRecordId = screen.existingRecord?.id,
+              template = screen.template,
+              fieldValues = values,
+              checkedItems = checked,
+              uncheckedItems = unchecked,
+              signatureBitmap = sigBmp,
+              existingSignatureFileName = screen.existingRecord?.signatureFileName,
+            )
+          },
+          onExportPdf = { values, checked, unchecked, sigBmp, printAfter ->
+            viewModel.exportInspectionRecordPdf(
+              existingRecordId = screen.existingRecord?.id,
+              template = screen.template,
+              fieldValues = values,
+              checkedItems = checked,
+              uncheckedItems = unchecked,
+              signatureBitmap = sigBmp,
+              existingSignatureFileName = screen.existingRecord?.signatureFileName,
+              printAfter = printAfter,
+            )
+          },
+        )
       }
     }
 

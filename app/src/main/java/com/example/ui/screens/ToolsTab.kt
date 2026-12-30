@@ -16,12 +16,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Approval
+import androidx.compose.material.icons.outlined.Assignment
 import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.Badge
+import androidx.compose.material.icons.outlined.Compare
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.FindInPage
 import androidx.compose.material.icons.outlined.LibraryBooks
+import androidx.compose.material.icons.outlined.MailOutline
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PictureAsPdf
@@ -71,6 +74,9 @@ fun ToolsTab(
   onCaseBundleClick: () -> Unit,
   onReceiptClick: () -> Unit,
   onStampLibraryClick: () -> Unit,
+  onCompareVersionsClick: () -> Unit,
+  onCorrespondenceClick: () -> Unit,
+  onInspectionTemplatesClick: () -> Unit,
 ) {
   Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     LazyColumn(
@@ -296,6 +302,39 @@ fun ToolsTab(
           bgColor = Color(0x24F472B6),
           onClick = onStampLibraryClick,
           tag = "tools_stamp_library_card",
+        )
+      }
+      item {
+        ToolRowCard(
+          icon = Icons.Outlined.Compare,
+          title = stringResource(R.string.tool_compare_versions),
+          description = stringResource(R.string.tool_compare_versions_desc),
+          tint = Color(0xFF38BDF8),
+          bgColor = Color(0x2438BDF8),
+          onClick = onCompareVersionsClick,
+          tag = "tools_compare_card",
+        )
+      }
+      item {
+        ToolRowCard(
+          icon = Icons.Outlined.MailOutline,
+          title = stringResource(R.string.tool_correspondence),
+          description = stringResource(R.string.tool_correspondence_desc),
+          tint = Color(0xFFFBBF24),
+          bgColor = Color(0x24FBBF24),
+          onClick = onCorrespondenceClick,
+          tag = "tools_correspondence_card",
+        )
+      }
+      item {
+        ToolRowCard(
+          icon = Icons.Outlined.Assignment,
+          title = stringResource(R.string.tool_inspection_templates),
+          description = stringResource(R.string.tool_inspection_templates_desc),
+          tint = Color(0xFF34D399),
+          bgColor = Color(0x2434D399),
+          onClick = onInspectionTemplatesClick,
+          tag = "tools_templates_card",
         )
       }
     }

@@ -3,9 +3,11 @@ package com.example.data
 import android.content.Context
 import android.net.Uri
 import com.example.model.CaseBundleResult
+import com.example.model.CorrespondenceEntry
 import com.example.model.CropQuad
 import com.example.model.DocumentLock
 import com.example.model.EraseStroke
+import com.example.model.FilledInspectionRecord
 import com.example.model.OcrEngine
 import com.example.model.OfficeExportFormat
 import com.example.model.RedactionBox
@@ -1392,6 +1394,113 @@ class DocumentRepository(private val context: Context) {
         stagingDir.listFiles()?.forEach { child ->
           child.deleteRecursively()
         }
+      }
+    }
+
+  suspend fun exportComparisonImage(
+    comp: VersionCompareComputation,
+    showDiffHighlight: Boolean,
+    displayBaseName: String,
+  ): Pair<File, Uri?>? =
+    withContext(Dispatchers.IO) {
+      exportsDir.mkdirs()
+      val safeName = ArabicUtils.sanitizeFileName(displayBaseName, "compare")
+      val outFile = uniqueExportFile(exportsDir, safeName, "jpg")
+      val ok =
+        VersionCompareEngine.renderComparisonImageToFile(
+          context = context,
+          comp = comp,
+          showDiffHighlight = showDiffHighlight,
+          outputFile = outFile,
+        )
+      if (!ok) {
+        outFile.delete()
+        return@withContext null
+      }
+      val uri =
+        ImageProcessor.saveFileToPublicDownloads(
+          context = context,
+          sourceFile = outFile,
+          displayName = safeName,
+          extension = "jpg",
+          mimeType = "image/jpeg",
+        )
+      outFile to uri
+    }
+
+  suspend fun exportComparisonPdf(
+    comp: VersionCompareComputation,
+    showDiffHighlight: Boolean,
+    displayBaseName: String,
+  ): File? =
+    withContext(Dispatchers.IO) {
+      exportsDir.mkdirs()
+      val safeName = ArabicUtils.sanitizeFileName(displayBaseName, "compare")
+      val outFile = uniqueExportFile(exportsDir, safeName, "pdf")
+      val ok =
+        VersionCompareEngine.renderComparisonPdfToFile(
+          context = context,
+          comp = comp,
+          showDiffHighlight = showDiffHighlight,
+          outputFile = outFile,
+        )
+      if (ok) outFile else {
+        outFile.delete()
+        null
+      }
+    }
+
+  suspend fun exportCorrespondencePdf(
+    entries: List<CorrespondenceEntry>,
+    displayBaseName: String,
+  ): File? =
+    withContext(Dispatchers.IO) {
+      exportsDir.mkdirs()
+      val safeName = ArabicUtils.sanitizeFileName(displayBaseName, "correspondence")
+      val outFile = uniqueExportFile(exportsDir, safeName, "pdf")
+      val ok = CorrespondenceExporter.exportPdf(context, entries, outFile)
+      if (ok) outFile else {
+        outFile.delete()
+        null
+      }
+    }
+
+  suspend fun exportCorrespondenceXlsx(
+    entries: List<CorrespondenceEntry>,
+    displayBaseName: String,
+  ): File? =
+    withContext(Dispatchers.IO) {
+      exportsDir.mkdirs()
+      val safeName = ArabicUtils.sanitizeFileName(displayBaseName, "correspondence")
+      val outFile = uniqueExportFile(exportsDir, safeName, "xlsx")
+      val ok = CorrespondenceExporter.exportXlsx(context, entries, outFile)
+      if (ok) outFile else {
+        outFile.delete()
+        null
+      }
+    }
+
+  suspend fun exportInspectionReportPdf(
+    record: FilledInspectionRecord,
+    signatureBitmap: android.graphics.Bitmap?,
+    signatureFile: File?,
+    displayBaseName: String,
+  ): Pair<File, Int>? =
+    withContext(Dispatchers.IO) {
+      exportsDir.mkdirs()
+      val safeName = ArabicUtils.sanitizeFileName(displayBaseName, "report")
+      val outFile = uniqueExportFile(exportsDir, safeName, "pdf")
+      val (ok, pageCount) =
+        InspectionReportPdfGenerator.exportReportPdf(
+          context = context,
+          record = record,
+          signatureBitmap = signatureBitmap,
+          signatureFile = signatureFile,
+          outputFile = outFile,
+        )
+      if (ok && pageCount > 0) outFile to pageCount else {
+        outFile.delete()
+        null
       }
     }
 

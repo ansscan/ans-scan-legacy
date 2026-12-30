@@ -16,6 +16,7 @@ import com.example.data.BackupRestoreMode
 import com.example.data.BarcodeHistoryRepository
 import com.example.data.BiometricPreferences
 import com.example.data.BiometricUnlockHelper
+import com.example.data.CorrespondenceRepository
 import com.example.data.DocumentLockHelper
 import com.example.data.DocumentRepository
 import com.example.data.ExportOverlayPreferences
@@ -26,6 +27,7 @@ import com.example.data.GeminiTranslateEngine
 import com.example.data.ImageProcessor
 import com.example.data.InspectionDictionaryPreferences
 import com.example.data.InspectionDictionaryProcessor
+import com.example.data.InspectionTemplateRepository
 import com.example.data.LibraryData
 import com.example.data.LongImageBuildOutcome
 import com.example.data.LongImageFailureKind
@@ -46,11 +48,16 @@ import com.example.data.SignatureStroke
 import com.example.data.TesseractOcrEngine
 import com.example.data.TextStampRepository
 import com.example.data.TranslateFailureException
+import com.example.data.VersionCompareComputation
 import com.example.model.AfterScanAction
 import com.example.model.BarcodeScanRecord
 import com.example.model.CaseBundleResult
+import com.example.model.CorrespondenceEntry
 import com.example.model.CropQuad
 import com.example.model.EraseStroke
+import com.example.model.FilledInspectionRecord
+import com.example.model.InspectionFieldKey
+import com.example.model.InspectionTemplate
 import com.example.model.LongImageExportResult
 import com.example.model.MAX_DOCUMENT_PAGES
 import com.example.model.MainTab
@@ -118,6 +125,13 @@ sealed interface AppScreen {
   data class ReceiptOfOriginal(val docId: String? = null) : AppScreen
   data class StampLibrary(val pageIndex: Int? = null) : AppScreen
   data class TextStampPlacement(val pageIndex: Int, val stamp: SavedTextStamp) : AppScreen
+  data object VersionCompare : AppScreen
+  data object CorrespondenceTracker : AppScreen
+  data object InspectionTemplates : AppScreen
+  data class TemplateFiller(
+    val template: InspectionTemplate,
+    val existingRecord: FilledInspectionRecord? = null,
+  ) : AppScreen
 }
 
 data class BackupUiState(
@@ -295,6 +309,9 @@ data class ScannerAppState(
   val savedTextStamps: List<SavedTextStamp> = emptyList(),
   val caseBundleProgress: CaseBundleProgressState = CaseBundleProgressState(),
   val caseBundleResult: CaseBundleResult? = null,
+  val correspondenceEntries: List<CorrespondenceEntry> = emptyList(),
+  val inspectionTemplates: List<InspectionTemplate> = emptyList(),
+  val filledInspectionRecords: List<FilledInspectionRecord> = emptyList(),
 ) {
   fun isEffectivelyLocked(doc: ScannedDocument): Boolean =
     doc.isLocked && doc.id !in sessionUnlockedDocIds
@@ -342,6 +359,8 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
   private val signatureRepository = SignatureRepository(appContext)
   private val receiptRepository = ReceiptRepository(appContext)
   private val textStampRepository = TextStampRepository(appContext)
+  private val correspondenceRepository = CorrespondenceRepository(appContext)
+  private val inspectionTemplateRepository = InspectionTemplateRepository(appContext)
   private val barcodeHistoryRepository = BarcodeHistoryRepository(appContext)
   private val ocrPreferences = OcrPreferences(appContext)
   private val dictionaryPreferences = InspectionDictionaryPreferences(appContext)
@@ -405,6 +424,9 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
       val sigBytes = signatureRepository.computeSignaturesBytes()
       val receipts = receiptRepository.loadReceipts()
       val textStamps = textStampRepository.loadStamps()
+      val correspondence = correspondenceRepository.loadEntries()
+      val inspTemplates = inspectionTemplateRepository.loadTemplates()
+      val inspRecords = inspectionTemplateRepository.loadRecords()
       val history = barcodeHistoryRepository.loadHistory()
       val stats =
         repository.computeStorageStats(
@@ -422,6 +444,9 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
           savedSignatures = sigs,
           savedReceipts = receipts,
           savedTextStamps = textStamps,
+          correspondenceEntries = correspondence,
+          inspectionTemplates = inspTemplates,
+          filledInspectionRecords = inspRecords,
           barcodeHistory = history,
           storageStats = stats,
           hasGeminiApiKey = ocrPreferences.hasApiKey(),
@@ -5848,6 +5873,318 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
 
   fun cancelTextStampPlacement(pageIndex: Int) {
     _state.update { it.copy(screen = AppScreen.StampLibrary(pageIndex = pageIndex)) }
+  }
+
+  // ---- 5) Version Compare («مقارنة نسختين») ----
+
+  fun openVersionCompare() {
+    _state.update { it.copy(screen = AppScreen.VersionCompare) }
+  }
+
+  fun closeVersionCompare() {
+    _state.update { it.copy(screen = AppScreen.MainTabs) }
+  }
+
+  fun saveComparisonAsImage(comp: VersionCompareComputation, showDiffHighlight: Boolean) {
+    viewModelScope.launch {
+      _state.update { it.copy(isBusy = true) }
+      val baseName = "${appContext.getString(R.string.tool_compare_versions)} - ${ArabicUtils.formatArabicDate(System.currentTimeMillis())}"
+      val res = repository.exportComparisonImage(comp, showDiffHighlight, baseName)
+      _state.update { it.copy(isBusy = false) }
+      if (res == null) {
+        emitSnackbar(appContext.getString(R.string.compare_error_save))
+      } else {
+        val (file, mediaUri) = res
+        if (mediaUri != null) {
+          emitSnackbar(
+            appContext.getString(R.string.compare_saved_image_success),
+            PendingShare.SingleJpeg(file.absolutePath, baseName),
+          )
+        } else {
+          _safSaveEvents.tryEmit(SafSaveRequest(file.absolutePath, file.name, "image/jpeg"))
+        }
+      }
+    }
+  }
+
+  fun saveComparisonAsPdf(comp: VersionCompareComputation, showDiffHighlight: Boolean) {
+    viewModelScope.launch {
+      _state.update { it.copy(isBusy = true) }
+      val baseName = "${appContext.getString(R.string.tool_compare_versions)} - ${ArabicUtils.formatArabicDate(System.currentTimeMillis())}"
+      val pdfFile = repository.exportComparisonPdf(comp, showDiffHighlight, baseName)
+      _state.update { it.copy(isBusy = false) }
+      if (pdfFile == null) {
+        emitSnackbar(appContext.getString(R.string.compare_error_save))
+      } else {
+        emitSnackbar(
+          appContext.getString(R.string.compare_saved_pdf_success),
+          PendingShare.Pdf(pdfFile.absolutePath, baseName),
+        )
+      }
+    }
+  }
+
+  // ---- 6) Correspondence Tracker («دفتر متابعة») ----
+
+  fun openCorrespondenceTracker() {
+    _state.update { it.copy(screen = AppScreen.CorrespondenceTracker) }
+  }
+
+  fun closeCorrespondenceTracker() {
+    _state.update { it.copy(screen = AppScreen.MainTabs) }
+  }
+
+  fun saveCorrespondenceEntry(entry: CorrespondenceEntry, isEdit: Boolean) {
+    if (entry.number.isBlank() && entry.subject.isBlank()) {
+      emitSnackbar(appContext.getString(R.string.corr_validation_required))
+      return
+    }
+    if (entry.entity.isBlank()) {
+      emitSnackbar(appContext.getString(R.string.corr_validation_required))
+      return
+    }
+    viewModelScope.launch {
+      val updated = correspondenceRepository.upsertEntry(entry)
+      _state.update { it.copy(correspondenceEntries = updated) }
+      emitSnackbar(
+        appContext.getString(if (isEdit) R.string.corr_updated_message else R.string.corr_saved_message)
+      )
+    }
+  }
+
+  fun deleteCorrespondenceEntry(entryId: String) {
+    viewModelScope.launch {
+      val updated = correspondenceRepository.deleteEntry(entryId)
+      _state.update { it.copy(correspondenceEntries = updated) }
+      emitSnackbar(appContext.getString(R.string.corr_deleted_message))
+    }
+  }
+
+  fun exportCorrespondencePdf(entries: List<CorrespondenceEntry>) {
+    if (entries.isEmpty()) {
+      emitSnackbar(appContext.getString(R.string.corr_export_empty))
+      return
+    }
+    viewModelScope.launch {
+      _state.update { it.copy(isBusy = true) }
+      val baseName = "${appContext.getString(R.string.corr_pdf_title)} - ${ArabicUtils.formatArabicDate(System.currentTimeMillis())}"
+      val file = repository.exportCorrespondencePdf(entries, baseName)
+      _state.update { it.copy(isBusy = false) }
+      if (file == null) {
+        emitSnackbar(appContext.getString(R.string.corr_export_error))
+      } else {
+        emitSnackbar(
+          appContext.getString(R.string.corr_export_pdf_success),
+          PendingShare.Pdf(file.absolutePath, baseName),
+        )
+      }
+    }
+  }
+
+  fun exportCorrespondenceXlsx(entries: List<CorrespondenceEntry>) {
+    if (entries.isEmpty()) {
+      emitSnackbar(appContext.getString(R.string.corr_export_empty))
+      return
+    }
+    viewModelScope.launch {
+      _state.update { it.copy(isBusy = true) }
+      val baseName = "${appContext.getString(R.string.corr_pdf_title)} - ${ArabicUtils.formatArabicDate(System.currentTimeMillis())}"
+      val file = repository.exportCorrespondenceXlsx(entries, baseName)
+      _state.update { it.copy(isBusy = false) }
+      if (file == null) {
+        emitSnackbar(appContext.getString(R.string.corr_export_error))
+      } else {
+        emitSnackbar(
+          appContext.getString(R.string.corr_export_xlsx_success),
+          PendingShare.OfficeDocument(
+            filePath = file.absolutePath,
+            displayName = baseName,
+            mimeType = OfficeExportFormat.EXCEL.mimeType,
+          ),
+        )
+      }
+    }
+  }
+
+  // ---- 7) Inspection Report Templates («قوالب المرور») ----
+
+  fun inspectionSignatureFile(fileName: String): File =
+    inspectionTemplateRepository.signatureFile(fileName)
+
+  fun openInspectionTemplates() {
+    _state.update { it.copy(screen = AppScreen.InspectionTemplates) }
+  }
+
+  fun closeInspectionTemplates() {
+    _state.update { it.copy(screen = AppScreen.MainTabs) }
+  }
+
+  fun openTemplateFiller(template: InspectionTemplate, existingRecord: FilledInspectionRecord? = null) {
+    _state.update {
+      it.copy(screen = AppScreen.TemplateFiller(template = template, existingRecord = existingRecord))
+    }
+  }
+
+  fun closeTemplateFiller() {
+    _state.update { it.copy(screen = AppScreen.InspectionTemplates) }
+  }
+
+  fun openSavedInspectionRecord(record: FilledInspectionRecord) {
+    val matchTemplate =
+      _state.value.inspectionTemplates.firstOrNull { it.id == record.templateId }
+        ?: InspectionTemplate(
+          id = record.templateId,
+          name = record.templateName,
+          fields =
+            InspectionFieldKey.entries.filter {
+              record.fieldValues.containsKey(it.name) ||
+                (it == InspectionFieldKey.SIGNATURE && !record.signatureFileName.isNullOrBlank())
+            },
+          checklistItems = record.checkedItems + record.uncheckedItems,
+          isBuiltIn = false,
+        )
+    openTemplateFiller(matchTemplate, record)
+  }
+
+  fun createCustomInspectionTemplate(
+    name: String,
+    fields: List<InspectionFieldKey>,
+    checklistItems: List<String>,
+  ) {
+    if (name.isBlank() || fields.isEmpty()) {
+      emitSnackbar(appContext.getString(R.string.tmpl_custom_validation))
+      return
+    }
+    viewModelScope.launch {
+      val updated = inspectionTemplateRepository.createCustomTemplate(name, fields, checklistItems)
+      _state.update { it.copy(inspectionTemplates = updated) }
+      emitSnackbar(appContext.getString(R.string.tmpl_custom_saved))
+    }
+  }
+
+  fun deleteCustomInspectionTemplate(templateId: String) {
+    viewModelScope.launch {
+      val updated = inspectionTemplateRepository.deleteCustomTemplate(templateId)
+      _state.update { it.copy(inspectionTemplates = updated) }
+      emitSnackbar(appContext.getString(R.string.tmpl_deleted_template))
+    }
+  }
+
+  fun saveFilledInspectionRecord(
+    existingRecordId: String?,
+    template: InspectionTemplate,
+    fieldValues: Map<String, String>,
+    checkedItems: List<String>,
+    uncheckedItems: List<String>,
+    signatureBitmap: android.graphics.Bitmap?,
+    existingSignatureFileName: String?,
+  ) {
+    viewModelScope.launch {
+      _state.update { it.copy(isBusy = true) }
+      val (_, updated) =
+        inspectionTemplateRepository.saveRecord(
+          existingRecordId = existingRecordId,
+          template = template,
+          fieldValues = fieldValues,
+          checkedItems = checkedItems,
+          uncheckedItems = uncheckedItems,
+          signatureBitmap = signatureBitmap,
+          existingSignatureFileName = existingSignatureFileName,
+        )
+      _state.update {
+        it.copy(
+          isBusy = false,
+          filledInspectionRecords = updated,
+          screen = AppScreen.InspectionTemplates,
+        )
+      }
+      emitSnackbar(appContext.getString(R.string.tmpl_record_saved))
+    }
+  }
+
+  fun exportInspectionRecordPdf(
+    existingRecordId: String?,
+    template: InspectionTemplate,
+    fieldValues: Map<String, String>,
+    checkedItems: List<String>,
+    uncheckedItems: List<String>,
+    signatureBitmap: android.graphics.Bitmap?,
+    existingSignatureFileName: String?,
+    printAfter: Boolean = false,
+  ) {
+    viewModelScope.launch {
+      _state.update { it.copy(isBusy = true) }
+      val (savedRecord, updated) =
+        inspectionTemplateRepository.saveRecord(
+          existingRecordId = existingRecordId,
+          template = template,
+          fieldValues = fieldValues,
+          checkedItems = checkedItems,
+          uncheckedItems = uncheckedItems,
+          signatureBitmap = signatureBitmap,
+          existingSignatureFileName = existingSignatureFileName,
+        )
+      val baseName = "${template.name} - ${fieldValues[InspectionFieldKey.FACILITY_NAME.name].orEmpty().ifBlank { ArabicUtils.formatArabicDate(System.currentTimeMillis()) }}"
+      val sigFile = savedRecord.signatureFileName?.let { inspectionTemplateRepository.signatureFile(it) }
+      val pdfOut =
+        repository.exportInspectionReportPdf(
+          record = savedRecord,
+          signatureBitmap = signatureBitmap,
+          signatureFile = sigFile,
+          displayBaseName = baseName,
+        )
+      _state.update { it.copy(isBusy = false, filledInspectionRecords = updated) }
+      if (pdfOut == null) {
+        emitSnackbar(appContext.getString(R.string.tmpl_record_error))
+      } else {
+        val (file, pageCount) = pdfOut
+        if (printAfter) {
+          _printPdfEvents.tryEmit(PrintPdfRequest(file.absolutePath, baseName, pageCount))
+        } else {
+          emitSnackbar(
+            appContext.getString(R.string.tmpl_record_pdf_success),
+            PendingShare.Pdf(file.absolutePath, baseName),
+          )
+        }
+      }
+    }
+  }
+
+  fun exportExistingRecordPdf(record: FilledInspectionRecord, printAfter: Boolean = false) {
+    viewModelScope.launch {
+      _state.update { it.copy(isBusy = true) }
+      val baseName = "${record.templateName} - ${record.fieldValues[InspectionFieldKey.FACILITY_NAME.name].orEmpty().ifBlank { ArabicUtils.formatArabicDate(record.updatedAt) }}"
+      val sigFile = record.signatureFileName?.let { inspectionTemplateRepository.signatureFile(it) }
+      val pdfOut =
+        repository.exportInspectionReportPdf(
+          record = record,
+          signatureBitmap = null,
+          signatureFile = sigFile,
+          displayBaseName = baseName,
+        )
+      _state.update { it.copy(isBusy = false) }
+      if (pdfOut == null) {
+        emitSnackbar(appContext.getString(R.string.tmpl_record_error))
+      } else {
+        val (file, pageCount) = pdfOut
+        if (printAfter) {
+          _printPdfEvents.tryEmit(PrintPdfRequest(file.absolutePath, baseName, pageCount))
+        } else {
+          emitSnackbar(
+            appContext.getString(R.string.tmpl_record_pdf_success),
+            PendingShare.Pdf(file.absolutePath, baseName),
+          )
+        }
+      }
+    }
+  }
+
+  fun deleteInspectionRecord(recordId: String) {
+    viewModelScope.launch {
+      val updated = inspectionTemplateRepository.deleteRecord(recordId)
+      _state.update { it.copy(filledInspectionRecords = updated) }
+      emitSnackbar(appContext.getString(R.string.tmpl_record_deleted))
+    }
   }
 
   // endregion

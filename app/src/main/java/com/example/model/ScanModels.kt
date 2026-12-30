@@ -529,3 +529,84 @@ data class SavedTextStamp(
   val color: TextStampColor = TextStampColor.RED,
   val createdAt: Long = System.currentTimeMillis(),
 )
+
+// ---- Batch: Version Compare, Correspondence Tracker, Inspection Templates ----
+
+sealed interface CompareSource {
+  data class LibraryPage(
+    val docId: String,
+    val docName: String,
+    val pageIndex: Int,
+    val fileName: String,
+    val rotationDegrees: Int,
+    val effectiveFilter: ScanFilter,
+  ) : CompareSource
+
+  data class GalleryImage(
+    val uriString: String,
+    val displayName: String,
+  ) : CompareSource
+}
+
+enum class CompareViewMode(@param:StringRes val labelRes: Int) {
+  SIDE_BY_SIDE(R.string.compare_mode_side_by_side),
+  SLIDER(R.string.compare_mode_slider),
+}
+
+enum class CorrespondenceType(@param:StringRes val labelRes: Int) {
+  OUTGOING(R.string.corr_type_outgoing),
+  INCOMING(R.string.corr_type_incoming),
+}
+
+enum class CorrespondenceStatus(@param:StringRes val labelRes: Int) {
+  AWAITING_REPLY(R.string.corr_status_awaiting),
+  REPLIED(R.string.corr_status_replied),
+  CLOSED(R.string.corr_status_closed),
+}
+
+data class CorrespondenceEntry(
+  val id: String,
+  val type: CorrespondenceType,
+  val number: String,
+  val dateEpochMs: Long,
+  val entity: String,
+  val subject: String,
+  val attachments: String = "",
+  val status: CorrespondenceStatus = CorrespondenceStatus.AWAITING_REPLY,
+  val notes: String = "",
+  val createdAt: Long = System.currentTimeMillis(),
+  val updatedAt: Long = System.currentTimeMillis(),
+)
+
+enum class InspectionFieldKey(@param:StringRes val labelRes: Int) {
+  FACILITY_NAME(R.string.tmpl_field_facility_name),
+  ADDRESS(R.string.tmpl_field_address),
+  LICENSE_NUMBER(R.string.tmpl_field_license_number),
+  DATE(R.string.tmpl_field_date),
+  INSPECTOR_NAME(R.string.tmpl_field_inspector_name),
+  NOTES(R.string.tmpl_field_notes),
+  DECISION(R.string.tmpl_field_decision),
+  SIGNATURE(R.string.tmpl_field_signature),
+}
+
+data class InspectionTemplate(
+  val id: String,
+  val name: String,
+  val fields: List<InspectionFieldKey>,
+  val checklistItems: List<String>,
+  val isBuiltIn: Boolean = false,
+  val createdAt: Long = System.currentTimeMillis(),
+)
+
+data class FilledInspectionRecord(
+  val id: String,
+  val templateId: String,
+  val templateName: String,
+  val fieldValues: Map<String, String>,
+  val checkedItems: List<String>,
+  val uncheckedItems: List<String>,
+  val signatureFileName: String? = null,
+  val createdAt: Long = System.currentTimeMillis(),
+  val updatedAt: Long = System.currentTimeMillis(),
+)
+

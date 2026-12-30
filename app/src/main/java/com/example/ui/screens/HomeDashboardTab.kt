@@ -19,10 +19,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Approval
+import androidx.compose.material.icons.outlined.Assignment
 import androidx.compose.material.icons.outlined.Badge
+import androidx.compose.material.icons.outlined.Compare
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.LibraryBooks
+import androidx.compose.material.icons.outlined.MailOutline
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PictureAsPdf
@@ -77,6 +80,9 @@ fun HomeDashboardTab(
   onCaseBundleClick: () -> Unit,
   onReceiptClick: () -> Unit,
   onStampLibraryClick: () -> Unit,
+  onCompareVersionsClick: () -> Unit,
+  onCorrespondenceClick: () -> Unit,
+  onInspectionTemplatesClick: () -> Unit,
   onViewAllClick: () -> Unit,
   onDocumentClick: (ScannedDocument) -> Unit,
   onRenameDocumentClick: (ScannedDocument) -> Unit,
@@ -298,6 +304,39 @@ fun HomeDashboardTab(
               bgColor = Color(0x24F472B6),
               onClick = onStampLibraryClick,
               tag = "home_tool_stamp_library",
+              modifier = Modifier.weight(1f),
+            )
+          }
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            HomeToolCard(
+              icon = Icons.Outlined.Compare,
+              label = stringResource(R.string.tool_compare_versions),
+              tint = Color(0xFF38BDF8),
+              bgColor = Color(0x2438BDF8),
+              onClick = onCompareVersionsClick,
+              tag = "home_tool_compare",
+              modifier = Modifier.weight(1f),
+            )
+            HomeToolCard(
+              icon = Icons.Outlined.MailOutline,
+              label = stringResource(R.string.tool_correspondence),
+              tint = Color(0xFFFBBF24),
+              bgColor = Color(0x24FBBF24),
+              onClick = onCorrespondenceClick,
+              tag = "home_tool_correspondence",
+              modifier = Modifier.weight(1f),
+            )
+            HomeToolCard(
+              icon = Icons.Outlined.Assignment,
+              label = stringResource(R.string.tool_inspection_templates),
+              tint = Color(0xFF34D399),
+              bgColor = Color(0x2434D399),
+              onClick = onInspectionTemplatesClick,
+              tag = "home_tool_templates",
               modifier = Modifier.weight(1f),
             )
           }
