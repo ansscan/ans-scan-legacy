@@ -62,6 +62,7 @@ fun OfficeExportProgressDialog(
   statusText: String,
   currentPage: Int,
   totalPages: Int,
+  onContinueInBackground: () -> Unit = {},
   onCancel: () -> Unit,
 ) {
   Dialog(
@@ -113,6 +114,13 @@ fun OfficeExportProgressDialog(
             trackColor = MaterialTheme.colorScheme.surfaceVariant,
             modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(999.dp)),
           )
+        }
+        FilledTonalButton(
+          onClick = onContinueInBackground,
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier.fillMaxWidth().height(48.dp).testTag("office_export_background_button"),
+        ) {
+          Text(stringResource(R.string.bg_continue_in_background))
         }
         OutlinedButton(
           onClick = onCancel,

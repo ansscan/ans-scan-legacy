@@ -4,8 +4,14 @@
 
     <!-- INTERNET is used solely for optional user-initiated online OCR via Gemini with the user's own API key -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- CAMERA is requested at runtime only when the user enables "Open app on camera" -->
+    <uses-permission android:name="android.permission.CAMERA" />
     <!-- USE_BIOMETRIC is a normal install-time permission for optional biometric unlock on locked documents -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <!-- Foreground service + notifications for long-running background OCR / export / compression / batch jobs -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission
         android:name="android.permission.ACCESS_NETWORK_STATE"
         tools:node="remove" />
@@ -42,6 +48,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <service
+            android:name=".data.BackgroundProcessingService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

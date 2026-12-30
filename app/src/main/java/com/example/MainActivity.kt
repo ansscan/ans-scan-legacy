@@ -1,13 +1,17 @@
 package com.example
 
+import android.Manifest
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -57,6 +61,7 @@ import androidx.compose.material.icons.outlined.LibraryBooks
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Close
@@ -103,6 +108,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.model.IdCardSide
@@ -113,7 +119,9 @@ import com.example.model.PendingShare
 import com.example.model.SavedSignature
 import com.example.model.ScanLaunchMode
 import com.example.model.ScannedDocument
+import com.example.data.BackgroundProcessingService
 import com.example.data.BackupArchiveManager
+import com.example.data.BgJobType
 import com.example.data.BiometricUnlockHelper
 import com.example.data.FolderPathHelper
 import com.example.data.PdfPrintHelper
@@ -126,6 +134,10 @@ import com.example.ui.LockPromptState
 import com.example.ui.SafSaveRequest
 import com.example.ui.ScannerAppState
 import com.example.ui.ScannerViewModel
+import com.example.ui.components.BackgroundJobBanner
+import com.example.ui.components.BatchApplyOptionsDialog
+import com.example.ui.components.BatchApplyProgressDialog
+import com.example.ui.components.BatchApplyResultDialog
 import com.example.ui.components.ChooseFolderDialog
 import com.example.ui.components.CompressProgressDialog
 import com.example.ui.components.CompressResultDialog
@@ -150,6 +162,7 @@ import com.example.ui.components.ZipResultDialog
 import com.example.ui.screens.ArchiveScreen
 import com.example.ui.screens.BackupScreen
 import com.example.ui.screens.BookSplitScreen
+import com.example.ui.screens.CameraAutoLaunchScreen
 import com.example.ui.screens.CaseBundleScreen
 import com.example.ui.screens.CorrespondenceScreen
 import com.example.ui.screens.CropScreen
@@ -229,6 +242,8 @@ private sealed interface ActiveDialog {
   data class EntityNumberBeforeSave(val fallbackPreview: String, val shareAfter: Boolean, val buildPdfFirst: Boolean) : ActiveDialog
   data class ConfirmZipLockedFolder(val folderPath: String, val lockedCount: Int) : ActiveDialog
   data class ConfirmZipLockedSelection(val lockedCount: Int) : ActiveDialog
+  data object ChooseDefaultFolder : ActiveDialog
+  data object BatchApplyOptions : ActiveDialog
 }
 
 class MainActivity : ComponentActivity() {
@@ -240,7 +255,7 @@ class MainActivity : ComponentActivity() {
       statusBarStyle = SystemBarStyle.dark(android.graphics.Color.parseColor("#121315")),
       navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.parseColor("#1E2023")),
     )
-    handleWidgetIntent(intent)
+    handleLaunchIntent(intent)
     setContent {
       CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         AnsScanTheme {
@@ -253,14 +268,19 @@ class MainActivity : ComponentActivity() {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)
-    handleWidgetIntent(intent)
+    handleLaunchIntent(intent)
   }
 
-  private fun handleWidgetIntent(intent: Intent?) {
+  private fun handleLaunchIntent(intent: Intent?) {
     val docId = intent?.getStringExtra(LastWorkWidgetProvider.EXTRA_OPEN_DOC_ID)
     if (!docId.isNullOrBlank()) {
       intent.removeExtra(LastWorkWidgetProvider.EXTRA_OPEN_DOC_ID)
       viewModel.openDocumentById(docId)
+    }
+    val bgJobId = intent?.getStringExtra(BackgroundProcessingService.EXTRA_OPEN_BG_JOB_ID)
+    if (!bgJobId.isNullOrBlank()) {
+      intent.removeExtra(BackgroundProcessingService.EXTRA_OPEN_BG_JOB_ID)
+      viewModel.openBackgroundJobResult(bgJobId)
     }
   }
 }
@@ -281,6 +301,9 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
   var pendingSafRequest by remember { mutableStateOf<SafSaveRequest?>(null) }
   var pendingSaveAsSingleRequest by remember { mutableStateOf<SafSaveRequest?>(null) }
   var pendingSaveAsTreeRequest by remember { mutableStateOf<SaveAsTreeRequest?>(null) }
+  var pendingCameraPermPurpose by remember { mutableStateOf<String?>(null) }
+  var autoLaunchTriggered by remember { mutableStateOf(false) }
+  var askedNotificationPerm by remember { mutableStateOf(false) }
 
   val shareLabel = stringResource(R.string.share)
 
@@ -603,6 +626,65 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
     }
   }
 
+  val cameraPermissionLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+      val purpose = pendingCameraPermPurpose
+      pendingCameraPermPurpose = null
+      if (granted) {
+        if (purpose == "auto_launch") {
+          startScanner(ScanLaunchMode.NEW_DOCUMENT)
+        }
+      } else {
+        if (purpose == "auto_launch") {
+          viewModel.onAutoCameraPermissionDenied()
+        } else if (purpose == "toggle_setting") {
+          viewModel.notifyCameraSettingNoPermission()
+        }
+      }
+    }
+
+  val requestCameraPermission: (String) -> Unit = { purpose ->
+    pendingCameraPermPurpose = purpose
+    cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+  }
+
+  val notificationPermissionLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.RequestPermission()
+    ) { /* non-blocking: job always runs regardless */ }
+
+  val ensureNotificationPermissionRequested: () -> Unit = {
+    if (
+      Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+      !askedNotificationPerm &&
+      ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+        PackageManager.PERMISSION_GRANTED
+    ) {
+      askedNotificationPerm = true
+      notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+  }
+
+  LaunchedEffect(state.screen) {
+    if (state.screen is AppScreen.CameraAutoLaunch) {
+      if (!autoLaunchTriggered) {
+        autoLaunchTriggered = true
+        val hasCameraPerm =
+          ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
+        if (hasCameraPerm) {
+          startScanner(ScanLaunchMode.NEW_DOCUMENT)
+        } else {
+          requestCameraPermission("auto_launch")
+        }
+      }
+    } else {
+      autoLaunchTriggered = false
+    }
+  }
+
   val startImageImport: (ScanLaunchMode) -> Unit = { mode ->
     val remaining =
       when (mode) {
@@ -702,6 +784,8 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
       pickIdCardSide = pickIdCardSide,
       onLaunchBackupPicker = { openBackupPickerLauncher.launch(arrayOf("*/*")) },
       onResetAutoContinue = { pendingScanWasAutoContinue = false },
+      onRequestCameraPermission = requestCameraPermission,
+      onRequestNotificationPermission = ensureNotificationPermissionRequested,
       onOpenDialog = { dialog ->
         dialogError = null
         activeDialog = dialog
@@ -740,6 +824,7 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
     context = context,
     state = state,
     viewModel = viewModel,
+    onRequestNotificationPermission = ensureNotificationPermissionRequested,
   )
 
   AnsScanActiveDialogHost(
@@ -753,6 +838,7 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
     },
     onDialogError = { dialogError = it },
     onStartScanner = startScanner,
+    onRequestNotificationPermission = ensureNotificationPermissionRequested,
   )
 }
 
@@ -770,10 +856,28 @@ private fun AnsScanScreenRouter(
   pickIdCardSide: (IdCardSide) -> Unit,
   onLaunchBackupPicker: () -> Unit,
   onResetAutoContinue: () -> Unit,
+  onRequestCameraPermission: (String) -> Unit,
+  onRequestNotificationPermission: () -> Unit,
   onOpenDialog: (ActiveDialog) -> Unit,
   onTriggerSaveDraft: (shareAfter: Boolean, buildPdfFirst: Boolean) -> Unit,
 ) {
   when (val screen = state.screen) {
+      AppScreen.CameraAutoLaunch -> {
+        CameraAutoLaunchScreen(
+          onOpenCameraClick = {
+            val hasPerm =
+              ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                PackageManager.PERMISSION_GRANTED
+            if (hasPerm) {
+              startScanner(ScanLaunchMode.NEW_DOCUMENT)
+            } else {
+              onRequestCameraPermission("auto_launch")
+            }
+          },
+          onBackHomeClick = viewModel::returnHomeFromCameraAutoLaunch,
+        )
+      }
+
       AppScreen.MainTabs -> {
         val inSelection = state.currentTab == MainTab.FILES && state.isSelectionMode
         val showFilesFab =
@@ -892,8 +996,10 @@ private fun AnsScanScreenRouter(
           bottomBar = {
             if (inSelection) {
               BatchSelectionBar(
+                onBatchApplyClick = { onOpenDialog(ActiveDialog.BatchApplyOptions) },
                 onShareClick = viewModel::batchShareSelectedPdfs,
                 onZipExportClick = {
+                  onRequestNotificationPermission()
                   val lockedCount = viewModel.countLockedInSelection()
                   val totalCount = state.selectedDocIds.size
                   if (lockedCount > 0 && lockedCount < totalCount) {
@@ -917,35 +1023,52 @@ private fun AnsScanScreenRouter(
             }
           },
         ) { innerPadding ->
-          Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-            when (state.currentTab) {
-              MainTab.HOME -> {
-                HomeDashboardTab(
-                  state = state,
-                  pageFileProvider = viewModel::pageFile,
-                  onSearchChange = viewModel::onSearchQueryChange,
-                  onScanClick = { startScanner(ScanLaunchMode.NEW_DOCUMENT) },
-                  onImportImagesClick = { startImageImport(ScanLaunchMode.NEW_DOCUMENT) },
-                  onQrScannerClick = startQrScanner,
-                  onWhiteboardClick = { onOpenDialog(ActiveDialog.WhiteboardInstruction) },
-                  onBookModeClick = { startScanner(ScanLaunchMode.BOOK_SPREAD) },
-                  onIdCardClick = viewModel::openIdCardComposer,
-                  onSignatureClick = viewModel::openSignaturePadFromLibrary,
-                  onDateStampClick = viewModel::openDateStampForLatestDocument,
-                  onPdfToolsClick = viewModel::openPdfToolsForLatestDocument,
-                  onNewFolderClick = { onOpenDialog(ActiveDialog.CreateFolder) },
-                  onRedactionClick = viewModel::openRedactionForLatestDocument,
-                  onCaseBundleClick = { viewModel.openCaseBundle() },
-                  onReceiptClick = viewModel::openReceiptStandalone,
-                  onStampLibraryClick = viewModel::openStampLibraryFromHome,
-                  onCompareVersionsClick = viewModel::openVersionCompare,
-                  onCorrespondenceClick = viewModel::openCorrespondenceTracker,
-                  onInspectionTemplatesClick = viewModel::openInspectionTemplates,
-                  onDuplicatesClick = viewModel::openDuplicatesScreen,
-                  onMergeSplitClick = viewModel::openMergeSplitScreen,
-                  onOpenDocumentByIdClick = viewModel::openDocumentById,
-                  onViewAllClick = { viewModel.selectTab(MainTab.FILES) },
-                  onDocumentClick = viewModel::openDocument,
+          Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+            val activeBg = state.bgJobProgress
+            val showBgBanner =
+              activeBg != null &&
+                (state.isBgProgressDismissedToBackground ||
+                  activeBg.type == BgJobType.OCR ||
+                  activeBg.type == BgJobType.PDF_EXPORT)
+            if (showBgBanner && activeBg != null) {
+              BackgroundJobBanner(
+                progress = activeBg,
+                onCancel = viewModel::cancelActiveBackgroundJob,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+              )
+            }
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+              when (state.currentTab) {
+                MainTab.HOME -> {
+                  HomeDashboardTab(
+                    state = state,
+                    pageFileProvider = viewModel::pageFile,
+                    onSearchChange = viewModel::onSearchQueryChange,
+                    onScanClick = { startScanner(ScanLaunchMode.NEW_DOCUMENT) },
+                    onImportImagesClick = { startImageImport(ScanLaunchMode.NEW_DOCUMENT) },
+                    onQrScannerClick = startQrScanner,
+                    onWhiteboardClick = { onOpenDialog(ActiveDialog.WhiteboardInstruction) },
+                    onBookModeClick = { startScanner(ScanLaunchMode.BOOK_SPREAD) },
+                    onIdCardClick = viewModel::openIdCardComposer,
+                    onSignatureClick = viewModel::openSignaturePadFromLibrary,
+                    onDateStampClick = viewModel::openDateStampForLatestDocument,
+                    onPdfToolsClick = viewModel::openPdfToolsForLatestDocument,
+                    onNewFolderClick = { onOpenDialog(ActiveDialog.CreateFolder) },
+                    onRedactionClick = viewModel::openRedactionForLatestDocument,
+                    onCaseBundleClick = { viewModel.openCaseBundle() },
+                    onReceiptClick = viewModel::openReceiptStandalone,
+                    onStampLibraryClick = viewModel::openStampLibraryFromHome,
+                    onCompareVersionsClick = viewModel::openVersionCompare,
+                    onCorrespondenceClick = viewModel::openCorrespondenceTracker,
+                    onInspectionTemplatesClick = viewModel::openInspectionTemplates,
+                    onDuplicatesClick = viewModel::openDuplicatesScreen,
+                    onMergeSplitClick = viewModel::openMergeSplitScreen,
+                    onOpenDocumentByIdClick = viewModel::openDocumentById,
+                    onChangeDefaultFolderClick = { onOpenDialog(ActiveDialog.ChooseDefaultFolder) },
+                    onOpenAppSettingsClick = { openAppSettings(context) },
+                    onDismissCameraDeniedBanner = viewModel::dismissCameraDeniedBanner,
+                    onViewAllClick = { viewModel.selectTab(MainTab.FILES) },
+                    onDocumentClick = viewModel::openDocument,
                   onRenameDocumentClick = { doc ->
                     if (viewModel.ensureUnlockedForAction(doc)) {
                       onOpenDialog(ActiveDialog.RenameDocument(doc))
@@ -1002,6 +1125,7 @@ private fun AnsScanScreenRouter(
                     onOpenDialog(ActiveDialog.ConfirmArchiveFolder(folder))
                   },
                   onExportFolderZipClick = { folder ->
+                    onRequestNotificationPermission()
                     val total = viewModel.countDocsInFolder(folder)
                     val locked = viewModel.countLockedInFolder(folder)
                     if (locked > 0 && locked < total) {
@@ -1105,12 +1229,25 @@ private fun AnsScanScreenRouter(
                   biometricEnrolled = state.biometricEnrolled,
                   biometricEnabled = state.biometricEnabled,
                   afterScanAction = state.afterScanAction,
+                  openOnCamera = state.openOnCamera,
+                  defaultFolder = state.defaultFolder,
                   autoNamingMode = state.autoNamingMode,
                   autoNamingDefaultType = state.autoNamingDefaultType,
                   onOpenDictionaryClick = viewModel::openInspectionDictionary,
                   onOpenBackupClick = viewModel::openBackupScreen,
                   onBiometricToggle = viewModel::setBiometricUnlockEnabled,
                   onAfterScanActionChange = viewModel::setAfterScanAction,
+                  onOpenOnCameraToggle = { enabled ->
+                    viewModel.setOpenOnCamera(enabled)
+                    if (
+                      enabled &&
+                      ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) !=
+                        PackageManager.PERMISSION_GRANTED
+                    ) {
+                      onRequestCameraPermission("toggle_setting")
+                    }
+                  },
+                  onChangeDefaultFolderClick = { onOpenDialog(ActiveDialog.ChooseDefaultFolder) },
                   onAutoNamingModeChange = viewModel::setAutoNamingMode,
                   onAutoNamingDefaultTypeChange = viewModel::setAutoNamingDefaultType,
                   onSaveApiKey = viewModel::saveGeminiApiKey,
@@ -1136,6 +1273,7 @@ private fun AnsScanScreenRouter(
                 )
               }
             }
+          }
           }
         }
       }
@@ -1211,9 +1349,18 @@ private fun AnsScanScreenRouter(
             onPrintClick = { viewModel.printDocument(draft.document) },
             onSaveAsClick = { viewModel.openSaveAsDialogForActiveDraft(screen.pageIndex) },
             onExportLongImageClick = viewModel::exportActiveDraftAsLongImage,
-            onExportToWordClick = { viewModel.exportActiveDraftToOffice(OfficeExportFormat.WORD) },
-            onExportToWordImagesClick = { viewModel.exportActiveDraftToOffice(OfficeExportFormat.WORD_IMAGES) },
-            onExportToExcelClick = { viewModel.exportActiveDraftToOffice(OfficeExportFormat.EXCEL) },
+            onExportToWordClick = {
+              onRequestNotificationPermission()
+              viewModel.exportActiveDraftToOffice(OfficeExportFormat.WORD)
+            },
+            onExportToWordImagesClick = {
+              onRequestNotificationPermission()
+              viewModel.exportActiveDraftToOffice(OfficeExportFormat.WORD_IMAGES)
+            },
+            onExportToExcelClick = {
+              onRequestNotificationPermission()
+              viewModel.exportActiveDraftToOffice(OfficeExportFormat.EXCEL)
+            },
             onLockToggleClick = { viewModel.requestLockOrUnlockDocument(draft.document) },
             onTagsClick = {
               if (viewModel.ensureUnlockedForAction(draft.document)) {
@@ -1268,8 +1415,12 @@ private fun AnsScanScreenRouter(
             onBackClick = { viewModel.closeOcrScreen(screen.pageIndex) },
             onEngineSelected = viewModel::setOcrEngine,
             onRangeSelected = viewModel::setOcrRange,
-            onStartOcr = { viewModel.startOcr(screen.pageIndex) },
+            onStartOcr = {
+              onRequestNotificationPermission()
+              viewModel.startOcr(screen.pageIndex)
+            },
             onCancelOcr = viewModel::cancelOcr,
+            onContinueInBackground = { viewModel.continueOcrInBackground(screen.pageIndex) },
             onOpenKeySettings = viewModel::openKeySettingsFromOcr,
             onCopyText = { text ->
               val clipboard =
@@ -1820,6 +1971,7 @@ private fun AnsScanOverlayDialogs(
   context: Context,
   state: ScannerAppState,
   viewModel: ScannerViewModel,
+  onRequestNotificationPermission: () -> Unit,
 ) {
   // Share & Export Bottom Sheet
   state.shareSheetDocument?.let { shareDoc ->
@@ -1827,18 +1979,33 @@ private fun AnsScanOverlayDialogs(
       document = shareDoc,
       pageFileProvider = viewModel::pageFile,
       onDismiss = viewModel::dismissShareSheet,
-      onShareAsPdf = { viewModel.shareDocumentAsPdf(shareDoc) },
+      onShareAsPdf = {
+        if (shareDoc.pageCount >= 2) onRequestNotificationPermission()
+        viewModel.shareDocumentAsPdf(shareDoc)
+      },
       onShareAsSingleJpg = { viewModel.shareSinglePageAsJpeg(shareDoc, 0) },
       onShareAsImages = { viewModel.shareDocumentAsImages(shareDoc) },
       onSaveAsClick = { viewModel.openSaveAsDialog(shareDoc, 0) },
       onOpenOverlaySheet = { viewModel.openOverlaySheet(shareDoc) },
       onPrintClick = { viewModel.printDocument(shareDoc) },
       onExportSeparatePdfs = { viewModel.exportDocumentSeparatePdfsAndShare(shareDoc) },
-      onSaveToDownloads = { viewModel.saveDocumentPdfToDownloads(shareDoc) },
+      onSaveToDownloads = {
+        if (shareDoc.pageCount >= 2) onRequestNotificationPermission()
+        viewModel.saveDocumentPdfToDownloads(shareDoc)
+      },
       onExportLongImage = { viewModel.exportDocumentLongImage(shareDoc) },
-      onExportToWord = { viewModel.exportDocumentToOffice(shareDoc, OfficeExportFormat.WORD) },
-      onExportToWordImages = { viewModel.exportDocumentToOffice(shareDoc, OfficeExportFormat.WORD_IMAGES) },
-      onExportToExcel = { viewModel.exportDocumentToOffice(shareDoc, OfficeExportFormat.EXCEL) },
+      onExportToWord = {
+        onRequestNotificationPermission()
+        viewModel.exportDocumentToOffice(shareDoc, OfficeExportFormat.WORD)
+      },
+      onExportToWordImages = {
+        onRequestNotificationPermission()
+        viewModel.exportDocumentToOffice(shareDoc, OfficeExportFormat.WORD_IMAGES)
+      },
+      onExportToExcel = {
+        onRequestNotificationPermission()
+        viewModel.exportDocumentToOffice(shareDoc, OfficeExportFormat.EXCEL)
+      },
       onCompressToSize = { viewModel.openCompressToSizeDialog(shareDoc) },
     )
   }
@@ -2036,12 +2203,13 @@ private fun AnsScanOverlayDialogs(
   }
 
   // Office export (.docx / .xlsx) progress dialog
-  if (state.officeExportProgress.isRunning) {
+  if (state.officeExportProgress.isRunning && !state.isBgProgressDismissedToBackground) {
     OfficeExportProgressDialog(
       format = state.officeExportProgress.format,
       statusText = state.officeExportProgress.statusText,
       currentPage = state.officeExportProgress.currentPage,
       totalPages = state.officeExportProgress.totalPages,
+      onContinueInBackground = viewModel::dismissSlowProgressToBackground,
       onCancel = viewModel::cancelOfficeExport,
     )
   }
@@ -2148,9 +2316,10 @@ private fun AnsScanOverlayDialogs(
   }
 
   // Folder / Selection ZIP export progress and result dialogs
-  if (state.zipExportProgress.isRunning) {
+  if (state.zipExportProgress.isRunning && !state.isBgProgressDismissedToBackground) {
     ZipProgressDialog(
       progress = state.zipExportProgress,
+      onContinueInBackground = viewModel::dismissSlowProgressToBackground,
       onCancel = viewModel::cancelZipExport,
     )
   }
@@ -2168,13 +2337,17 @@ private fun AnsScanOverlayDialogs(
     CompressTargetSizeDialog(
       document = targetDoc,
       onDismiss = viewModel::dismissCompressToSizeDialog,
-      onStartCompress = { targetBytes -> viewModel.startCompressPdfToTarget(targetDoc, targetBytes) },
+      onStartCompress = { targetBytes ->
+        onRequestNotificationPermission()
+        viewModel.startCompressPdfToTarget(targetDoc, targetBytes)
+      },
     )
   }
 
-  if (state.compressProgress.isRunning) {
+  if (state.compressProgress.isRunning && !state.isBgProgressDismissedToBackground) {
     CompressProgressDialog(
       progress = state.compressProgress,
+      onContinueInBackground = viewModel::dismissSlowProgressToBackground,
       onCancel = viewModel::cancelCompressPdf,
     )
   }
@@ -2186,6 +2359,24 @@ private fun AnsScanOverlayDialogs(
       onShare = { viewModel.shareCompressedPdf(compressResult) },
       onDismiss = { viewModel.dismissCompressResult(deleteFile = false) },
       onDiscardSmallest = { viewModel.dismissCompressResult(deleteFile = true) },
+    )
+  }
+
+  // Batch apply progress and result dialogs
+  if (state.batchApplyProgress.isRunning && !state.isBgProgressDismissedToBackground) {
+    BatchApplyProgressDialog(
+      progress = state.batchApplyProgress,
+      onContinueInBackground = viewModel::dismissSlowProgressToBackground,
+      onCancel = viewModel::cancelBatchApply,
+    )
+  }
+
+  state.batchApplyResult?.let { batchResult ->
+    BatchApplyResultDialog(
+      result = batchResult,
+      onSaveAllToDownloads = { viewModel.saveAllBatchCompressedToDownloads(batchResult) },
+      onShareAll = { viewModel.shareAllBatchCompressedPdfs(batchResult) },
+      onDismiss = viewModel::dismissBatchApplyResult,
     )
   }
 
@@ -2292,6 +2483,7 @@ private fun AnsScanActiveDialogHost(
   onDismiss: () -> Unit,
   onDialogError: (String?) -> Unit,
   onStartScanner: (ScanLaunchMode) -> Unit,
+  onRequestNotificationPermission: () -> Unit,
 ) {
   // Dialogs
   when (val dialog = activeDialog) {
@@ -2847,6 +3039,7 @@ private fun AnsScanActiveDialogHost(
         onConfirm = {
           val path = dialog.folderPath
           onDismiss()
+          onRequestNotificationPermission()
           viewModel.exportFolderAsZip(path, skipLocked = true)
         },
         onDismiss = { onDismiss() },
@@ -2858,9 +3051,36 @@ private fun AnsScanActiveDialogHost(
         lockedCount = dialog.lockedCount,
         onConfirm = {
           onDismiss()
+          onRequestNotificationPermission()
           viewModel.exportSelectedAsZip(skipLocked = true)
         },
         onDismiss = { onDismiss() },
+      )
+    }
+
+    ActiveDialog.ChooseDefaultFolder -> {
+      ChooseFolderDialog(
+        folders = state.folders,
+        currentFolder = state.defaultFolder,
+        titleText = stringResource(R.string.default_folder_dialog_title),
+        rootLabelText = stringResource(R.string.default_folder_root_label),
+        onDismiss = { onDismiss() },
+        onSelectFolder = { target ->
+          viewModel.setDefaultFolder(target)
+          onDismiss()
+        },
+      )
+    }
+
+    ActiveDialog.BatchApplyOptions -> {
+      BatchApplyOptionsDialog(
+        selectedCount = state.selectedDocIds.size,
+        onDismiss = { onDismiss() },
+        onStartOperation = { op ->
+          onDismiss()
+          onRequestNotificationPermission()
+          viewModel.startBatchApply(op)
+        },
       )
     }
 
@@ -3021,6 +3241,7 @@ private fun barcodeFormatLabel(context: Context, format: Int): String =
 
 @Composable
 private fun BatchSelectionBar(
+  onBatchApplyClick: () -> Unit,
   onShareClick: () -> Unit,
   onZipExportClick: () -> Unit,
   onCaseBundleClick: () -> Unit,
@@ -3044,6 +3265,13 @@ private fun BatchSelectionBar(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
+        BatchActionItem(
+          icon = Icons.Outlined.Tune,
+          label = stringResource(R.string.batch_apply_action),
+          tint = MaterialTheme.colorScheme.primary,
+          onClick = onBatchApplyClick,
+          tag = "batch_apply_all_button",
+        )
         BatchActionItem(
           icon = Icons.Outlined.Share,
           label = stringResource(R.string.share),
@@ -3261,6 +3489,19 @@ private fun buildMultipleSendIntent(
     clipData = clip
     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
   }
+}
+
+private fun openAppSettings(context: Context) {
+  val intent =
+    Intent(
+      Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+      Uri.fromParts("package", context.packageName, null),
+    ).apply {
+      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+  try {
+    context.startActivity(intent)
+  } catch (_: Exception) {}
 }
 
 private fun tryStartShareChooser(

@@ -833,3 +833,57 @@ data class MergeSplitResult(
   val savedToDownloads: Boolean = false,
 )
 
+// ---- Batch Apply («طبّق على الكل») ----
+
+enum class BatchApplyCategory(@param:StringRes val labelRes: Int) {
+  FILTER(R.string.batch_apply_cat_filter),
+  ROTATE(R.string.batch_apply_cat_rotate),
+  COMPRESS(R.string.batch_apply_cat_compress),
+}
+
+enum class BatchRotateDirection(
+  @param:StringRes val labelRes: Int,
+  val deltaDegrees: Int,
+) {
+  RIGHT_90(R.string.batch_apply_rotate_right_90, 90),
+  LEFT_90(R.string.batch_apply_rotate_left_90, -90),
+  FLIP_180(R.string.batch_apply_rotate_180, 180),
+}
+
+sealed interface BatchApplyOperation {
+  data class ApplyFilter(val filter: ScanFilter) : BatchApplyOperation
+  data class RotatePages(val direction: BatchRotateDirection) : BatchApplyOperation
+  data class CompressToSize(val targetBytes: Long) : BatchApplyOperation
+}
+
+data class BatchDocFailure(
+  val docId: String,
+  val docName: String,
+  val reason: String,
+)
+
+data class BatchApplyProgressState(
+  val isRunning: Boolean = false,
+  val doneCount: Int = 0,
+  val totalCount: Int = 0,
+  val currentDocName: String = "",
+  val dismissedToBackground: Boolean = false,
+)
+
+data class BatchApplyOutputFile(
+  val docId: String,
+  val docName: String,
+  val filePath: String,
+  val displayName: String,
+  val sizeBytes: Long,
+)
+
+data class BatchApplyResult(
+  val successCount: Int,
+  val totalCount: Int,
+  val operationLabel: String,
+  val failures: List<BatchDocFailure>,
+  val outputFiles: List<BatchApplyOutputFile> = emptyList(),
+  val savedToDownloadsCount: Int = 0,
+)
+

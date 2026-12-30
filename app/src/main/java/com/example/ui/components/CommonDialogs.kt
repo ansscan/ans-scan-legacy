@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -156,12 +157,14 @@ fun ChooseFolderDialog(
   currentFolder: String?,
   onDismiss: () -> Unit,
   onSelectFolder: (String?) -> Unit,
+  titleText: String? = null,
+  rootLabelText: String? = null,
 ) {
   AlertDialog(
     onDismissRequest = onDismiss,
     title = {
       Text(
-        text = stringResource(R.string.choose_folder_title),
+        text = titleText ?: stringResource(R.string.choose_folder_title),
         style = MaterialTheme.typography.titleLarge,
       )
     },
@@ -171,7 +174,7 @@ fun ChooseFolderDialog(
         verticalArrangement = Arrangement.spacedBy(4.dp),
       ) {
         FolderPickRow(
-          label = stringResource(R.string.uncategorized_folder),
+          label = rootLabelText ?: stringResource(R.string.uncategorized_folder),
           selected = currentFolder == null,
           isAll = true,
           onClick = { onSelectFolder(null) },
@@ -190,7 +193,10 @@ fun ChooseFolderDialog(
       }
     },
     confirmButton = {
-      TextButton(onClick = onDismiss) {
+      TextButton(
+        onClick = onDismiss,
+        modifier = Modifier.height(48.dp).testTag("choose_folder_close_button"),
+      ) {
         Text(stringResource(R.string.close))
       }
     },
@@ -207,7 +213,7 @@ private fun FolderPickRow(
   Surface(
     shape = RoundedCornerShape(12.dp),
     color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-    modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClick = onClick),
   ) {
     Row(
       modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp),

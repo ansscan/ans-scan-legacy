@@ -84,6 +84,7 @@ fun OcrScreen(
   onRangeSelected: (OcrRange) -> Unit,
   onStartOcr: () -> Unit,
   onCancelOcr: () -> Unit,
+  onContinueInBackground: () -> Unit = {},
   onOpenKeySettings: () -> Unit,
   onCopyText: (String) -> Unit,
   onShareText: (String) -> Unit,
@@ -91,10 +92,7 @@ fun OcrScreen(
   onSaveTextToDownloads: (String) -> Unit,
   onReviewText: (Int) -> Unit,
 ) {
-  BackHandler(onBack = {
-    if (ocrState.isRunning) onCancelOcr()
-    onBackClick()
-  })
+  BackHandler(onBack = onBackClick)
 
   val missingOnlineKey = ocrState.selectedEngine == OcrEngine.ONLINE && !hasGeminiApiKey
   val scrollState = rememberScrollState()
@@ -109,10 +107,7 @@ fun OcrScreen(
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
         navigationIcon = {
           IconButton(
-            onClick = {
-              if (ocrState.isRunning) onCancelOcr()
-              onBackClick()
-            },
+            onClick = onBackClick,
             modifier = Modifier.testTag("ocr_back_button"),
           ) {
             Icon(
@@ -335,14 +330,26 @@ fun OcrScreen(
                 )
               }
 
-              OutlinedButton(
-                onClick = onCancelOcr,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("ocr_cancel_button"),
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
               ) {
-                Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(stringResource(R.string.cancel))
+                FilledTonalButton(
+                  onClick = onContinueInBackground,
+                  shape = RoundedCornerShape(14.dp),
+                  modifier = Modifier.weight(1.2f).height(48.dp).testTag("ocr_background_button"),
+                ) {
+                  Text(stringResource(R.string.bg_continue_in_background), maxLines = 1)
+                }
+                OutlinedButton(
+                  onClick = onCancelOcr,
+                  shape = RoundedCornerShape(14.dp),
+                  modifier = Modifier.weight(0.8f).height(48.dp).testTag("ocr_cancel_button"),
+                ) {
+                  Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                  Spacer(modifier = Modifier.width(6.dp))
+                  Text(stringResource(R.string.cancel), maxLines = 1)
+                }
               }
             }
           }

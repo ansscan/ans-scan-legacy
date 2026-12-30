@@ -159,6 +159,7 @@ fun CompressTargetSizeDialog(
 @Composable
 fun CompressProgressDialog(
   progress: CompressPdfProgressState,
+  onContinueInBackground: () -> Unit = {},
   onCancel: () -> Unit,
 ) {
   AlertDialog(
@@ -187,7 +188,14 @@ fun CompressProgressDialog(
         )
       }
     },
-    confirmButton = {},
+    confirmButton = {
+      TextButton(
+        onClick = onContinueInBackground,
+        modifier = Modifier.height(48.dp).testTag("compress_progress_background_button"),
+      ) {
+        Text(stringResource(R.string.bg_continue_in_background))
+      }
+    },
     dismissButton = {
       TextButton(
         onClick = onCancel,

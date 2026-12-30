@@ -22,10 +22,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Backup
+import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.CloudQueue
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.Fingerprint
+import androidx.compose.material.icons.outlined.FolderSpecial
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Shield
@@ -36,6 +38,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -64,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.AutoNamingHelper
 import com.example.data.AutoNamingPreferences
+import com.example.data.FolderPathHelper
 import com.example.model.AfterScanAction
 import com.example.model.AutoNamingMode
 import com.example.model.StorageStats
@@ -81,12 +85,16 @@ fun MeTab(
   biometricEnrolled: Boolean,
   biometricEnabled: Boolean,
   afterScanAction: AfterScanAction,
+  openOnCamera: Boolean,
+  defaultFolder: String?,
   autoNamingMode: AutoNamingMode,
   autoNamingDefaultType: String,
   onOpenDictionaryClick: () -> Unit,
   onOpenBackupClick: () -> Unit,
   onBiometricToggle: (Boolean) -> Unit,
   onAfterScanActionChange: (AfterScanAction) -> Unit,
+  onOpenOnCameraToggle: (Boolean) -> Unit,
+  onChangeDefaultFolderClick: () -> Unit,
   onAutoNamingModeChange: (AutoNamingMode) -> Unit,
   onAutoNamingDefaultTypeChange: (String) -> Unit,
   onSaveApiKey: (String) -> Unit,
@@ -387,7 +395,7 @@ fun MeTab(
                     )
                   },
                   modifier =
-                    Modifier.weight(1f).testTag(
+                    Modifier.weight(1f).height(48.dp).testTag(
                       if (option == AfterScanAction.OPEN_REVIEW) {
                         "me_after_scan_open_review"
                       } else {
@@ -396,6 +404,105 @@ fun MeTab(
                     ),
                 )
               }
+            }
+          }
+        }
+      }
+
+      // Open straight on camera («افتح التطبيق على الكاميرا»)
+      item {
+        Surface(
+          shape = RoundedCornerShape(20.dp),
+          color = MaterialTheme.colorScheme.surface,
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.42f)),
+          modifier = Modifier.fillMaxWidth().testTag("me_open_on_camera_card"),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Outlined.CameraAlt,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.primary,
+            )
+            Column(
+              modifier = Modifier.weight(1f),
+              verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+              Text(
+                text = stringResource(R.string.open_camera_setting_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+              )
+              Text(
+                text = stringResource(R.string.open_camera_setting_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            Switch(
+              checked = openOnCamera,
+              onCheckedChange = onOpenOnCameraToggle,
+              modifier = Modifier.testTag("me_open_on_camera_switch"),
+            )
+          }
+        }
+      }
+
+      // Default folder setting («المجلد الافتراضي»)
+      item {
+        val currentDefaultLabel =
+          defaultFolder?.let { FolderPathHelper.displayBreadcrumb(it) }
+            ?: stringResource(R.string.default_folder_root_label)
+        Surface(
+          onClick = onChangeDefaultFolderClick,
+          shape = RoundedCornerShape(20.dp),
+          color = MaterialTheme.colorScheme.surface,
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.42f)),
+          modifier = Modifier.fillMaxWidth().testTag("me_default_folder_card"),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Outlined.FolderSpecial,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.primary,
+            )
+            Column(
+              modifier = Modifier.weight(1f),
+              verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+              Text(
+                text = stringResource(R.string.default_folder_setting_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+              )
+              Text(
+                text = stringResource(R.string.default_folder_setting_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+              Text(
+                text = currentDefaultLabel,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.testTag("me_default_folder_value"),
+              )
+            }
+            FilledTonalButton(
+              onClick = onChangeDefaultFolderClick,
+              shape = RoundedCornerShape(12.dp),
+              modifier = Modifier.height(48.dp).testTag("me_default_folder_change_button"),
+            ) {
+              Text(stringResource(R.string.default_folder_change_button))
             }
           }
         }

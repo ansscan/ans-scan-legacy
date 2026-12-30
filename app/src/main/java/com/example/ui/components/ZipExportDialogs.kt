@@ -42,6 +42,7 @@ import com.example.util.ArabicUtils
 @Composable
 fun ZipProgressDialog(
   progress: ZipExportProgressState,
+  onContinueInBackground: () -> Unit = {},
   onCancel: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -93,7 +94,14 @@ fun ZipProgressDialog(
         )
       }
     },
-    confirmButton = {},
+    confirmButton = {
+      TextButton(
+        onClick = onContinueInBackground,
+        modifier = Modifier.height(48.dp).testTag("zip_progress_background_button"),
+      ) {
+        Text(text = stringResource(R.string.bg_continue_in_background))
+      }
+    },
     dismissButton = {
       TextButton(
         onClick = onCancel,

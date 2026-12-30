@@ -60,13 +60,18 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.FolderSpecial
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.FolderPathHelper
 import com.example.model.LastWorkAction
 import com.example.model.LastWorkRecord
 import com.example.model.ScannedDocument
@@ -99,6 +104,9 @@ fun HomeDashboardTab(
   onDuplicatesClick: () -> Unit,
   onMergeSplitClick: () -> Unit,
   onOpenDocumentByIdClick: (String) -> Unit,
+  onChangeDefaultFolderClick: () -> Unit,
+  onOpenAppSettingsClick: () -> Unit,
+  onDismissCameraDeniedBanner: () -> Unit,
   onViewAllClick: () -> Unit,
   onDocumentClick: (ScannedDocument) -> Unit,
   onRenameDocumentClick: (ScannedDocument) -> Unit,
@@ -117,6 +125,66 @@ fun HomeDashboardTab(
       contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
       verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+      // Camera permission denied banner (when open-on-camera failed due to denied permission)
+      state.cameraDeniedReason?.let { reason ->
+        item(key = "home_camera_denied_banner") {
+          Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = Color(0xFF3A2807),
+            border = BorderStroke(1.dp, Color(0xFFFBBF24).copy(alpha = 0.55f)),
+            modifier = Modifier.fillMaxWidth().testTag("home_camera_denied_banner"),
+          ) {
+            Column(
+              modifier = Modifier.fillMaxWidth().padding(14.dp),
+              verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              Row(
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Outlined.WarningAmber,
+                  contentDescription = null,
+                  tint = Color(0xFFFBBF24),
+                  modifier = Modifier.size(22.dp),
+                )
+                Text(
+                  text = reason,
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = Color(0xFFFEF3C7),
+                  modifier = Modifier.weight(1f),
+                )
+              }
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+              ) {
+                TextButton(
+                  onClick = onDismissCameraDeniedBanner,
+                  modifier = Modifier.height(48.dp).testTag("home_camera_denied_dismiss_button"),
+                ) {
+                  Text(stringResource(R.string.close), color = Color(0xFFFDE68A))
+                }
+                Button(
+                  onClick = onOpenAppSettingsClick,
+                  colors =
+                    ButtonDefaults.buttonColors(
+                      containerColor = Color(0xFFFBBF24),
+                      contentColor = Color(0xFF1F1600),
+                    ),
+                  shape = RoundedCornerShape(12.dp),
+                  modifier = Modifier.height(48.dp).testTag("home_camera_denied_settings_button"),
+                ) {
+                  Icon(Icons.Outlined.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+                  Spacer(Modifier.width(6.dp))
+                  Text(stringResource(R.string.open_camera_open_settings_button))
+                }
+              }
+            }
+          }
+        }
+      }
+
       // Search field
       item(key = "home_search") {
         OutlinedTextField(
@@ -159,6 +227,48 @@ fun HomeDashboardTab(
             ),
           modifier = Modifier.fillMaxWidth().testTag("home_search_input"),
         )
+      }
+
+      // Current Default Folder pill (tap anywhere to change)
+      item(key = "home_default_folder") {
+        val folderDisplay =
+          state.defaultFolder?.let { FolderPathHelper.displayBreadcrumb(it) }
+            ?: stringResource(R.string.default_folder_root_label)
+        Surface(
+          onClick = onChangeDefaultFolderClick,
+          shape = RoundedCornerShape(16.dp),
+          color = MaterialTheme.colorScheme.surface,
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
+          modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("home_default_folder_card"),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Outlined.FolderSpecial,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.size(20.dp),
+            )
+            Text(
+              text = stringResource(R.string.default_folder_home_label, folderDisplay),
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurface,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f).testTag("home_default_folder_text"),
+            )
+            Text(
+              text = stringResource(R.string.default_folder_change_button),
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.testTag("home_default_folder_change_label"),
+            )
+          }
+        }
       }
 
       // Last Work («آخر شغل») + Recent Documents strip

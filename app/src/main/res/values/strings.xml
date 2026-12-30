@@ -1326,6 +1326,89 @@
     <string name="office_export_page_image_progress">جارٍ تجهيز صورة الصفحة %1$d من %2$d…</string>
     <string name="office_result_word_images_title">ملف Word بالصور جاهز</string>
     <string name="office_result_word_images_note">كل صفحة محفوظة كصورة عشان تحافظ على الشكل الأصلي — الملف ده مينفعش تبحث جواه أو تعدل الكلام اللي جواه كنص.</string>
+
+    <!-- Batch: Open on Camera, Default Folder, Background Processing, Apply to a Batch -->
+    <!-- 1) Open straight on camera («افتح على الكاميرا») -->
+    <string name="open_camera_setting_title">افتح التطبيق على الكاميرا</string>
+    <string name="open_camera_setting_desc">لما تفعّله، التطبيق يفتح على شاشة المسح علطول أول ما تشغّله بدل الرئيسية (وفيه زر واضح للرجوع للرئيسية في أي وقت).</string>
+    <string name="open_camera_screen_title">الفتح على الكاميرا</string>
+    <string name="open_camera_screen_subtitle">جاري تجهيز الماسح الضوئي…</string>
+    <string name="open_camera_open_now_button">افتح الكاميرا</string>
+    <string name="open_camera_back_home_button">الرجوع للرئيسية</string>
+    <string name="open_camera_permission_denied_reason">التطبيق مفتحش على الكاميرا عشان صلاحية الكاميرا مرفوضة. اسمح للكاميرا من الإعدادات أو صوّر وقت ما تحب من زر الكاميرا.</string>
+    <string name="open_camera_open_settings_button">افتح الإعدادات</string>
+    <string name="open_camera_enabled_no_permission">اتفعّل الاختيار، بس محتاج تسمح بصلاحية الكاميرا عشان يفتح علطول المرة الجاية.</string>
+
+    <!-- 2) Default folder («المجلد الافتراضي») -->
+    <string name="default_folder_setting_title">المجلد الافتراضي</string>
+    <string name="default_folder_setting_desc">المجلد اللي تتحفظ فيه أي أوراق جديدة تمسحها تلقائياً</string>
+    <string name="default_folder_change_button">تغيير</string>
+    <string name="default_folder_dialog_title">اختار المجلد الافتراضي</string>
+    <string name="default_folder_root_label">بدون مجلد (المكتبة الرئيسية)</string>
+    <string name="default_folder_home_label">الحفظ التلقائي في: %1$s</string>
+    <string name="default_folder_updated_snackbar">المجلد الافتراضي بقى: %1$s</string>
+    <string name="default_folder_deleted_fallback">المجلد الافتراضي اتمسح أو اتأرشف، فالحفظ رجع للمجلد الرئيسي تلقائياً</string>
+
+    <!-- 3) Background processing («معالجة في الخلفية») -->
+    <string name="bg_channel_progress_name">عمليات شغالة في الخلفية</string>
+    <string name="bg_channel_progress_desc">إشعار مستمر بيعرض تقدم المهام الطويلة زي استخراج النص والتصدير والضغط</string>
+    <string name="bg_channel_result_name">نتايج العمليات المكتملة</string>
+    <string name="bg_channel_result_desc">إشعار لما العملية تخلص عشان تفتح النتيجة علطول</string>
+    <string name="bg_continue_in_background">كمّل في الخلفية</string>
+    <string name="bg_running_banner_cancel">إلغاء</string>
+    <string name="bg_notif_ocr_title">استخراج النص (OCR) — %1$s</string>
+    <string name="bg_notif_ocr_done_title">استخراج النص خلص</string>
+    <string name="bg_notif_ocr_done_body">اضغط عشان تشوف النص المستخرج من «%1$s»</string>
+    <string name="bg_notif_office_title">تجهيز ملف %1$s — %2$s</string>
+    <string name="bg_notif_office_done_title">ملف %1$s جاهز</string>
+    <string name="bg_notif_office_done_body">اضغط لمشاركة أو حفظ «%1$s»</string>
+    <string name="bg_notif_compress_title">ضغط PDF — %1$s</string>
+    <string name="bg_notif_compress_done_title">ضغط الـPDF خلص</string>
+    <string name="bg_notif_compress_done_body">اضغط لمعاينة النتيجة وحفظ «%1$s»</string>
+    <string name="bg_notif_zip_title">تجهيز أرشيف ZIP</string>
+    <string name="bg_notif_zip_done_title">ملف الـZIP جاهز</string>
+    <string name="bg_notif_zip_done_body">اضغط لفتح نتيجة «%1$s.zip»</string>
+    <string name="bg_notif_pdf_title">تجهيز PDF — %1$s</string>
+    <string name="bg_notif_pdf_done_title">ملف الـPDF جاهز</string>
+    <string name="bg_notif_pdf_done_body">اضغط لفتح أو مشاركة «%1$s»</string>
+    <string name="bg_notif_batch_title">طبّق على الكل (%1$d مستند)</string>
+    <string name="bg_notif_batch_done_title">انتهت العملية الجماعية</string>
+    <string name="bg_notif_batch_done_body">اتعمل %1$d من %2$d — اضغط للتفاصيل</string>
+    <string name="bg_notif_cancelled">تم إلغاء العملية</string>
+    <string name="bg_notif_failed_title">تعذر إكمال العملية</string>
+    <string name="bg_ocr_started_background">استخراج النص شغّال في الخلفية وهيجيلك إشعار لما يخلص</string>
+
+    <!-- 4) Apply to a batch («طبّق على الكل») -->
+    <string name="batch_apply_action">طبّق على الكل</string>
+    <string name="batch_apply_dialog_title">طبّق على الكل (%1$d مستند)</string>
+    <string name="batch_apply_cat_filter">فلتر</string>
+    <string name="batch_apply_cat_rotate">تدوير</string>
+    <string name="batch_apply_cat_compress">ضغط لحجم</string>
+    <string name="batch_apply_pick_filter_label">اختار الفلتر اللي يتطبّق على كل المستندات:</string>
+    <string name="batch_apply_pick_rotate_label">اختار زاوية التدوير:</string>
+    <string name="batch_apply_rotate_right_90">٩٠° يمين</string>
+    <string name="batch_apply_rotate_left_90">٩٠° شمال</string>
+    <string name="batch_apply_rotate_180">١٨٠°</string>
+    <string name="batch_apply_compress_note">هيعمل نسخة PDF مضغوطة جديدة لكل مستند من غير ما يلمس أو يمسح المستند الأصلي.</string>
+    <string name="batch_apply_start_button">ابدأ التنفيذ</string>
+    <string name="batch_apply_progress_title">جاري التطبيق على الكل…</string>
+    <string name="batch_apply_progress_count">تم %1$d من %2$d</string>
+    <string name="batch_apply_result_title">ملخص العملية الجماعية</string>
+    <string name="batch_apply_summary_headline">اتعمل %1$d من %2$d</string>
+    <string name="batch_apply_failures_header">مستندات متعملتش (%1$d):</string>
+    <string name="batch_apply_all_succeeded">كل المستندات المختارة اتنفذت بنجاح.</string>
+    <string name="batch_apply_op_filter_label">تطبيق فلتر «%1$s»</string>
+    <string name="batch_apply_op_rotate_label">تدوير %1$s</string>
+    <string name="batch_apply_op_compress_label">ضغط PDF لحجم %1$s</string>
+    <string name="batch_fail_locked">مقفول بكلمة سر — افتحه الأول</string>
+    <string name="batch_fail_no_pages">مفيهوش صفحات</string>
+    <string name="batch_fail_missing_files">ملف صفحة ناقص أو غير موجود على الجهاز</string>
+    <string name="batch_fail_corrupt_image">تعذّر قراءة صورة الصفحة</string>
+    <string name="batch_fail_compress_failed">تعذّر ضغط الملف إلى PDF</string>
+    <string name="batch_fail_compress_target_unreachable">الهدف (%1$s) أصغر من أقل حجم أمكن الوصول له (%2$s)</string>
+    <string name="batch_apply_save_all_downloads">احفظ الكل في التنزيلات</string>
+    <string name="batch_apply_share_all">مشاركة الكل</string>
+    <string name="batch_apply_saved_downloads_count">اتحفظ %1$d من %2$d ملف في التنزيلات</string>
 </resources>
 
 

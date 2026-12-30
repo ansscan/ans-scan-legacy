@@ -35,9 +35,29 @@ class ScanBehaviorPreferences(context: Context) {
     prefs.edit().putString(KEY_AFTER_SCAN_ACTION, action.name).apply()
   }
 
+  fun isOpenOnCameraEnabled(): Boolean =
+    prefs.getBoolean(KEY_OPEN_ON_CAMERA, false)
+
+  fun setOpenOnCameraEnabled(enabled: Boolean) {
+    prefs.edit().putBoolean(KEY_OPEN_ON_CAMERA, enabled).apply()
+  }
+
+  fun getDefaultFolder(): String? =
+    prefs.getString(KEY_DEFAULT_FOLDER, null)?.takeIf { it.isNotBlank() }
+
+  fun setDefaultFolder(folderPath: String?) {
+    val cleaned = folderPath?.trim()?.takeIf { it.isNotEmpty() }
+    prefs.edit().apply {
+      if (cleaned == null) remove(KEY_DEFAULT_FOLDER)
+      else putString(KEY_DEFAULT_FOLDER, cleaned)
+    }.apply()
+  }
+
   companion object {
     private const val PREFS_NAME = "ans_scan_behavior_prefs"
     private const val KEY_AFTER_SCAN_ACTION = "after_scan_action"
+    private const val KEY_OPEN_ON_CAMERA = "open_on_camera"
+    private const val KEY_DEFAULT_FOLDER = "default_folder"
   }
 }
 
