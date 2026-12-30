@@ -138,6 +138,23 @@ object ArabicUtils {
     return formatter.format(Date(epochMillis))
   }
 
+  fun formatRelativeTime(epochMillis: Long): String {
+    val diffMs = (System.currentTimeMillis() - epochMillis).coerceAtLeast(0)
+    val diffSec = diffMs / 1000
+    val diffMin = diffSec / 60
+    val diffHours = diffMin / 60
+    val diffDays = diffHours / 24
+
+    return when {
+      diffMin < 1 -> "منذ لحظات"
+      diffMin < 60 -> "منذ $diffMin دقيقة"
+      diffHours < 24 -> "منذ $diffHours ساعة"
+      diffDays == 1L -> "أمس"
+      diffDays < 7 -> "منذ $diffDays أيام"
+      else -> formatArabicDate(epochMillis)
+    }
+  }
+
   fun defaultDocumentName(context: Context, epochMillis: Long = System.currentTimeMillis()): String {
     val prefix = context.getString(R.string.default_document_prefix)
     val datePart = SimpleDateFormat("d MMMM yyyy - HH:mm", ARABIC_LOCALE).format(Date(epochMillis))

@@ -50,6 +50,7 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderCopy
+import androidx.compose.material.icons.outlined.FolderZip
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LibraryBooks
 import androidx.compose.material.icons.outlined.Lock
@@ -136,6 +137,9 @@ import com.example.ui.components.PasswordVerifyDialog
 import com.example.ui.components.SetDocumentLockDialog
 import com.example.ui.components.ShareExportSheet
 import com.example.ui.components.TextInputDialog
+import com.example.ui.components.ZipLockedSkipDialog
+import com.example.ui.components.ZipProgressDialog
+import com.example.ui.components.ZipResultDialog
 import com.example.ui.screens.ArchiveScreen
 import com.example.ui.screens.BackupScreen
 import com.example.ui.screens.BookSplitScreen
@@ -144,6 +148,7 @@ import com.example.ui.screens.CorrespondenceScreen
 import com.example.ui.screens.CropScreen
 import com.example.ui.screens.DateStampScreen
 import com.example.ui.screens.DocumentViewerScreen
+import com.example.ui.screens.DuplicatesScreen
 import com.example.ui.screens.FilesTab
 import com.example.ui.screens.FolderTemplatesScreen
 import com.example.ui.screens.HomeDashboardTab
@@ -170,6 +175,7 @@ import com.example.ui.screens.TrashScreen
 import com.example.ui.screens.VersionCompareScreen
 import com.example.ui.screens.isSafeHttpUrl
 import com.example.ui.theme.AnsScanTheme
+import com.example.widget.LastWorkWidgetProvider
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
@@ -212,6 +218,8 @@ private sealed interface ActiveDialog {
   data class ApplyTemplateInFolder(val parentFolder: String) : ActiveDialog
   data class AskNameBeforeSave(val defaultName: String, val shareAfter: Boolean, val buildPdfFirst: Boolean) : ActiveDialog
   data class EntityNumberBeforeSave(val fallbackPreview: String, val shareAfter: Boolean, val buildPdfFirst: Boolean) : ActiveDialog
+  data class ConfirmZipLockedFolder(val folderPath: String, val lockedCount: Int) : ActiveDialog
+  data class ConfirmZipLockedSelection(val lockedCount: Int) : ActiveDialog
 }
 
 class MainActivity : ComponentActivity() {
@@ -223,12 +231,27 @@ class MainActivity : ComponentActivity() {
       statusBarStyle = SystemBarStyle.dark(android.graphics.Color.parseColor("#121315")),
       navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.parseColor("#1E2023")),
     )
+    handleWidgetIntent(intent)
     setContent {
       CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         AnsScanTheme {
           AnsScanApp(viewModel = viewModel)
         }
       }
+    }
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    handleWidgetIntent(intent)
+  }
+
+  private fun handleWidgetIntent(intent: Intent?) {
+    val docId = intent?.getStringExtra(LastWorkWidgetProvider.EXTRA_OPEN_DOC_ID)
+    if (!docId.isNullOrBlank()) {
+      intent.removeExtra(LastWorkWidgetProvider.EXTRA_OPEN_DOC_ID)
+      viewModel.openDocumentById(docId)
     }
   }
 }
@@ -343,6 +366,13 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
       handleSafResult(destUri, BackupArchiveManager.MIME_TYPE)
     }
 
+  val safZipLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.CreateDocument("application/zip")
+    ) { destUri ->
+      handleSafResult(destUri, "application/zip")
+    }
+
   val openBackupPickerLauncher =
     rememberLauncherForActivityResult(
       contract = ActivityResultContracts.OpenDocument()
@@ -361,6 +391,7 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
         OfficeExportFormat.WORD.mimeType -> safDocxLauncher.launch(request.suggestedFileName)
         OfficeExportFormat.EXCEL.mimeType -> safXlsxLauncher.launch(request.suggestedFileName)
         BackupArchiveManager.MIME_TYPE -> safBackupLauncher.launch(request.suggestedFileName)
+        "application/zip" -> safZipLauncher.launch(request.suggestedFileName)
         else -> safPdfLauncher.launch(request.suggestedFileName)
       }
     }
@@ -706,6 +737,15 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
             if (inSelection) {
               BatchSelectionBar(
                 onShareClick = viewModel::batchShareSelectedPdfs,
+                onZipExportClick = {
+                  val lockedCount = viewModel.countLockedInSelection()
+                  val totalCount = state.selectedDocIds.size
+                  if (lockedCount > 0 && lockedCount < totalCount) {
+                    activeDialog = ActiveDialog.ConfirmZipLockedSelection(lockedCount)
+                  } else {
+                    viewModel.exportSelectedAsZip(skipLocked = false)
+                  }
+                },
                 onCaseBundleClick = { viewModel.openCaseBundle(state.selectedDocIds.toList()) },
                 onMoveClick = { activeDialog = ActiveDialog.BatchMoveSelected },
                 onArchiveClick = viewModel::batchArchiveSelected,
@@ -748,6 +788,8 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
                   onCompareVersionsClick = viewModel::openVersionCompare,
                   onCorrespondenceClick = viewModel::openCorrespondenceTracker,
                   onInspectionTemplatesClick = viewModel::openInspectionTemplates,
+                  onDuplicatesClick = viewModel::openDuplicatesScreen,
+                  onOpenDocumentByIdClick = viewModel::openDocumentById,
                   onViewAllClick = { viewModel.selectTab(MainTab.FILES) },
                   onDocumentClick = viewModel::openDocument,
                   onRenameDocumentClick = { doc ->
@@ -815,6 +857,15 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
                   },
                   onArchiveFolderClick = { folder ->
                     activeDialog = ActiveDialog.ConfirmArchiveFolder(folder)
+                  },
+                  onExportFolderZipClick = { folder ->
+                    val total = viewModel.countDocsInFolder(folder)
+                    val locked = viewModel.countLockedInFolder(folder)
+                    if (locked > 0 && locked < total) {
+                      activeDialog = ActiveDialog.ConfirmZipLockedFolder(folder, locked)
+                    } else {
+                      viewModel.exportFolderAsZip(folder, skipLocked = false)
+                    }
                   },
                   onDeleteFolderClick = { folder ->
                     activeDialog = ActiveDialog.ConfirmDeleteFolder(folder)
@@ -897,6 +948,7 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
                   onInspectionTemplatesClick = viewModel::openInspectionTemplates,
                   onTagsClick = viewModel::openTagsScreen,
                   onFolderTemplatesClick = viewModel::openFolderTemplatesScreen,
+                  onDuplicatesClick = viewModel::openDuplicatesScreen,
                   onArchiveClick = viewModel::openArchiveScreen,
                 )
               }
@@ -1566,6 +1618,20 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
           onRestoreDocument = viewModel::restoreDocumentFromArchive,
         )
       }
+
+      AppScreen.Duplicates -> {
+        DuplicatesScreen(
+          summary = state.duplicateSummary,
+          isScanning = state.isScanningDuplicates,
+          sessionUnlockedDocIds = state.sessionUnlockedDocIds,
+          pageFileProvider = viewModel::pageFile,
+          onBackClick = viewModel::closeDuplicatesScreen,
+          onRescanClick = viewModel::scanDuplicates,
+          onDeleteCopy = viewModel::deleteDuplicateCopy,
+          onKeepOnlyOne = viewModel::keepOnlyOneDuplicate,
+          onOpenDocument = viewModel::openDocumentById,
+        )
+      }
     }
 
     // Subtle blocking overlay during PDF/JPG export, ID card composition, or disk copy
@@ -1902,6 +1968,22 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
         }
       },
       modifier = Modifier.testTag("case_bundle_result_dialog"),
+    )
+  }
+
+  // Folder / Selection ZIP export progress and result dialogs
+  if (state.zipExportProgress.isRunning) {
+    ZipProgressDialog(
+      progress = state.zipExportProgress,
+      onCancel = viewModel::cancelZipExport,
+    )
+  }
+
+  state.zipExportResult?.let { zipResult ->
+    ZipResultDialog(
+      result = zipResult,
+      onShare = { viewModel.shareZipResult(zipResult) },
+      onDismiss = viewModel::dismissZipResult,
     )
   }
 
@@ -2546,6 +2628,29 @@ private fun AnsScanApp(viewModel: ScannerViewModel) {
       )
     }
 
+    is ActiveDialog.ConfirmZipLockedFolder -> {
+      ZipLockedSkipDialog(
+        lockedCount = dialog.lockedCount,
+        onConfirm = {
+          val path = dialog.folderPath
+          activeDialog = null
+          viewModel.exportFolderAsZip(path, skipLocked = true)
+        },
+        onDismiss = { activeDialog = null },
+      )
+    }
+
+    is ActiveDialog.ConfirmZipLockedSelection -> {
+      ZipLockedSkipDialog(
+        lockedCount = dialog.lockedCount,
+        onConfirm = {
+          activeDialog = null
+          viewModel.exportSelectedAsZip(skipLocked = true)
+        },
+        onDismiss = { activeDialog = null },
+      )
+    }
+
     null -> Unit
   }
 }
@@ -2704,6 +2809,7 @@ private fun barcodeFormatLabel(context: Context, format: Int): String =
 @Composable
 private fun BatchSelectionBar(
   onShareClick: () -> Unit,
+  onZipExportClick: () -> Unit,
   onCaseBundleClick: () -> Unit,
   onMoveClick: () -> Unit,
   onArchiveClick: () -> Unit,
@@ -2731,6 +2837,13 @@ private fun BatchSelectionBar(
           tint = MaterialTheme.colorScheme.primary,
           onClick = onShareClick,
           tag = "batch_share_button",
+        )
+        BatchActionItem(
+          icon = Icons.Outlined.FolderZip,
+          label = stringResource(R.string.export_zip_action),
+          tint = MaterialTheme.colorScheme.primary,
+          onClick = onZipExportClick,
+          tag = "batch_zip_button",
         )
         BatchActionItem(
           icon = Icons.Outlined.LibraryBooks,
@@ -2951,6 +3064,22 @@ private fun launchShareIntent(context: Context, payload: PendingShare): Boolean 
           }
         context.startActivity(
           Intent.createChooser(intent, context.getString(R.string.backup_share_chooser))
+        )
+        true
+      }
+      is PendingShare.ZipArchive -> {
+        val file = File(payload.filePath)
+        if (!file.exists()) return false
+        val uri = FileProvider.getUriForFile(context, authority, file)
+        val intent =
+          Intent(Intent.ACTION_SEND).apply {
+            type = "application/zip"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_TITLE, "${payload.displayName}.zip")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+          }
+        context.startActivity(
+          Intent.createChooser(intent, context.getString(R.string.share_zip_chooser))
         )
         true
       }

@@ -811,6 +811,12 @@ object ImageProcessor {
     }
   }
 
+  fun saveZipToPublicDownloads(
+    context: Context,
+    sourceZip: File,
+    displayName: String,
+  ): Uri? = saveFileToPublicDownloads(context, sourceZip, displayName, "zip", "application/zip")
+
   /**
    * Saves a UTF-8 text file into the public Downloads folder via MediaStore on Android 10+ (API 29+)
    * with zero runtime or manifest permissions.

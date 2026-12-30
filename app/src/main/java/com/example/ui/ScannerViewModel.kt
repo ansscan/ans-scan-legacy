@@ -31,7 +31,9 @@ import com.example.data.GeminiTranslateEngine
 import com.example.data.ImageProcessor
 import com.example.data.InspectionDictionaryPreferences
 import com.example.data.InspectionDictionaryProcessor
+import com.example.data.DuplicateDetectionHelper
 import com.example.data.InspectionTemplateRepository
+import com.example.data.LastWorkStore
 import com.example.data.LibraryData
 import com.example.data.LongImageBuildOutcome
 import com.example.data.LongImageFailureKind
@@ -60,11 +62,15 @@ import com.example.model.BarcodeScanRecord
 import com.example.model.CaseBundleResult
 import com.example.model.CorrespondenceEntry
 import com.example.model.CropQuad
+import com.example.model.DuplicateGroup
+import com.example.model.DuplicatesScanSummary
 import com.example.model.EraseStroke
 import com.example.model.FilledInspectionRecord
 import com.example.model.FolderTemplate
 import com.example.model.InspectionFieldKey
 import com.example.model.InspectionTemplate
+import com.example.model.LastWorkAction
+import com.example.model.LastWorkRecord
 import com.example.model.LongImageExportResult
 import com.example.model.MAX_DOCUMENT_PAGES
 import com.example.model.MainTab
@@ -92,6 +98,8 @@ import com.example.model.TranslatePageResult
 import com.example.model.TranslateRunResult
 import com.example.model.TranslateTargetLanguage
 import com.example.model.TrashedDocument
+import com.example.model.ZipExportProgressState
+import com.example.model.ZipExportResult
 import com.example.util.ArabicUtils
 import java.io.File
 import java.util.UUID
@@ -143,6 +151,7 @@ sealed interface AppScreen {
   data object Tags : AppScreen
   data object FolderTemplates : AppScreen
   data object Archive : AppScreen
+  data object Duplicates : AppScreen
 }
 
 data class BackupUiState(
@@ -330,6 +339,12 @@ data class ScannerAppState(
   val autoNamingMode: AutoNamingMode = AutoNamingMode.BY_TYPE_AND_DATE,
   val autoNamingDefaultType: String = AutoNamingPreferences.DEFAULT_TYPE_FALLBACK,
   val folderTemplates: List<FolderTemplate> = emptyList(),
+  val duplicateSummary: DuplicatesScanSummary = DuplicatesScanSummary(),
+  val isScanningDuplicates: Boolean = false,
+  val zipExportProgress: ZipExportProgressState = ZipExportProgressState(),
+  val zipExportResult: ZipExportResult? = null,
+  val latestWorkRecord: LastWorkRecord? = null,
+  val recentWorkList: List<LastWorkRecord> = emptyList(),
 ) {
   fun isEffectivelyLocked(doc: ScannedDocument): Boolean =
     doc.isLocked && doc.id !in sessionUnlockedDocIds
@@ -443,6 +458,10 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
   private val orientationFixCancelled = AtomicBoolean(false)
   private val pdfImportCancelled = AtomicBoolean(false)
   private val caseBundleCancelled = AtomicBoolean(false)
+  private val lastWorkStore = LastWorkStore(appContext)
+  private var zipExportJob: Job? = null
+  private val zipExportCancelled = AtomicBoolean(false)
+  private var pendingOpenDocId: String? = null
 
   private val _state =
     MutableStateFlow(
@@ -490,6 +509,9 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
       val inspRecords = inspectionTemplateRepository.loadRecords()
       val folderTmpls = folderTemplateRepository.loadTemplates()
       val history = barcodeHistoryRepository.loadHistory()
+      val rawRecentWork = lastWorkStore.loadRecentWork()
+      val activeDocIds = library.documents.filterNot { it.isArchived }.map { it.id }.toSet()
+      val validRecentWork = rawRecentWork.filter { it.docId in activeDocIds }
       val stats =
         repository.computeStorageStats(
           documents = library.documents,
@@ -517,10 +539,16 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
           lastBackupEpochMs = backupPreferences.getLastBackupEpochMs(),
           biometricEnrolled = BiometricUnlockHelper.isBiometricEnrolled(appContext),
           biometricEnabled = biometricPreferences.isEnabled(),
+          recentWorkList = validRecentWork,
+          latestWorkRecord = validRecentWork.firstOrNull(),
         )
       }
       if (purgedCount > 0) {
         emitSnackbar(appContext.getString(R.string.trash_purged_auto_message, purgedCount))
+      }
+      pendingOpenDocId?.let { pendingId ->
+        pendingOpenDocId = null
+        openDocumentById(pendingId)
       }
     }
   }
@@ -538,6 +566,8 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     orientationFixCancelled.set(true)
     orientationFixJob?.cancel()
     pdfImportCancelled.set(true)
+    zipExportCancelled.set(true)
+    zipExportJob?.cancel()
     pdfImportJob?.cancel()
     caseBundleCancelled.set(true)
     caseBundleJob?.cancel()
@@ -901,11 +931,17 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
       _state.value.shareSheetDocument?.let { s ->
         if (s.id == docId) s.copy(name = newName) else s
       }
+    lastWorkStore.updateDocName(docId, newName)
+    val updatedRecentWork = _state.value.recentWorkList.map {
+      if (it.docId == docId) it.copy(docName = newName) else it
+    }
     _state.update {
       it.copy(
         documents = updatedDocs,
         activeDraft = updatedDraft,
         shareSheetDocument = updatedShare,
+        recentWorkList = updatedRecentWork,
+        latestWorkRecord = updatedRecentWork.firstOrNull(),
       )
     }
     persistLibrary()
@@ -966,6 +1002,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         )
       )
       val stats = computeFullStorageStats(updatedDocs, trashCountOverride = updatedTrash.size)
+      val updatedWork = lastWorkStore.removeDoc(docId)
       _state.update { current ->
         current.copy(
           isBusy = false,
@@ -979,6 +1016,8 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
             if (current.shareSheetDocument?.id == docId) null else current.shareSheetDocument,
           activeDraft = if (current.activeDraft?.document?.id == docId) null else current.activeDraft,
           screen = if (current.activeDraft?.document?.id == docId) AppScreen.MainTabs else current.screen,
+          recentWorkList = updatedWork,
+          latestWorkRecord = updatedWork.firstOrNull(),
         )
       }
       emitSnackbar(appContext.getString(R.string.document_deleted_message))
@@ -1048,6 +1087,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
       val stats = computeFullStorageStats(_state.value.documents)
       _state.update { it.copy(isBusy = false, storageStats = stats) }
       if (pdfFile != null) {
+        recordLastWork(doc.id, doc.name, LastWorkAction.EXPORT, doc.pageCount)
         _directShareEvents.emit(PendingShare.Pdf(pdfFile.absolutePath, doc.name))
       } else {
         emitSnackbar(appContext.getString(R.string.export_error_generic))
@@ -1110,6 +1150,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         val stats = computeFullStorageStats(_state.value.documents)
         _state.update { it.copy(isBusy = false, storageStats = stats) }
         if (result != null && result.second != null) {
+          recordLastWork(doc.id, doc.name, LastWorkAction.EXPORT, doc.pageCount)
           emitSnackbar(
             message = appContext.getString(R.string.saved_to_downloads_success),
             sharePayload = PendingShare.Pdf(result.first.absolutePath, doc.name),
@@ -1143,6 +1184,8 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
           if (success) R.string.office_saved_downloads_excel else R.string.office_save_downloads_error
         BackupArchiveManager.MIME_TYPE ->
           if (success) R.string.backup_saved_saf_success else R.string.backup_saved_saf_cancelled
+        "application/zip" ->
+          if (success) R.string.export_zip_saved_downloads else R.string.export_zip_error
         else -> if (success) R.string.saved_to_downloads_success else R.string.saved_to_downloads_error
       }
     emitSnackbar(appContext.getString(msgRes))
@@ -1805,6 +1848,19 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
           ),
       )
     }
+    val updatedWork =
+      lastWorkStore.recordWork(
+        docId = committed.id,
+        docName = committed.name,
+        action = if (draft.isNewDocument) LastWorkAction.SCAN else LastWorkAction.EDIT,
+        pageCount = committed.pageCount,
+      )
+    _state.update {
+      it.copy(
+        recentWorkList = updatedWork,
+        latestWorkRecord = updatedWork.firstOrNull(),
+      )
+    }
     return committed
   }
 
@@ -2039,6 +2095,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
           }
           if (_state.value.activeDraft?.isNewDocument == false) {
             persistLibrary()
+            recordLastWork(doc.id, doc.name, LastWorkAction.OCR, doc.pageCount)
           }
         } catch (_: CancellationException) {
           _state.update {
@@ -6726,6 +6783,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
           doc.copy(isArchived = true, archivedAtEpochMs = now, archivedByFolder = null)
         } else doc
       }
+    val updatedWork = lastWorkStore.removeDoc(docId)
     _state.update { current ->
       current.copy(
         documents = updatedDocs,
@@ -6734,6 +6792,8 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
           if (current.shareSheetDocument?.id == docId) null else current.shareSheetDocument,
         activeDraft = if (current.activeDraft?.document?.id == docId) null else current.activeDraft,
         screen = if (current.activeDraft?.document?.id == docId) AppScreen.MainTabs else current.screen,
+        recentWorkList = updatedWork,
+        latestWorkRecord = updatedWork.firstOrNull(),
       )
     }
     persistLibrary()
@@ -6880,5 +6940,273 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
 
   private fun emitSnackbar(message: String, sharePayload: PendingShare? = null) {
     _snackbarEvents.tryEmit(SnackbarEvent(message, sharePayload))
+  }
+
+  // ---- 1) Duplicates («كشف المكرر») ----
+
+  fun openDuplicatesScreen() {
+    _state.update { it.copy(screen = AppScreen.Duplicates) }
+    scanDuplicates()
+  }
+
+  fun closeDuplicatesScreen() {
+    _state.update { it.copy(screen = AppScreen.MainTabs) }
+  }
+
+  fun scanDuplicates() {
+    viewModelScope.launch {
+      _state.update { it.copy(isScanningDuplicates = true) }
+      val docs = _state.value.activeDocuments
+      val summary = DuplicateDetectionHelper.scanDuplicates(
+        documents = docs,
+        pageFileProvider = ::pageFile,
+      )
+      _state.update {
+        it.copy(
+          duplicateSummary = summary,
+          isScanningDuplicates = false,
+        )
+      }
+    }
+  }
+
+  fun deleteDuplicateCopy(docId: String) {
+    val target = _state.value.documents.firstOrNull { it.id == docId } ?: return
+    if (_state.value.isEffectivelyLocked(target)) {
+      emitLockedBlockedMessage()
+      return
+    }
+    deleteDocumentInternal(docId)
+    _state.update { current ->
+      val currentSummary = current.duplicateSummary
+      val updatedGroups = currentSummary.groups.mapNotNull { grp ->
+        val remaining = grp.documents.filterNot { it.id == docId }
+        if (remaining.size < 2) null else {
+          val wasted = remaining.drop(1).sumOf { d ->
+            d.pages.sumOf { p -> pageFile(d.id, p.fileName).length() }
+          }
+          grp.copy(documents = remaining, wastedBytes = wasted)
+        }
+      }
+      val newCount = updatedGroups.sumOf { it.documents.size - 1 }
+      val newBytes = updatedGroups.sumOf { it.wastedBytes }
+      current.copy(
+        duplicateSummary = currentSummary.copy(
+          groups = updatedGroups,
+          duplicateItemsCount = newCount,
+          totalWastedBytes = newBytes,
+        )
+      )
+    }
+    emitSnackbar(appContext.getString(R.string.duplicates_deleted_snackbar))
+  }
+
+  fun keepOnlyOneDuplicate(group: DuplicateGroup) {
+    if (group.documents.size < 2) return
+    val toDelete = group.documents.drop(1)
+    if (toDelete.any { _state.value.isEffectivelyLocked(it) }) {
+      emitLockedBlockedMessage()
+      return
+    }
+    toDelete.forEach { doc ->
+      deleteDocumentInternal(doc.id)
+    }
+    _state.update { current ->
+      val currentSummary = current.duplicateSummary
+      val updatedGroups = currentSummary.groups.filterNot { it.id == group.id }
+      val newCount = updatedGroups.sumOf { it.documents.size - 1 }
+      val newBytes = updatedGroups.sumOf { it.wastedBytes }
+      current.copy(
+        duplicateSummary = currentSummary.copy(
+          groups = updatedGroups,
+          duplicateItemsCount = newCount,
+          totalWastedBytes = newBytes,
+        )
+      )
+    }
+    emitSnackbar(appContext.getString(R.string.duplicates_kept_one_snackbar))
+  }
+
+  // ---- 2) Folder as ZIP («مجلد كـZIP») ----
+
+  fun countLockedInFolder(folderPath: String): Int =
+    _state.value.activeDocuments.count { doc ->
+      val f = doc.folder
+      f != null && FolderPathHelper.isDescendantOrSelf(f, folderPath) && _state.value.isEffectivelyLocked(doc)
+    }
+
+  fun countDocsInFolder(folderPath: String): Int =
+    _state.value.activeDocuments.count { doc ->
+      val f = doc.folder
+      f != null && FolderPathHelper.isDescendantOrSelf(f, folderPath)
+    }
+
+  fun countLockedInSelection(): Int {
+    val ids = _state.value.selectedDocIds
+    return _state.value.activeDocuments.count { it.id in ids && _state.value.isEffectivelyLocked(it) }
+  }
+
+  fun exportFolderAsZip(folderPath: String, skipLocked: Boolean = false) {
+    val docsInFolder = _state.value.activeDocuments.filter { doc ->
+      val f = doc.folder
+      f != null && FolderPathHelper.isDescendantOrSelf(f, folderPath)
+    }
+    if (docsInFolder.isEmpty()) {
+      emitSnackbar(appContext.getString(R.string.export_zip_empty_folder))
+      return
+    }
+    val lockedDocs = docsInFolder.filter { _state.value.isEffectivelyLocked(it) }
+    val targetDocs = docsInFolder.filterNot { _state.value.isEffectivelyLocked(it) }
+    if (targetDocs.isEmpty()) {
+      emitSnackbar(appContext.getString(R.string.export_zip_all_locked_error))
+      return
+    }
+    if (lockedDocs.isNotEmpty() && !skipLocked) {
+      return
+    }
+    val archiveName = FolderPathHelper.leafNameOf(folderPath)
+    startZipExportInternal(
+      archiveName = archiveName,
+      documents = targetDocs,
+      rootFolderPrefix = folderPath,
+      skippedLocked = lockedDocs.size,
+    )
+  }
+
+  fun exportSelectedAsZip(skipLocked: Boolean = false) {
+    val ids = _state.value.selectedDocIds
+    if (ids.isEmpty()) return
+    val selectedDocs = _state.value.activeDocuments.filter { it.id in ids }
+    val lockedDocs = selectedDocs.filter { _state.value.isEffectivelyLocked(it) }
+    val targetDocs = selectedDocs.filterNot { _state.value.isEffectivelyLocked(it) }
+    if (targetDocs.isEmpty()) {
+      emitSnackbar(appContext.getString(R.string.export_zip_all_locked_error))
+      return
+    }
+    if (lockedDocs.isNotEmpty() && !skipLocked) {
+      return
+    }
+    startZipExportInternal(
+      archiveName = "Ans_scan_selection",
+      documents = targetDocs,
+      rootFolderPrefix = null,
+      skippedLocked = lockedDocs.size,
+    )
+  }
+
+  private fun startZipExportInternal(
+    archiveName: String,
+    documents: List<ScannedDocument>,
+    rootFolderPrefix: String?,
+    skippedLocked: Int,
+  ) {
+    zipExportCancelled.set(false)
+    zipExportJob?.cancel()
+    zipExportJob = viewModelScope.launch {
+      _state.update {
+        it.copy(
+          zipExportProgress = ZipExportProgressState(
+            isRunning = true,
+            currentDoc = 1,
+            totalDocs = documents.size,
+            currentDocName = documents.firstOrNull()?.name ?: "",
+          )
+        )
+      }
+      val rawResult = repository.exportZipArchive(
+        archiveName = archiveName,
+        documents = documents,
+        rootFolderPrefix = rootFolderPrefix,
+        skippedLockedCount = skippedLocked,
+        isCancelled = { zipExportCancelled.get() },
+        onProgress = { cur, total, docName ->
+          _state.update { st ->
+            st.copy(
+              zipExportProgress = ZipExportProgressState(
+                isRunning = true,
+                currentDoc = cur,
+                totalDocs = total,
+                currentDocName = docName,
+              )
+            )
+          }
+        },
+      )
+      if (rawResult != null) {
+        val zipFile = File(rawResult.filePath)
+        val downloadUri =
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ImageProcessor.saveZipToPublicDownloads(appContext, zipFile, rawResult.displayName)
+          } else {
+            null
+          }
+        val finalResult = rawResult.copy(savedToDownloads = downloadUri != null)
+        _state.update {
+          it.copy(
+            zipExportProgress = ZipExportProgressState(),
+            zipExportResult = finalResult,
+          )
+        }
+        if (downloadUri == null) {
+          _safSaveEvents.tryEmit(
+            SafSaveRequest(rawResult.filePath, "${rawResult.displayName}.zip", "application/zip")
+          )
+        }
+        documents.firstOrNull()?.let { d ->
+          recordLastWork(d.id, d.name, LastWorkAction.EXPORT, d.pageCount)
+        }
+      } else {
+        _state.update { it.copy(zipExportProgress = ZipExportProgressState()) }
+        if (!zipExportCancelled.get()) {
+          emitSnackbar(appContext.getString(R.string.export_zip_error))
+        }
+      }
+    }
+  }
+
+  fun cancelZipExport() {
+    zipExportCancelled.set(true)
+    zipExportJob?.cancel()
+    _state.update { it.copy(zipExportProgress = ZipExportProgressState()) }
+  }
+
+  fun dismissZipResult() {
+    _state.update { it.copy(zipExportResult = null) }
+  }
+
+  fun shareZipResult(result: ZipExportResult) {
+    viewModelScope.launch {
+      _directShareEvents.emit(PendingShare.ZipArchive(result.filePath, result.displayName))
+    }
+  }
+
+  // ---- 3) Last Work («آخر شغل») ----
+
+  fun recordLastWork(docId: String, docName: String, action: LastWorkAction, pageCount: Int) {
+    val updated = lastWorkStore.recordWork(docId, docName, action, pageCount)
+    val activeDocIds = _state.value.activeDocuments.map { it.id }.toSet()
+    val valid = updated.filter { it.docId in activeDocIds }
+    _state.update {
+      it.copy(
+        recentWorkList = valid,
+        latestWorkRecord = valid.firstOrNull(),
+      )
+    }
+  }
+
+  fun openDocumentById(docId: String) {
+    if (_state.value.isLoadingLibrary) {
+      pendingOpenDocId = docId
+      return
+    }
+    val target = _state.value.activeDocuments.firstOrNull { it.id == docId }
+    if (target != null) {
+      openDocument(target)
+    } else {
+      val isArchived = _state.value.documents.any { it.id == docId && it.isArchived }
+      if (isArchived) {
+        openArchiveScreen()
+      }
+    }
   }
 }

@@ -39,6 +39,7 @@ import androidx.compose.material.icons.outlined.FindInPage
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderCopy
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.FolderZip
 import androidx.compose.material.icons.outlined.LocalOffer
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
@@ -113,6 +114,7 @@ fun FilesTab(
   onSaveFolderSubtreeTemplateClick: (String) -> Unit,
   onRenameFolderClick: (String) -> Unit,
   onArchiveFolderClick: (String) -> Unit,
+  onExportFolderZipClick: (String) -> Unit,
   onDeleteFolderClick: (String) -> Unit,
   onSelectTagFilter: (String?) -> Unit,
   onOpenTagsManagerClick: () -> Unit,
@@ -248,6 +250,7 @@ fun FilesTab(
           onSaveFolderSubtreeTemplateClick = onSaveFolderSubtreeTemplateClick,
           onRenameFolderClick = onRenameFolderClick,
           onArchiveFolderClick = onArchiveFolderClick,
+          onExportFolderZipClick = onExportFolderZipClick,
           onDeleteFolderClick = onDeleteFolderClick,
         )
 
@@ -708,6 +711,7 @@ private fun FilesFoldersRow(
   onSaveFolderSubtreeTemplateClick: (String) -> Unit,
   onRenameFolderClick: (String) -> Unit,
   onArchiveFolderClick: (String) -> Unit,
+  onExportFolderZipClick: (String) -> Unit,
   onDeleteFolderClick: (String) -> Unit,
 ) {
   val childFolders =
@@ -776,6 +780,7 @@ private fun FilesFoldersRow(
           onApplyTemplateClick = { onApplyTemplateInFolderClick(selectedFolder) },
           onSaveSubtreeTemplateClick = { onSaveFolderSubtreeTemplateClick(selectedFolder) },
           onArchiveClick = { onArchiveFolderClick(selectedFolder) },
+          onExportZipClick = { onExportFolderZipClick(selectedFolder) },
           onDeleteClick = { onDeleteFolderClick(selectedFolder) },
         )
       }
@@ -800,6 +805,7 @@ private fun FilesFoldersRow(
         onApplyTemplateClick = { onApplyTemplateInFolderClick(folderPath) },
         onSaveSubtreeTemplateClick = { onSaveFolderSubtreeTemplateClick(folderPath) },
         onArchiveClick = { onArchiveFolderClick(folderPath) },
+        onExportZipClick = { onExportFolderZipClick(folderPath) },
         onDeleteClick = { onDeleteFolderClick(folderPath) },
       )
     }
@@ -845,6 +851,7 @@ private fun FolderChipItem(
   onApplyTemplateClick: () -> Unit,
   onSaveSubtreeTemplateClick: () -> Unit,
   onArchiveClick: () -> Unit,
+  onExportZipClick: () -> Unit,
   onDeleteClick: () -> Unit,
 ) {
   var showFolderMenu by remember { mutableStateOf(false) }
@@ -944,6 +951,15 @@ private fun FolderChipItem(
           onSaveSubtreeTemplateClick()
         },
         modifier = Modifier.testTag("folder_menu_save_template"),
+      )
+      DropdownMenuItem(
+        text = { Text(stringResource(R.string.export_zip_action)) },
+        leadingIcon = { Icon(Icons.Outlined.FolderZip, contentDescription = null) },
+        onClick = {
+          showFolderMenu = false
+          onExportZipClick()
+        },
+        modifier = Modifier.testTag("folder_menu_export_zip"),
       )
       DropdownMenuItem(
         text = { Text(stringResource(R.string.archive_action)) },

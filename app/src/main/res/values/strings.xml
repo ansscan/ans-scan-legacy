@@ -1141,6 +1141,60 @@
     <string name="archive_confirm_folder_message">هيتأرشف مجلد «%1$s» وكل المجلدات الفرعية والمستندات اللي جواه. تقدر ترجّعهم كلهم من «الأرشيف» في أي وقت.</string>
     <string name="storage_archived_label">مستندات في الأرشيف</string>
     <string name="folder_archived_locked_blocked">فيه مستند مقفول جوه المجلد ده — افتحه أو شيل القفل الأول قبل ما تأرشف المجلد</string>
+
+    <!-- Batch: Duplicate Finder («كشف المكرر») -->
+    <string name="tool_duplicates_title">كشف المكرر</string>
+    <string name="tool_duplicates_desc">افحص مكتبتك واكتشف الملفات والصور المكررة ووفر مساحة في جهازك</string>
+    <string name="duplicates_screen_title">المكرر</string>
+    <string name="duplicates_match_exact">تطابق تام في الملفات</string>
+    <string name="duplicates_match_perceptual">نفس الصورة أو الورقة</string>
+    <string name="duplicates_scanning">جاري فحص المستندات بحثاً عن الملفات المكررة...</string>
+    <string name="duplicates_summary_line">لقينا %1$d مستند مكرر واخدين %2$s من المساحة</string>
+    <string name="duplicates_rescan_button">إعادة الفحص</string>
+    <string name="duplicates_keep_one_button">احتفظ بواحد بس</string>
+    <string name="duplicates_keep_one_confirm_title">الاحتفاظ بنسخة واحدة؟</string>
+    <string name="duplicates_keep_one_confirm_message">هيتم الاحتفاظ بأول نسخة «%1$s» ونقل النسخ التانية (%2$d مستند) لسلة المحذوفات.</string>
+    <string name="duplicates_keep_one_action">احتفظ بواحد</string>
+    <string name="duplicates_delete_copy_title">مسح النسخة المكررة؟</string>
+    <string name="duplicates_delete_copy_message">متأكد إنك عايز تنقل النسخة «%1$s» لسلة المحذوفات؟</string>
+    <string name="duplicates_deleted_snackbar">تم نقل النسخة المكررة لسلة المحذوفات</string>
+    <string name="duplicates_kept_one_snackbar">تم الاحتفاظ بنسخة واحدة ونقل الباقي لسلة المحذوفات</string>
+    <string name="duplicates_empty_title">مفيش ملفات مكررة</string>
+    <string name="duplicates_empty_subtitle">مكتبتك نظيفة ومفيش أي مستندات أو صور مكررة في الملفات</string>
+    <string name="duplicates_original_badge">النسخة الأصلية</string>
+    <string name="duplicates_copy_badge">نسخة مكررة</string>
+    <string name="duplicates_group_title">مجموعة مكررة (%1$d نسخ)</string>
+
+    <!-- Batch: Folder as ZIP («مجلد كـZIP») -->
+    <string name="export_zip_action">صدّر كـZIP</string>
+    <string name="export_zip_progress_title">جاري إنشاء ملف الـZIP...</string>
+    <string name="export_zip_progress_doc">معالجة مستند %1$d من %2$d: %3$s</string>
+    <string name="export_zip_locked_title">ملفات مقفولة في التصدير</string>
+    <string name="export_zip_locked_message">فيه %1$d مستند مقفول بكلمة سر. تحب نتخطاهم ونصدّر باقي الملفات، ولا تلغي وتفتحهم الأول؟</string>
+    <string name="export_zip_skip_locked">تخطى المقفول وكمل</string>
+    <string name="export_zip_empty_folder">المجلد ده فاضي مفيهوش مستندات تتصدّر</string>
+    <string name="export_zip_all_locked_error">كل المستندات المختارة مقفولة — مفيش ملفات لتصديرها</string>
+    <string name="export_zip_result_title">تم تجهيز ملف الـZIP</string>
+    <string name="export_zip_result_desc">الأرشيف جاهز، وتقدر تشاركه مباشرة</string>
+    <string name="export_zip_result_stats">الحجم: %1$s • %2$d مستند</string>
+    <string name="export_zip_saved_downloads">تم حفظ ملف الـZIP في التنزيلات</string>
+    <string name="export_zip_share_button">مشاركة الـZIP</string>
+    <string name="export_zip_skipped_locked_note">(تم تخطي %1$d مستند مقفول)</string>
+    <string name="export_zip_error">حصل خطأ ومقدرناش نعمل ملف الـZIP</string>
+    <string name="share_zip_chooser">مشاركة ملف الـZIP</string>
+
+    <!-- Batch: Last Work («آخر شغل») -->
+    <string name="last_work_title">آخر شغل</string>
+    <string name="last_work_continue_button">كمّل</string>
+    <string name="last_work_recent_docs_section">آخر المستندات</string>
+    <string name="last_work_empty_title">لسه مفيش شغل</string>
+    <string name="last_work_empty_subtitle">أي مستند تمسحه أو تعدّله أو تستخرج منه نص هيظهر هنا عشان ترجعله بضغطة واحدة</string>
+    <string name="last_work_action_scan">مسح ضوئي</string>
+    <string name="last_work_action_edit">تعديل</string>
+    <string name="last_work_action_ocr">استخراج نص</string>
+    <string name="last_work_action_export">تصدير</string>
+    <string name="done_action">تم</string>
+    <string name="widget_last_work_title">Ans scan — آخر شغل</string>
 </resources>
 
 

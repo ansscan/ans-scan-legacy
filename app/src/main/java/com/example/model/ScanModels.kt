@@ -298,6 +298,11 @@ sealed interface PendingShare {
     override val filePaths: List<String>
       get() = listOf(filePath)
   }
+
+  data class ZipArchive(val filePath: String, val displayName: String) : PendingShare {
+    override val filePaths: List<String>
+      get() = listOf(filePath)
+  }
 }
 
 enum class OfficeExportFormat(
@@ -649,3 +654,59 @@ data class ArchivedFolderEntry(
   val allPaths: List<String>
     get() = (listOf(path) + subPaths).distinct()
 }
+
+// ---- Duplicates («المكرر») ----
+
+enum class DuplicateMatchType(@param:StringRes val labelRes: Int) {
+  EXACT_FILE(R.string.duplicates_match_exact),
+  PERCEPTUAL_IMAGE(R.string.duplicates_match_perceptual);
+}
+
+data class DuplicateGroup(
+  val id: String,
+  val documents: List<ScannedDocument>,
+  val matchType: DuplicateMatchType,
+  val wastedBytes: Long,
+)
+
+data class DuplicatesScanSummary(
+  val groups: List<DuplicateGroup> = emptyList(),
+  val duplicateItemsCount: Int = 0,
+  val totalWastedBytes: Long = 0L,
+  val scannedDocumentsCount: Int = 0,
+)
+
+// ---- Folder as ZIP («مجلد كـZIP») ----
+
+data class ZipExportProgressState(
+  val isRunning: Boolean = false,
+  val currentDoc: Int = 0,
+  val totalDocs: Int = 0,
+  val currentDocName: String = "",
+)
+
+data class ZipExportResult(
+  val filePath: String,
+  val displayName: String,
+  val docCount: Int,
+  val fileSizeBytes: Long,
+  val skippedLockedCount: Int = 0,
+  val savedToDownloads: Boolean = false,
+)
+
+// ---- Last Work («آخر شغل») ----
+
+enum class LastWorkAction(@param:StringRes val labelRes: Int) {
+  SCAN(R.string.last_work_action_scan),
+  EDIT(R.string.last_work_action_edit),
+  OCR(R.string.last_work_action_ocr),
+  EXPORT(R.string.last_work_action_export);
+}
+
+data class LastWorkRecord(
+  val docId: String,
+  val docName: String,
+  val action: LastWorkAction,
+  val timestampEpochMs: Long = System.currentTimeMillis(),
+  val pageCount: Int = 1,
+)

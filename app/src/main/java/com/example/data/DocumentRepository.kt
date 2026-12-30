@@ -21,10 +21,15 @@ import com.example.model.StampCorner
 import com.example.model.StampSize
 import com.example.model.StorageStats
 import com.example.model.TrashedDocument
+import com.example.model.ZipExportResult
 import com.example.util.ArabicUtils
+import java.io.BufferedOutputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.util.UUID
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -1586,6 +1591,91 @@ class DocumentRepository(private val context: Context) {
     }
     return total
   }
+
+  suspend fun exportZipArchive(
+    archiveName: String,
+    documents: List<ScannedDocument>,
+    rootFolderPrefix: String? = null,
+    skippedLockedCount: Int = 0,
+    isCancelled: () -> Boolean = { false },
+    onProgress: (current: Int, total: Int, docName: String) -> Unit = { _, _, _ -> },
+  ): ZipExportResult? =
+    withContext(Dispatchers.IO) {
+      if (documents.isEmpty()) return@withContext null
+      exportsDir.mkdirs()
+      val safeArchiveName = ArabicUtils.sanitizeFileName(archiveName, "archive")
+      val zipFile = uniqueExportFile(exportsDir, safeArchiveName, "zip")
+      val usedEntryPaths = mutableSetOf<String>()
+
+      try {
+        ZipOutputStream(BufferedOutputStream(FileOutputStream(zipFile))).use { zipOut ->
+          documents.forEachIndexed { index, doc ->
+            if (isCancelled()) {
+              zipFile.delete()
+              return@withContext null
+            }
+            onProgress(index + 1, documents.size, doc.name)
+
+            val tempPdf = exportDocumentPdf(doc) ?: return@forEachIndexed
+
+            val folderSegment =
+              if (!doc.folder.isNullOrBlank()) {
+                val clean = doc.folder.trim()
+                if (!rootFolderPrefix.isNullOrBlank()) {
+                  val prefix = rootFolderPrefix.trim()
+                  if (clean.equals(prefix, ignoreCase = true)) {
+                    ""
+                  } else if (clean.startsWith("$prefix/")) {
+                    clean.removePrefix("$prefix/").trim()
+                  } else {
+                    clean
+                  }
+                } else {
+                  clean
+                }
+              } else {
+                ""
+              }
+
+            val docBaseName = ArabicUtils.sanitizeFileName(doc.name, "doc_${doc.id.take(6)}")
+            var entryName = if (folderSegment.isNotEmpty()) "$folderSegment/$docBaseName.pdf" else "$docBaseName.pdf"
+            var dedupeCounter = 2
+            while (usedEntryPaths.contains(entryName)) {
+              entryName =
+                if (folderSegment.isNotEmpty()) {
+                  "$folderSegment/${docBaseName}_($dedupeCounter).pdf"
+                } else {
+                  "${docBaseName}_($dedupeCounter).pdf"
+                }
+              dedupeCounter++
+            }
+            usedEntryPaths.add(entryName)
+
+            zipOut.putNextEntry(ZipEntry(entryName))
+            FileInputStream(tempPdf).use { input ->
+              input.copyTo(zipOut)
+            }
+            zipOut.closeEntry()
+          }
+        }
+
+        if (zipFile.exists() && zipFile.length() > 0L) {
+          ZipExportResult(
+            filePath = zipFile.absolutePath,
+            displayName = safeArchiveName,
+            docCount = documents.size,
+            fileSizeBytes = zipFile.length(),
+            skippedLockedCount = skippedLockedCount,
+          )
+        } else {
+          zipFile.delete()
+          null
+        }
+      } catch (_: Exception) {
+        zipFile.delete()
+        null
+      }
+    }
 
   private fun uniqueExportFile(dir: File, baseName: String, ext: String): File {
     var candidate = File(dir, "$baseName.$ext")

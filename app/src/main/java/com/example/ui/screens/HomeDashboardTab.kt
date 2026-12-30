@@ -55,10 +55,22 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.model.LastWorkAction
+import com.example.model.LastWorkRecord
 import com.example.model.ScannedDocument
 import com.example.ui.ScannerAppState
+import com.example.util.ArabicUtils
 import java.io.File
 
 @Composable
@@ -83,6 +95,8 @@ fun HomeDashboardTab(
   onCompareVersionsClick: () -> Unit,
   onCorrespondenceClick: () -> Unit,
   onInspectionTemplatesClick: () -> Unit,
+  onDuplicatesClick: () -> Unit,
+  onOpenDocumentByIdClick: (String) -> Unit,
   onViewAllClick: () -> Unit,
   onDocumentClick: (ScannedDocument) -> Unit,
   onRenameDocumentClick: (ScannedDocument) -> Unit,
@@ -142,6 +156,15 @@ fun HomeDashboardTab(
               focusedBorderColor = MaterialTheme.colorScheme.primary,
             ),
           modifier = Modifier.fillMaxWidth().testTag("home_search_input"),
+        )
+      }
+
+      // Last Work («آخر شغل») + Recent Documents strip
+      item(key = "home_last_work") {
+        LastWorkHomeCard(
+          latestWork = state.latestWorkRecord,
+          recentWorkList = state.recentWorkList,
+          onOpenDocumentById = onOpenDocumentByIdClick,
         )
       }
 
@@ -342,6 +365,21 @@ fun HomeDashboardTab(
               modifier = Modifier.weight(1f),
             )
           }
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            HomeToolCard(
+              icon = Icons.Outlined.ContentCopy,
+              label = stringResource(R.string.tool_duplicates_title),
+              tint = Color(0xFFF87171),
+              bgColor = Color(0x24F87171),
+              onClick = onDuplicatesClick,
+              tag = "home_tool_duplicates",
+              modifier = Modifier.weight(1f),
+            )
+          }
         }
       }
 
@@ -472,6 +510,178 @@ private fun HomeToolCard(
         maxLines = 2,
         overflow = TextOverflow.Ellipsis,
       )
+    }
+  }
+}
+
+@Composable
+private fun LastWorkHomeCard(
+  latestWork: LastWorkRecord?,
+  recentWorkList: List<LastWorkRecord>,
+  onOpenDocumentById: (String) -> Unit,
+) {
+  Surface(
+    shape = RoundedCornerShape(20.dp),
+    color = MaterialTheme.colorScheme.surface,
+    border =
+      BorderStroke(
+        1.dp,
+        if (latestWork != null) MaterialTheme.colorScheme.primary.copy(alpha = 0.38f)
+        else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
+      ),
+    modifier = Modifier.fillMaxWidth().testTag("home_last_work_card"),
+  ) {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(14.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Box(
+          modifier =
+            Modifier.size(30.dp)
+              .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f), CircleShape),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            imageVector = Icons.Outlined.History,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(18.dp),
+          )
+        }
+        Text(
+          text = stringResource(R.string.last_work_title),
+          style = MaterialTheme.typography.titleSmall,
+          fontWeight = FontWeight.Bold,
+          color = MaterialTheme.colorScheme.primary,
+        )
+      }
+
+      if (latestWork == null) {
+        Column(
+          modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag("home_last_work_empty"),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          Text(
+            text = stringResource(R.string.last_work_empty_title),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+          )
+          Text(
+            text = stringResource(R.string.last_work_empty_subtitle),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+      } else {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            Text(
+              text = latestWork.docName,
+              style = MaterialTheme.typography.titleMedium,
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.onSurface,
+              maxLines = 2,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.testTag("last_work_doc_name"),
+            )
+            val actionLabel = stringResource(latestWork.action.labelRes)
+            val timeLabel = ArabicUtils.formatRelativeTime(latestWork.timestampEpochMs)
+            Text(
+              text = "$actionLabel • $timeLabel",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.testTag("last_work_meta"),
+            )
+          }
+
+          Button(
+            onClick = { onOpenDocumentById(latestWork.docId) },
+            shape = RoundedCornerShape(14.dp),
+            colors =
+              ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+              ),
+            modifier = Modifier.height(48.dp).testTag("last_work_continue_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.PlayArrow,
+              contentDescription = null,
+              modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+              text = stringResource(R.string.last_work_continue_button),
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.Bold,
+            )
+          }
+        }
+
+        val otherRecent = recentWorkList.drop(1).take(5)
+        if (otherRecent.isNotEmpty()) {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp).testTag("home_recent_work_section"),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            Text(
+              text = stringResource(R.string.last_work_recent_docs_section),
+              style = MaterialTheme.typography.labelMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+              modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              otherRecent.forEach { rec ->
+                Surface(
+                  onClick = { onOpenDocumentById(rec.docId) },
+                  shape = RoundedCornerShape(12.dp),
+                  color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                  border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                  modifier = Modifier.height(48.dp).testTag("last_work_recent_item_${rec.docId}"),
+                ) {
+                  Row(
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                  ) {
+                    Text(
+                      text = rec.docName,
+                      style = MaterialTheme.typography.labelLarge,
+                      color = MaterialTheme.colorScheme.onSurface,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                      modifier = Modifier.widthIn(max = 160.dp),
+                    )
+                    Text(
+                      text = "• ${stringResource(rec.action.labelRes)}",
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.primary,
+                      maxLines = 1,
+                    )
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   }
 }

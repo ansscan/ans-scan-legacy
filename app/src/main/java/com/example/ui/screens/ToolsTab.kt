@@ -21,6 +21,7 @@ import androidx.compose.material.icons.outlined.Assignment
 import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.Compare
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.FindInPage
@@ -82,6 +83,7 @@ fun ToolsTab(
   onInspectionTemplatesClick: () -> Unit,
   onTagsClick: () -> Unit,
   onFolderTemplatesClick: () -> Unit,
+  onDuplicatesClick: () -> Unit,
   onArchiveClick: () -> Unit,
 ) {
   Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -363,6 +365,17 @@ fun ToolsTab(
           bgColor = Color(0x242DD4BF),
           onClick = onFolderTemplatesClick,
           tag = "tools_folder_templates_card",
+        )
+      }
+      item {
+        ToolRowCard(
+          icon = Icons.Outlined.ContentCopy,
+          title = stringResource(R.string.tool_duplicates_title),
+          description = stringResource(R.string.tool_duplicates_desc),
+          tint = Color(0xFFF87171),
+          bgColor = Color(0x24F87171),
+          onClick = onDuplicatesClick,
+          tag = "tools_duplicates_card",
         )
       }
       item {
